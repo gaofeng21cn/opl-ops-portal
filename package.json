@@ -1,0 +1,15 @@
+{
+  "name": "opl-ops-portal",
+  "version": "0.1.0",
+  "description": "Three-axis decoupled, zero-dependency local & edge operations workbench engine for Prometheus, Alertmanager, Grafana, and internal portals.",
+  "private": false,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "init": "node scripts/init.mjs",
+    "check:public": "node scripts/public-release-check.mjs",
+    "check:web": "node scripts/check-web-syntax.mjs",
+    "test": "node scripts/public-release-check.mjs && node scripts/check-web-syntax.mjs && python3 -m unittest discover -s tests -p 'test_*.py' -v",
+    "start": "python3 -m opl_ops_portal"
+  }
+}

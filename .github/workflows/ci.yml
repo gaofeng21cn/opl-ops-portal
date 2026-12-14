@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Zero-Leak Check, Workbench Parity & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Public release zero-disclosure check
+        run: npm run check:public
+
+      - name: Web module syntax & OPL Workbench parity check
+        run: npm run check:web
+
+      - name: Run Python unit & state-machine test suite
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Run live HTTP self-test
+        run: python3 -m opl_ops_portal --self-test

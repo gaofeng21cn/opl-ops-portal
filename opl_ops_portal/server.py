@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import sys
+import threading
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, Optional, Type
+
+from .collector import PortalCollector
+from .config import PACKAGE_ROOT, load_runtime_configs, validate_capabilities, validate_portal_config
+
+WEB_ROOT = (PACKAGE_ROOT / "web").resolve()
+
+MIME_OVERRIDES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
+
+
+class ReusableHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) -> Type[BaseHTTPRequestHandler]:
+    resolved_web_root = web_root.resolve()
+
+    class PortalRequestHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send_bytes(
+            self,
+            code: int,
+            content_type: str,
+            data: bytes,
+            cache_control: str = "no-store",
+        ) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._send_bytes(code, "application/json; charset=utf-8", body)
+
+        def _serve_static(self, rel_path: str) -> None:
+            if "\x00" in rel_path:
+                self._send_bytes(400, "text/plain; charset=utf-8", b"Bad Request\n")
+                return
+            candidate = (resolved_web_root / rel_path).resolve()
+            try:
+                candidate.relative_to(resolved_web_root)
+            except ValueError:
+                self._send_bytes(403, "text/plain; charset=utf-8", b"Forbidden\n")
+                return
+            if not candidate.is_file():
+                self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                return
+            ext = candidate.suffix.lower()
+            ctype = MIME_OVERRIDES.get(ext) or mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
+            self._send_bytes(200, ctype, candidate.read_bytes(), cache_control="no-cache")
+
+        def _serve_index(self) -> None:
+            index_file = (resolved_web_root / "index.html").resolve()
+            if not index_file.is_file():
+                self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                return
+            html = index_file.read_text(encoding="utf-8")
+            boot_obj = {
+                "ok": True,
+                "config": collector.portal_config,
+                "capabilities": collector.capabilities,
+            }
+            boot_json = json.dumps(boot_obj, ensure_ascii=False).replace("</", "<\\/")
+            boot_tag = f"<script>window.__OPL_PORTAL_BOOT__={boot_json};</script>\n</head>"
+            if "</head>" in html:
+                html = html.replace("</head>", boot_tag, 1)
+            p_title = str((collector.portal_config.get("brand") or {}).get("pageTitle") or "")
+            if p_title:
+                import html as html_mod
+
+                safe_title = html_mod.escape(p_title)
+                html = html.replace("<title>OPL · Ops Console</title>", f"<title>{safe_title}</title>", 1)
+            self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"), cache_control="no-store")
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            raw_path = urllib.parse.unquote(parsed.path or "/")
+
+            if raw_path in ("/", "/index.html"):
+                self._serve_index()
+                return
+
+            if raw_path == "/healthz" or raw_path.endswith("/healthz"):
+                self._send_bytes(200, "text/plain; charset=utf-8", b"ok\n")
+                return
+
+            if raw_path == "/api/config" or raw_path.endswith("/api/config"):
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "config": collector.portal_config,
+                        "capabilities": collector.capabilities,
+                    },
+                )
+                return
+
+            if raw_path == "/api/summary" or raw_path.endswith("/api/summary"):
+                self._send_json(200, collector.get_summary())
+                return
+
+            if raw_path == "/api/alerts" or raw_path.endswith("/api/alerts"):
+                self._send_json(200, collector.get_alerts())
+                return
+
+            idx_web = raw_path.find("/web/")
+            if idx_web != -1:
+                rel = raw_path[idx_web + len("/web/") :]
+                self._serve_static(rel)
+                return
+
+            self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+
+    return PortalRequestHandler
+
+
+def create_portal_server(
+    host: str = "127.0.0.1",
+    port: int = 8080,
+    config_path: Optional[str] = None,
+    capabilities_path: Optional[str] = None,
+    portal_config: Optional[Dict[str, Any]] = None,
+    capabilities: Optional[Dict[str, Any]] = None,
+) -> tuple[ReusableHTTPServer, PortalCollector]:
+    if portal_config is not None:
+        p_cfg = validate_portal_config(portal_config)
+        caps = validate_capabilities(capabilities)
+    else:
+        p_cfg, caps = load_runtime_configs(config_path, capabilities_path)
+    collector = PortalCollector(p_cfg, caps)
+    handler_cls = make_handler_class(collector)
+    srv = ReusableHTTPServer((host, int(port)), handler_cls)
+    return srv, collector
+
+
+def run_self_test(
+    config_path: Optional[str] = None,
+    capabilities_path: Optional[str] = None,
+) -> int:
+    srv, collector = create_portal_server(
+        host="127.0.0.1",
+        port=0,
+        config_path=config_path,
+        capabilities_path=capabilities_path,
+    )
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+    try:
+        with urllib.request.urlopen(f"{base}/", timeout=3) as r:
+            assert r.status == 200
+            html = r.read().decode("utf-8")
+            assert "opl-wb-topbar" in html
+            assert "alerts-drawer" in html
+
+        with urllib.request.urlopen(f"{base}/web/styles/opl-brand-tokens.css", timeout=3) as r:
+            assert r.status == 200
+            css = r.read().decode("utf-8")
+            assert "#0369a1" in css and "#38bdf8" in css
+
+        with urllib.request.urlopen(f"{base}/api/config", timeout=3) as r:
+            assert r.status == 200
+            cfg_payload = json.loads(r.read().decode("utf-8"))
+            assert cfg_payload["ok"] is True
+            assert "brand" in cfg_payload["config"]
+
+        with urllib.request.urlopen(f"{base}/api/summary", timeout=5) as r:
+            assert r.status == 200
+            summary = json.loads(r.read().decode("utf-8"))
+            assert summary["ok"] is True
+            assert summary["portal_state"] in (
+                "operational",
+                "degraded",
+                "critical",
+                "partial_tunnel",
+                "outage",
+            )
+
+        with urllib.request.urlopen(f"{base}/api/alerts", timeout=5) as r:
+            assert r.status == 200
+            alerts = json.loads(r.read().decode("utf-8"))
+            assert alerts["ok"] is True
+            assert "counts" in alerts and "alerts" in alerts
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        collector.close()
+
+    print("PASS opl-ops-portal --self-test")
+    return 0
+
+
+def run_cli(
+    argv: Optional[list[str]] = None,
+    default_config: Optional[str] = None,
+    default_capabilities: Optional[str] = None,
+) -> int:
+    parser = argparse.ArgumentParser(
+        description="OPL Ops Portal — Three-axis decoupled local & edge operations workbench"
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8080, help="Bind TCP port (default: 8080)")
+    parser.add_argument("--config", default=default_config, help="Path to portal.config.json overlay")
+    parser.add_argument(
+        "--capabilities",
+        default=default_capabilities,
+        help="Path to capabilities.config.json overlay",
+    )
+    parser.add_argument("--self-test", action="store_true", help="Run smoke verification and exit")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test(config_path=args.config, capabilities_path=args.capabilities)
+
+    srv, collector = create_portal_server(
+        host=args.host,
+        port=args.port,
+        config_path=args.config,
+        capabilities_path=args.capabilities,
+    )
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+        collector.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run_cli())

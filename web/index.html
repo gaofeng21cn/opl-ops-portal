@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OPL · Ops Console</title>
+  <script>
+    (function () {
+      try {
+        var q = new URLSearchParams(window.location.search).get("theme");
+        var t = (q === "light" || q === "dark") ? q : (localStorage.getItem("opl-theme") || localStorage.getItem("opl_theme"));
+        if (t === "light" || t === "dark") {
+          document.documentElement.dataset.theme = t;
+          document.documentElement.style.colorScheme = t;
+        }
+      } catch (_e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="web/styles/opl-brand-tokens.css">
+  <link rel="stylesheet" href="web/styles/opl-workbench.css">
+  <link rel="stylesheet" href="web/styles/portal.css">
+</head>
+<body>
+  <header class="opl-wb-topbar">
+    <div class="topbar-inner">
+      <div class="opl-brand-anchor">
+        <div id="switcher-root" class="opl-switcher" hidden>
+          <button type="button" id="switcher-btn" class="opl-switcher__btn" aria-expanded="false" aria-haspopup="true" aria-controls="switcher-panel" aria-label="Switch matrix service" title="Switch matrix service">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <rect x="2" y="2" width="3" height="3" rx="0.8" />
+              <rect x="6.5" y="2" width="3" height="3" rx="0.8" />
+              <rect x="11" y="2" width="3" height="3" rx="0.8" />
+              <rect x="2" y="6.5" width="3" height="3" rx="0.8" />
+              <rect x="6.5" y="6.5" width="3" height="3" rx="0.8" />
+              <rect x="11" y="6.5" width="3" height="3" rx="0.8" />
+              <rect x="2" y="11" width="3" height="3" rx="0.8" />
+              <rect x="6.5" y="11" width="3" height="3" rx="0.8" />
+              <rect x="11" y="11" width="3" height="3" rx="0.8" />
+            </svg>
+          </button>
+          <div id="switcher-panel" class="opl-switcher__panel" role="dialog" aria-label="Service Matrix" hidden>
+            <div id="switcher-caption" class="opl-switcher__caption"></div>
+            <div id="switcher-grid" class="opl-switcher__grid"></div>
+            <div id="switcher-foot" class="opl-switcher__foot"></div>
+          </div>
+        </div>
+
+        <button type="button" id="brand-home-btn" class="opl-wb-brand" title="Overview">
+          <span class="opl-wb-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3.2" />
+              <path d="M12 3a9 9 0 0 1 9 9" />
+              <path d="M12 21a9 9 0 0 1-9-9" />
+              <circle cx="19" cy="5" r="1.4" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span class="opl-wb-wordmark">
+            <span id="brand-parent" class="opl-wb-parent">OPL</span>
+            <span class="opl-wb-sep" aria-hidden="true">/</span>
+            <span id="brand-product" class="opl-wb-product">Ops Console</span>
+          </span>
+        </button>
+      </div>
+
+      <nav id="topbar-nav" class="opl-wb-segmented" aria-label="Portal Navigation"></nav>
+
+      <div class="opl-wb-actions">
+        <a id="top-external-btn" class="opl-wb-btn" href="#" target="_blank" rel="noopener noreferrer" hidden>
+          <span id="top-external-label"></span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 17 17 7M9 7h8v8" />
+          </svg>
+        </a>
+
+        <button type="button" id="btn-refresh" class="icon-btn" aria-label="Refresh current view" title="Refresh current view">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </button>
+
+        <a id="ext-link" class="opl-wb-btn" href="#" target="_blank" rel="noopener noreferrer" title="Open active view in new tab" hidden>
+          <span class="opl-ext-label" id="ext-link-label">New Tab</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          </svg>
+        </a>
+
+        <button type="button" id="theme-toggle" class="opl-wb-theme-btn" aria-label="Toggle light or dark theme" title="Toggle light or dark theme">
+          <svg class="opl-theme-icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg class="opl-theme-icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="opl-wb-stage">
+    <section id="view-overview" class="overview-pane" aria-label="Operations Overview">
+      <div class="container">
+        <div id="status-banner" class="banner banner-operational">
+          <div class="banner-left">
+            <span class="banner-icon" aria-hidden="true">
+              <svg class="icon-ok" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                <path d="m9 11 3 3L22 4" />
+              </svg>
+              <svg class="icon-warn" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              <svg class="icon-err" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="15" y1="9" x2="9" y2="15" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+              </svg>
+            </span>
+            <div>
+              <h1 id="banner-title">--</h1>
+              <p id="banner-sub" class="banner-sub">--</p>
+            </div>
+          </div>
+          <div class="banner-right">
+            <span class="banner-stat-pill">
+              <span id="pill-tunnel-dot" class="dot" aria-hidden="true"></span>
+              <span id="lbl-tunnel">Tunnel</span>
+              <strong id="st-tunnel">--</strong>
+            </span>
+            <span class="banner-stat-pill">
+              <span id="lbl-nodes">Nodes</span>
+              <strong id="st-nodes">--</strong>
+            </span>
+            <button type="button" id="pill-alerts" class="banner-stat-pill" title="Toggle active alerts panel">
+              <span id="lbl-alerts">Alerts</span>
+              <strong id="st-alerts">--</strong>
+            </button>
+            <span class="banner-stat-pill">
+              <span id="lbl-updated">Updated</span>
+              <strong id="st-updated">--</strong>
+            </span>
+          </div>
+        </div>
+
+        <section id="alerts-drawer" class="alerts-drawer" aria-label="Active Cluster Alerts" hidden>
+          <div class="alerts-drawer__head">
+            <div class="alerts-drawer__title-group">
+              <h2 id="alerts-drawer-title" class="alerts-drawer__title">Active Alerts</h2>
+              <span id="alerts-drawer-sub" class="alerts-drawer__sub"></span>
+            </div>
+            <div class="alerts-drawer__controls">
+              <div id="alert-filter-bar" class="alert-filter-bar" role="tablist" aria-label="Filter alerts"></div>
+              <button type="button" id="btn-jump-alertmanager" class="btn btn-sm">Alertmanager</button>
+              <button type="button" id="btn-toggle-drawer" class="btn btn-ghost btn-sm" aria-expanded="true"></button>
+            </div>
+          </div>
+          <div id="alerts-drawer-body" class="alerts-drawer__body"></div>
+        </section>
+
+        <section id="kpi-section" aria-labelledby="kpi-section-title" hidden>
+          <div class="section-head">
+            <h2 id="kpi-section-title" class="section-title"></h2>
+            <span id="kpi-section-meta" class="section-meta"></span>
+          </div>
+          <div id="kpi-grid" class="pools-grid"></div>
+        </section>
+
+        <section id="service-section" aria-labelledby="service-section-title" hidden>
+          <div class="section-head">
+            <h2 id="service-section-title" class="section-title"></h2>
+            <span id="service-section-meta" class="section-meta"></span>
+          </div>
+          <div id="service-grid" class="portals-grid"></div>
+        </section>
+
+        <footer id="portal-footer" class="hint-note" hidden>
+          <span id="footer-note-text"></span>
+          <a id="footer-ext-link" class="hint-link" href="#" target="_blank" rel="noopener noreferrer" hidden>
+            <span id="footer-ext-label"></span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 17 17 7M9 7h8v8" />
+            </svg>
+          </a>
+        </footer>
+      </div>
+    </section>
+
+    <div id="frame-stage" class="frame-stage" hidden>
+      <div id="frame-containers" style="width:100%;height:100%"></div>
+      <div id="frame-offline-guard" class="frame-offline-guard" hidden>
+        <div class="frame-offline-card">
+          <h2 id="offline-card-title">Upstream Port Offline</h2>
+          <p id="offline-card-desc"></p>
+          <div class="frame-offline-actions">
+            <button type="button" id="btn-offline-retry" class="btn btn-primary btn-sm">Retry Probe</button>
+            <button type="button" id="btn-offline-back" class="btn btn-sm">Back to Overview</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="web/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "appSwitcher": true,
+  "nativeAlertDrawer": true,
+  "kpiSection": true,
+  "serviceMatrix": true,
+  "alertDeduplication": true,
+  "knownIssueAnnotations": true,
+  "offlineFrameGuard": true,
+  "snapshotCacheTtlSec": 2.5
+}

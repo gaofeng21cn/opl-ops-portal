@@ -1,0 +1,170 @@
+import { effectiveTheme } from "./theme.js";
+
+function interpolateUrl(template, theme) {
+  if (!template) return "#";
+  return String(template).replace(/\{theme\}/g, encodeURIComponent(theme));
+}
+
+export function createFrameRouter({ onViewChanged, onRetryProbe }) {
+  const overviewEl = document.getElementById("view-overview");
+  const frameStage = document.getElementById("frame-stage");
+  const frameContainers = document.getElementById("frame-containers");
+  const offlineGuard = document.getElementById("frame-offline-guard");
+  const offlineTitle = document.getElementById("offline-card-title");
+  const offlineDesc = document.getElementById("offline-card-desc");
+  const retryBtn = document.getElementById("btn-offline-retry");
+  const backBtn = document.getElementById("btn-offline-back");
+  const extLink = document.getElementById("ext-link");
+
+  const viewMap = new Map();
+  const frameEls = new Map();
+  let homeView = "overview";
+  let currentView = "overview";
+  let offlineGuardEnabled = true;
+  let latestServices = {};
+  let offlineCopy = {
+    title: "上游转发端口暂未连通",
+    desc: "本地端口 {host}:{port}（{label}）当前未响应，请确认隧道或对应容器在线后重试。",
+    retry: "重新检测",
+    back: "返回概览",
+  };
+
+  function configure(views = [], defaultHome = "overview", capabilities = {}, copyOverrides = {}) {
+    viewMap.clear();
+    frameEls.clear();
+    frameContainers.textContent = "";
+    homeView = defaultHome || "overview";
+    offlineGuardEnabled = capabilities.offlineFrameGuard !== false;
+    offlineCopy = { ...offlineCopy, ...copyOverrides };
+    retryBtn.textContent = offlineCopy.retry;
+    backBtn.textContent = offlineCopy.back;
+
+    for (const v of views) {
+      viewMap.set(v.id, v);
+      if (v.kind === "iframe") {
+        const host = document.createElement("div");
+        host.className = "frame-host";
+        host.hidden = true;
+        const iframe = document.createElement("iframe");
+        iframe.className = "portal-frame";
+        iframe.title = v.title || v.navLabel || v.id;
+        host.appendChild(iframe);
+        frameContainers.appendChild(host);
+        frameEls.set(v.id, { host, iframe });
+      }
+    }
+  }
+
+  function resolveUrl(v, isExternal = false) {
+    const tpl = isExternal ? v.externalUrlTemplate || v.urlTemplate : v.urlTemplate;
+    return interpolateUrl(tpl, effectiveTheme());
+  }
+
+  function syncActiveFrameVisibility() {
+    const v = viewMap.get(currentView);
+    if (!v || v.kind !== "iframe") {
+      overviewEl.hidden = false;
+      frameStage.hidden = true;
+      extLink.hidden = true;
+      return;
+    }
+
+    overviewEl.hidden = true;
+    frameStage.hidden = false;
+    extLink.hidden = false;
+    extLink.href = resolveUrl(v, true);
+
+    const upstreamInfo = v.upstream ? latestServices[v.upstream] : null;
+    const isOffline = offlineGuardEnabled && upstreamInfo && upstreamInfo.up === false;
+
+    for (const [id, entry] of frameEls.entries()) {
+      const shouldShow = id === currentView && !isOffline;
+      entry.host.hidden = !shouldShow;
+      if (shouldShow && !entry.iframe.dataset.loaded) {
+        entry.iframe.src = resolveUrl(v, false);
+        entry.iframe.dataset.loaded = "1";
+      }
+    }
+
+    if (isOffline) {
+      offlineGuard.hidden = false;
+      offlineTitle.textContent = offlineCopy.title;
+      offlineDesc.textContent = offlineCopy.desc
+        .replace("{host}", upstreamInfo.host || "127.0.0.1")
+        .replace("{port}", String(upstreamInfo.port || ""))
+        .replace("{label}", upstreamInfo.label || v.upstream || "");
+    } else {
+      offlineGuard.hidden = true;
+    }
+  }
+
+  function setView(viewId, updateHash = true) {
+    const target = viewMap.has(viewId) ? viewId : homeView;
+    currentView = target;
+    syncActiveFrameVisibility();
+    if (updateHash && window.location.hash !== `#${target}`) {
+      history.replaceState(null, "", `#${target}`);
+    }
+    if (onViewChanged) onViewChanged(target);
+  }
+
+  function updateServices(servicesMap = {}) {
+    latestServices = servicesMap || {};
+    if (currentView !== homeView) {
+      syncActiveFrameVisibility();
+    }
+  }
+
+  function reloadCurrentFrame() {
+    const v = viewMap.get(currentView);
+    if (!v || v.kind !== "iframe") return false;
+    const entry = frameEls.get(currentView);
+    if (!entry) return false;
+    entry.iframe.src = resolveUrl(v, false);
+    entry.iframe.dataset.loaded = "1";
+    return true;
+  }
+
+  function syncEmbeddedThemes(theme) {
+    for (const [id, entry] of frameEls.entries()) {
+      if (!entry.iframe.dataset.loaded) continue;
+      const v = viewMap.get(id);
+      if (!v) continue;
+      if (v.themeSync === "url") {
+        entry.iframe.src = interpolateUrl(v.urlTemplate, theme);
+      } else if (v.themeSync === "postMessage" && entry.iframe.contentWindow) {
+        const origin = v.postMessageOrigin || "*";
+        entry.iframe.contentWindow.postMessage({ type: "opl-theme", theme }, origin);
+      }
+    }
+    const cur = viewMap.get(currentView);
+    if (cur && cur.kind === "iframe") {
+      extLink.href = resolveUrl(cur, true);
+    }
+  }
+
+  retryBtn.addEventListener("click", async () => {
+    if (onRetryProbe) await onRetryProbe();
+    reloadCurrentFrame();
+    syncActiveFrameVisibility();
+  });
+
+  backBtn.addEventListener("click", () => setView(homeView));
+
+  window.addEventListener("hashchange", () => {
+    const hashView = window.location.hash.replace(/^#/, "");
+    if (hashView && viewMap.has(hashView) && hashView !== currentView) {
+      setView(hashView, false);
+    }
+  });
+
+  return {
+    configure,
+    setView,
+    updateServices,
+    reloadCurrentFrame,
+    syncEmbeddedThemes,
+    getCurrentView: () => currentView,
+    getHomeView: () => homeView,
+  };
+}
