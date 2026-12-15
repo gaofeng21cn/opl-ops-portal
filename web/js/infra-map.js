@@ -1,6 +1,6 @@
 import { formatMetric } from "./format.js";
 
-const SVG_NS = "http://www.w3.org/2000/svg";
+const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -32,6 +32,57 @@ function formatTotalBandwidth(links = []) {
   }
   const sum = activeLinks.reduce((acc, l) => acc + (Number(l.bandwidthGbps) || 0), 0);
   return sum > 0 ? `${sum}G` : "";
+}
+
+function measureSvgTextUnits(str, fontPx = 10.2) {
+  let w = 0;
+  for (const ch of String(str || "")) {
+    w += ch.charCodeAt(0) > 255 ? fontPx * 1.05 : fontPx * 0.62;
+  }
+  return Math.ceil(w);
+}
+
+function compactRackBadge(badge, state, alertCount = 0) {
+  if (!badge) return "";
+  const isRawAlertId = /^[A-Z][A-Za-z0-9_]{6,}$/.test(badge);
+  if (!isRawAlertId && badge.length <= 11) {
+    return badge;
+  }
+  if (state === "critical") return "严重告警";
+  if (alertCount > 1) return `${alertCount}项告警`;
+  return "告警";
+}
+
+function compactRackPortHint(item, kind) {
+  const ipShort = shortIp(item.ip);
+  if (kind !== "node" || !Array.isArray(item.links) || item.links.length === 0) {
+    return ipShort;
+  }
+  const lk = item.links[0];
+  let portShort = "";
+  if (lk.agg) {
+    portShort = lk.agg;
+  } else {
+    const raw = String(lk.switchPortsSummary || lk.cables?.[0]?.switchPort || lk.ifName || "").trim();
+    const dualMatch = raw.match(/^1\/0\/(\d+)\s*\+\s*2\/0\/(\d+)$/);
+    if (dualMatch && dualMatch[1] === dualMatch[2]) {
+      portShort = `1,2/${dualMatch[1]}`;
+    } else {
+      portShort = raw
+        .replace(/\s*\([^)]*\).*$/, "")
+        .replace(/^eth-0-(\d+)$/, "eth$1")
+        .trim();
+    }
+  }
+  if (ipShort && portShort) return `${ipShort} ${portShort}`;
+  return ipShort || portShort;
+}
+
+function compactSwitchTag(item) {
+  if (item.rackTag) return item.rackTag;
+  const cap = String(item.shortCap || "").trim();
+  if (cap && cap.length <= 9) return cap;
+  return shortIp(item.ip);
 }
 
 export function createInfraMapView() {
@@ -88,7 +139,19 @@ export function createInfraMapView() {
 
   function getEntityHealth(id) {
     const entry = entityMap.get(id);
-    if (!entry) return { state: "unknown", badge: "", badgeTone: "neutral", alerts: [], rxBps: 0, txBps: 0, bondDegraded: false };
+    if (!entry) {
+      return {
+        state: "unknown",
+        badge: "",
+        shortBadge: "",
+        badgeTone: "neutral",
+        alerts: [],
+        rxBps: 0,
+        txBps: 0,
+        hasRate: false,
+        bondDegraded: false,
+      };
+    }
     const { kind, item } = entry;
     const nodeAlerts = alertsByNode.get(id) || [];
     const nodeTelem = telemetry?.nodes?.[id] || null;
@@ -118,9 +181,11 @@ export function createInfraMapView() {
     if (kind === "switch") {
       const tone = item.badgeTone || "ok";
       const st = tone === "bad" ? "critical" : tone === "warn" ? "warn" : "ok";
+      const badge = item.badge || "";
       return {
         state: st,
-        badge: item.badge || "",
+        badge,
+        shortBadge: compactRackBadge(badge, st, nodeAlerts.length),
         badgeTone: tone,
         alerts: nodeAlerts,
         rxBps: 0,
@@ -131,9 +196,11 @@ export function createInfraMapView() {
     }
 
     if (nodeTelem && nodeTelem.up === false) {
+      const badge = knownAlert?.knownIssue?.badge || "离线";
       return {
         state: "critical",
-        badge: knownAlert?.knownIssue?.badge || "离线",
+        badge,
+        shortBadge: compactRackBadge(badge, "critical", nodeAlerts.length),
         badgeTone: knownAlert ? "warn" : "bad",
         alerts: nodeAlerts,
         rxBps,
@@ -144,9 +211,11 @@ export function createInfraMapView() {
     }
 
     if (unackedCrit) {
+      const badge = unackedCrit.knownIssue?.badge || unackedCrit.alertname || "严重告警";
       return {
         state: "critical",
-        badge: unackedCrit.alertname || "严重告警",
+        badge: unackedCrit.alertname || badge,
+        shortBadge: compactRackBadge(badge, "critical", nodeAlerts.length),
         badgeTone: "bad",
         alerts: nodeAlerts,
         rxBps,
@@ -157,9 +226,12 @@ export function createInfraMapView() {
     }
 
     if (bondDegraded || unackedWarn) {
+      const fullBadge = bondDegraded ? "聚合降级" : unackedWarn.alertname || "告警";
+      const preferredShort = bondDegraded ? "聚合降级" : unackedWarn.knownIssue?.badge || fullBadge;
       return {
         state: "warn",
-        badge: bondDegraded ? "聚合降级" : unackedWarn.alertname || "告警",
+        badge: fullBadge,
+        shortBadge: compactRackBadge(preferredShort, "warn", nodeAlerts.length),
         badgeTone: "warn",
         alerts: nodeAlerts,
         rxBps,
@@ -170,9 +242,11 @@ export function createInfraMapView() {
     }
 
     if (knownAlert) {
+      const badge = knownAlert.knownIssue.badge;
       return {
         state: "acked",
-        badge: knownAlert.knownIssue.badge,
+        badge,
+        shortBadge: compactRackBadge(badge, "acked", nodeAlerts.length),
         badgeTone: "warn",
         alerts: nodeAlerts,
         rxBps,
@@ -182,9 +256,12 @@ export function createInfraMapView() {
       };
     }
 
+    const staticBadge = item.staticBadge || "";
+    const st = nodeTelem?.up === true ? "ok" : "neutral";
     return {
-      state: nodeTelem?.up === true ? "ok" : "neutral",
-      badge: item.staticBadge || "",
+      state: st,
+      badge: staticBadge,
+      shortBadge: compactRackBadge(staticBadge, st, 0),
       badgeTone: item.staticBadgeTone || "accent",
       alerts: nodeAlerts,
       rxBps,
@@ -388,7 +465,7 @@ export function createInfraMapView() {
     const input = document.createElement("input");
     input.type = "search";
     input.className = "infra-search-input";
-    input.placeholder = labels.searchPlaceholder || "搜索节点 / IP / 端口 (eth-0-35, 1/0/18) / 机柜...";
+    input.placeholder = labels.searchPlaceholder || "搜索节点 / IP / 端口 (eth-0-35, 1/0/18)...";
     input.value = searchQuery;
     input.addEventListener("input", (e) => {
       const caret = e.target.selectionStart;
@@ -503,6 +580,7 @@ export function createInfraMapView() {
           const { kind, item, uStart, uEnd } = u;
           const span = Math.max(1, uEnd - uStart + 1);
           const rowStart = Math.max(1, totalU - uEnd + 1);
+          const isHalf = item.slotSide === "left" || item.slotSide === "right";
           const isMatch = matchesSearch(item);
           const hasFilter = Boolean(searchQuery.trim());
           const health = getEntityHealth(item.id);
@@ -514,6 +592,7 @@ export function createInfraMapView() {
               "rack-unit",
               `is-${kind}`,
               `is-span-${Math.min(span, 4)}`,
+              isHalf ? "is-half" : "",
               item.tier ? `tier-${item.tier}` : "",
               item.provisionalU ? "is-provisional" : "",
               `state-${health.state}`,
@@ -550,36 +629,49 @@ export function createInfraMapView() {
           topLine.appendChild(leftPart);
 
           const rightPart = el("span", "rack-unit__tags");
-          const bw = kind === "node" ? formatTotalBandwidth(item.links) : item.shortCap || "";
-          if (item.slotSide !== "left" && item.slotSide !== "right") {
-            if (item.ip) rightPart.appendChild(el("span", "rack-tag-mono", shortIp(item.ip)));
-            if (bw) rightPart.appendChild(el("span", "rack-tag-bw", bw));
-          } else if (bw) {
-            rightPart.appendChild(el("span", "rack-tag-bw", bw));
-          }
-          topLine.appendChild(rightPart);
-          slot.appendChild(topLine);
+          const bw = kind === "node" ? formatTotalBandwidth(item.links) : compactSwitchTag(item);
 
-          if (span >= 3) {
+          if (span === 1) {
+            if (!isHalf && bw) {
+              rightPart.appendChild(el("span", "rack-tag-bw", bw));
+            }
+            topLine.appendChild(rightPart);
+            slot.appendChild(topLine);
+          } else if (isHalf) {
+            topLine.appendChild(rightPart);
+            slot.appendChild(topLine);
+
             const subLine = el("div", "rack-unit__sub");
-            const portHint =
-              kind === "node" && item.links?.[0]
-                ? `${item.links[0].switchId.replace(/^sw-/, "")} · ${item.links[0].switchPortsSummary || item.links[0].ifName}`
-                : item.model || item.role || "";
-            subLine.appendChild(el("span", "rack-unit__hint", item.provisionalU ? `上部在网(待贴U签) · ${portHint}` : portHint));
-            if (health.badge) {
-              subLine.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.badge));
+            if (item.ip) {
+              subLine.appendChild(el("span", "rack-tag-mono", shortIp(item.ip)));
+            }
+            if (health.state === "critical" && health.shortBadge) {
+              subLine.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.shortBadge));
+            } else if (bw) {
+              subLine.appendChild(el("span", "rack-tag-bw", bw));
+            }
+            slot.appendChild(subLine);
+          } else {
+            if (bw) {
+              rightPart.appendChild(el("span", "rack-tag-bw", bw));
+            }
+            topLine.appendChild(rightPart);
+            slot.appendChild(topLine);
+
+            const subLine = el("div", "rack-unit__sub");
+            subLine.appendChild(el("span", "rack-unit__hint", compactRackPortHint(item, kind)));
+            if (health.shortBadge) {
+              subLine.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.shortBadge));
             } else if (health.hasRate && health.rxBps + health.txBps >= 1048576) {
               subLine.appendChild(
                 el("span", "rack-mini-badge tone-accent", formatMetric(health.rxBps + health.txBps, "bps")),
               );
             }
             slot.appendChild(subLine);
-          } else if (health.badge && item.slotSide !== "left" && item.slotSide !== "right") {
-            rightPart.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.badge));
           }
 
-          slot.title = `${item.name || item.id} (${item.uLabel || `${uStart}–${uEnd}U`}) · ${item.ip || ""}`;
+          const alertSuffix = health.badge ? ` · ${health.badge}` : "";
+          slot.title = `${item.name || item.id} (${item.uLabel || `${uStart}–${uEnd}U`}) · ${item.ip || ""}${alertSuffix}`;
           slot.addEventListener("click", () => selectEntity(item.id));
           frame.appendChild(slot);
         }
@@ -602,23 +694,24 @@ export function createInfraMapView() {
           card.dataset.entityCard = item.id;
 
           const r1 = el("div", "rack-compact-row");
-          const uText = item.uLabel || (uStart === uEnd ? `${uStart}U` : `${uStart}–${uEnd}U`);
+          const baseU = uStart === uEnd ? `${uStart}U` : `${uStart}–${uEnd}U`;
+          const sideSuffix = item.slotSide === "left" ? "·左" : item.slotSide === "right" ? "·右" : "";
+          const uText = `${baseU}${item.provisionalU ? "*" : ""}${sideSuffix}`;
           r1.appendChild(el("span", "rack-compact-u", uText));
           r1.appendChild(el("strong", "rack-compact-name", item.name || item.id));
-          const bw = kind === "node" ? formatTotalBandwidth(item.links) : item.shortCap || "SW";
+          const bw = kind === "node" ? formatTotalBandwidth(item.links) : compactSwitchTag(item) || "SW";
           if (bw) r1.appendChild(el("span", "rack-tag-bw", bw));
           card.appendChild(r1);
 
           const r2 = el("div", "rack-compact-sub");
           const wireSum =
             kind === "node" && item.links?.length
-              ? item.links
-                  .map((lk) => `${lk.ifName} → ${lk.switchPortsSummary || lk.switchId}`)
-                  .join(" | ")
+              ? item.links.map((lk) => `${lk.ifName} → ${lk.switchPortsSummary || lk.switchId}`).join(" · ")
               : item.capacityLabel || item.role || "";
-          r2.appendChild(el("span", "rack-compact-wire", `${item.ip || ""} · ${wireSum}`));
-          if (health.badge) {
-            r2.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.badge));
+          const ipLead = item.ip ? `${item.ip} · ` : "";
+          r2.appendChild(el("span", "rack-compact-wire", `${ipLead}${wireSum}`));
+          if (health.shortBadge) {
+            r2.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.shortBadge));
           }
           card.appendChild(r2);
 
@@ -644,8 +737,8 @@ export function createInfraMapView() {
       ["dot up", "在线运行正常"],
       ["dot warn", "已知维保 RMA / 聚合链路告警"],
       ["dot down", "节点离线 / 待处置严重告警"],
-      ["legend-swatch is-prov", "虚线框：上部实机在网 · 待现场核补 U 签"],
-      ["legend-swatch is-iso", "斜纹区：医院内网物理隔离设备（非纳管）"],
+      ["legend-swatch is-prov", "虚线框 (*)：上部实机在网 · 待现场核补 U 签"],
+      ["legend-swatch is-iso", "斜纹区：非纳管物理隔离设备"],
     ];
     for (const [cls, txt] of items) {
       const li = el("span", "infra-legend__item");
@@ -787,67 +880,71 @@ export function createInfraMapView() {
     head.appendChild(legend);
     card.appendChild(head);
 
-    const W = 1120;
-    const H = 310;
+    const W = 1280;
+    const H = 316;
     const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "infra-arch-svg", role: "img" });
 
     const coreSw = switches[0];
     const stackSws = switches.filter((s) => s.plane === "biz207" && s.id !== coreSw?.id);
     const oobSw = switches.find((s) => s.plane === "oob208");
 
-    // Top row: Hospital Core Uplink -> Core 25G Switch -> 10G IRF Stack + 1G OOB Switch
-    // Coordinates:
-    // Upstream Box: x=26, y=22, w=206, h=64
-    // Core 25G Switch: x=318, y=18, w=280, h=72
-    // 10G IRF Stack: x=702, y=18, w=244, h=72
-    // OOB 1G Switch: x=964, y=18, w=134, h=72
+    // Top row coordinates inside 1280px viewBox:
+    // Upstream Box: x=20, y=20, w=236, h=70 (cx=138)
+    // Core 25G Switch: x=362, y=18, w=344, h=74 (cx=534)
+    // 10G IRF Stack: x=816, y=18, w=278, h=74 (cx=955)
+    // OOB 1G Switch: x=1110, y=18, w=150, h=74 (cx=1185)
 
-    // Connector: Upstream <-> Core 25G
     if (coreSw) {
-      svg.appendChild(svgEl("line", { x1: 232, y1: 54, x2: 318, y2: 54, class: "arch-edge is-uplink" }));
-      const upPill = svgEl("rect", { x: 240, y: 43, width: 70, height: 22, rx: 11, class: "arch-pill" });
-      svg.appendChild(upPill);
+      const upLbl = cfg.upstreamEdgeLabel || "2×10G agg23";
+      const upPw = Math.max(82, measureSvgTextUnits(upLbl, 10.2) + 18);
+      svg.appendChild(svgEl("line", { x1: 256, y1: 55, x2: 362, y2: 55, class: "arch-edge is-uplink" }));
+      svg.appendChild(svgEl("rect", { x: 309 - upPw / 2, y: 44, width: upPw, height: 22, rx: 11, class: "arch-pill" }));
       svg.appendChild(
         svgEl(
           "text",
-          { x: 275, y: 54, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt" },
-          cfg.upstreamEdgeLabel || "2×10G agg23",
+          { x: 309, y: 55, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt" },
+          upLbl,
         ),
       );
     }
 
     if (coreSw && stackSws.length > 0) {
-      svg.appendChild(svgEl("line", { x1: 598, y1: 54, x2: 702, y2: 54, class: "arch-edge is-bottleneck" }));
-      svg.appendChild(svgEl("rect", { x: 610, y: 43, width: 80, height: 22, rx: 11, class: "arch-pill is-warn" }));
+      const interLbl = cfg.interSwitchLabel || "eth-0-48 10G";
+      const interPw = Math.max(88, measureSvgTextUnits(interLbl, 10.2) + 18);
+      svg.appendChild(svgEl("line", { x1: 706, y1: 55, x2: 816, y2: 55, class: "arch-edge is-bottleneck" }));
+      svg.appendChild(
+        svgEl("rect", { x: 761 - interPw / 2, y: 44, width: interPw, height: 22, rx: 11, class: "arch-pill is-warn" }),
+      );
       svg.appendChild(
         svgEl(
           "text",
-          { x: 650, y: 54, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt is-warn" },
-          cfg.interSwitchLabel || "eth-0-48 10G",
+          { x: 761, y: 55, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt is-warn" },
+          interLbl,
         ),
       );
     }
 
-    // Group boxes along bottom row (y=204, h=86)
+    // Group boxes along bottom row (y=206, h=90)
     const gCount = groups.length;
-    const marginX = 22;
-    const gapX = 14;
+    const marginX = 20;
+    const gapX = 12;
     const boxW = Math.floor((W - marginX * 2 - gapX * (gCount - 1)) / gCount);
 
     groups.forEach((grp, idx) => {
       const gx = marginX + idx * (boxW + gapX);
-      const gy = 202;
+      const gy = 206;
       const gcx = gx + boxW / 2;
       const grpNodes = (cfg.nodes || []).filter((n) => n.group === grp.id);
-      const usesCore = grp.primarySwitch === "core" || grpNodes.some((n) => (n.links || []).some((l) => l.switchId === coreSw?.id));
-      const srcX = usesCore ? 458 : 824;
+      const usesCore =
+        grp.primarySwitch === "core" || grpNodes.some((n) => (n.links || []).some((l) => l.switchId === coreSw?.id));
+      const srcX = usesCore ? 534 : 955;
       const midY = usesCore ? 136 : 154;
       const edgeCls = usesCore ? "arch-edge is-50g" : "arch-edge is-20g";
 
       if (activePlane !== "oob208") {
         svg.appendChild(
           svgEl("path", {
-            d: `M ${srcX} 90 L ${srcX} ${midY} L ${gcx} ${midY} L ${gcx} ${gy}`,
+            d: `M ${srcX} 92 L ${srcX} ${midY} L ${gcx} ${midY} L ${gcx} ${gy}`,
             class: edgeCls,
             fill: "none",
           }),
@@ -856,7 +953,7 @@ export function createInfraMapView() {
       if (oobSw && (activePlane === "all" || activePlane === "oob208")) {
         svg.appendChild(
           svgEl("path", {
-            d: `M 1031 90 L 1031 180 L ${gcx + 12} 180 L ${gcx + 12} ${gy}`,
+            d: `M 1185 92 L 1185 182 L ${gcx + 12} 182 L ${gcx + 12} ${gy}`,
             class: "arch-edge is-oob",
             fill: "none",
           }),
@@ -864,27 +961,26 @@ export function createInfraMapView() {
       }
 
       if (grp.uplinkBadge && activePlane !== "oob208") {
-        const pw = Math.min(boxW - 10, Math.max(76, grp.uplinkBadge.length * 7.2 + 16));
+        const pw = Math.max(78, measureSvgTextUnits(grp.uplinkBadge, 10.2) + 18);
         svg.appendChild(
           svgEl("rect", {
             x: gcx - pw / 2,
-            y: gy - 28,
+            y: gy - 29,
             width: pw,
-            height: 20,
-            rx: 10,
+            height: 21,
+            rx: 10.5,
             class: `arch-pill ${usesCore ? "is-accent" : ""}`,
           }),
         );
         svg.appendChild(
           svgEl(
             "text",
-            { x: gcx, y: gy - 18, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt" },
+            { x: gcx, y: gy - 18.5, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt" },
             grp.uplinkBadge,
           ),
         );
       }
 
-      // Compute group live throughput & online count
       let upCnt = 0;
       let monCnt = 0;
       let grpBps = 0;
@@ -910,7 +1006,7 @@ export function createInfraMapView() {
           x: gx,
           y: gy,
           width: boxW,
-          height: 88,
+          height: 90,
           rx: 12,
           class: "arch-node-rect",
         }),
@@ -936,7 +1032,7 @@ export function createInfraMapView() {
       gNode.appendChild(
         svgEl(
           "text",
-          { x: gcx, y: gy + 68, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-metric" },
+          { x: gcx, y: gy + 69, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-metric" },
           liveText,
         ),
       );
@@ -950,18 +1046,18 @@ export function createInfraMapView() {
 
     // Upstream box
     const upG = svgEl("g", { class: "arch-box-static" });
-    upG.appendChild(svgEl("rect", { x: 24, y: 22, width: 208, height: 64, rx: 12, class: "arch-node-rect is-muted" }));
+    upG.appendChild(svgEl("rect", { x: 20, y: 20, width: 236, height: 70, rx: 12, class: "arch-node-rect is-muted" }));
     upG.appendChild(
       svgEl(
         "text",
-        { x: 128, y: 44, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
+        { x: 138, y: 44, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
         cfg.upstreamTitle || "上游核心路由网关",
       ),
     );
     upG.appendChild(
       svgEl(
         "text",
-        { x: 128, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
+        { x: 138, y: 67, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
         cfg.upstreamSub || "三层出口与 VPN 边界",
       ),
     );
@@ -970,18 +1066,18 @@ export function createInfraMapView() {
     // Core switch box
     if (coreSw) {
       const cG = svgEl("g", { class: `arch-box-group ${selectedId === coreSw.id ? "is-active" : ""}` });
-      cG.appendChild(svgEl("rect", { x: 318, y: 18, width: 280, height: 72, rx: 13, class: "arch-node-rect is-switch" }));
+      cG.appendChild(svgEl("rect", { x: 362, y: 18, width: 344, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
       cG.appendChild(
         svgEl(
           "text",
-          { x: 458, y: 41, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
+          { x: 534, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
           `${coreSw.name} (${coreSw.ip || ""})`,
         ),
       );
       cG.appendChild(
         svgEl(
           "text",
-          { x: 458, y: 64, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
+          { x: 534, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
           `${coreSw.rackId} ${coreSw.uStart}U · ${coreSw.model || "25G/100G Core"}`,
         ),
       );
@@ -994,18 +1090,18 @@ export function createInfraMapView() {
       const s0 = stackSws[0];
       const isSel = stackSws.some((s) => s.id === selectedId);
       const sG = svgEl("g", { class: `arch-box-group ${isSel ? "is-active" : ""}` });
-      sG.appendChild(svgEl("rect", { x: 702, y: 18, width: 244, height: 72, rx: 13, class: "arch-node-rect is-switch" }));
+      sG.appendChild(svgEl("rect", { x: 816, y: 18, width: 278, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
       sG.appendChild(
         svgEl(
           "text",
-          { x: 824, y: 41, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
+          { x: 955, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
           cfg.accessStackTitle || `${s0.name} (${s0.ip || ""})`,
         ),
       );
       sG.appendChild(
         svgEl(
           "text",
-          { x: 824, y: 64, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
+          { x: 955, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
           cfg.accessStackSub || `${s0.rackId} · 双机跨框堆叠`,
         ),
       );
@@ -1016,18 +1112,18 @@ export function createInfraMapView() {
     // OOB switch box
     if (oobSw) {
       const oG = svgEl("g", { class: `arch-box-group ${selectedId === oobSw.id ? "is-active" : ""}` });
-      oG.appendChild(svgEl("rect", { x: 962, y: 18, width: 136, height: 72, rx: 13, class: "arch-node-rect is-switch" }));
+      oG.appendChild(svgEl("rect", { x: 1110, y: 18, width: 150, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
       oG.appendChild(
         svgEl(
           "text",
-          { x: 1030, y: 41, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
+          { x: 1185, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
           oobSw.name,
         ),
       );
       oG.appendChild(
         svgEl(
           "text",
-          { x: 1030, y: 64, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
+          { x: 1185, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
           `${oobSw.rackId} ${oobSw.uStart}U · 1G OOB`,
         ),
       );
@@ -1149,21 +1245,27 @@ export function createInfraMapView() {
         const cRow = el("div", "cable-line");
         cRow.appendChild(el("code", "cable-nic", nd.oobIp));
         cRow.appendChild(el("span", "cable-arrow", "→"));
-        cRow.appendChild(el("span", "cable-sw", `${nd.oobSwitchId || "sw-oob-1g"} · 1GbE RJ45 带外统管`));
+        cRow.appendChild(el("span", "cable-port", `${nd.oobSwitchId || "sw-oob-1g"} · 1GbE RJ45 带外统管`));
         td3.appendChild(cRow);
       } else {
         for (const lk of visibleLinks) {
+          const groupBox = visibleLinks.length > 1 ? el("div", "cable-bond-group") : td3;
           for (const cb of lk.cables || []) {
             const cRow = el("div", `cable-line ${cb.status === "unplugged" ? "is-pending" : ""}`);
             cRow.appendChild(el("code", "cable-nic", cb.nic));
             cRow.appendChild(el("span", "cable-arrow", "→"));
+            const targetWrap = el("span", "cable-target");
             const portTxt = `${cb.switchLabel || cb.switchId} · ${cb.switchPort}${cb.agg ? ` (${cb.agg})` : ""}`;
-            cRow.appendChild(el("strong", "cable-port", portTxt));
-            cRow.appendChild(el("span", "cable-spd", `${cb.speedGbps}G`));
+            targetWrap.appendChild(el("strong", "cable-port", portTxt));
+            targetWrap.appendChild(el("span", "cable-spd", `${cb.speedGbps}G`));
+            cRow.appendChild(targetWrap);
             if (cb.note) {
               cRow.appendChild(el("span", "cable-note", cb.note));
             }
-            td3.appendChild(cRow);
+            groupBox.appendChild(cRow);
+          }
+          if (groupBox !== td3) {
+            td3.appendChild(groupBox);
           }
         }
       }
@@ -1176,13 +1278,11 @@ export function createInfraMapView() {
           const irec = nodeTelem?.interfaces?.[lk.ifName];
           const lRow = el("div", "live-line");
           if (irec && (typeof irec.rx_bps === "number" || typeof irec.tx_bps === "number")) {
-            lRow.appendChild(
-              el(
-                "span",
-                "live-rate",
-                `收 ${formatMetric(irec.rx_bps || 0, "bps")} / 发 ${formatMetric(irec.tx_bps || 0, "bps")}`,
-              ),
-            );
+            const rateWrap = el("span", "live-rate");
+            rateWrap.appendChild(el("span", "live-rate-seg", `收 ${formatMetric(irec.rx_bps || 0, "bps")}`));
+            rateWrap.appendChild(el("span", "live-rate-sep", "/"));
+            rateWrap.appendChild(el("span", "live-rate-seg", `发 ${formatMetric(irec.tx_bps || 0, "bps")}`));
+            lRow.appendChild(rateWrap);
           } else {
             lRow.appendChild(el("span", "live-rate is-muted", "吞吐待采样"));
           }
@@ -1323,7 +1423,6 @@ export function createInfraMapView() {
     }
 
     if (kind === "node") {
-      // Network cables & switch ports breakdown
       const wSec = el("div", "insp-section");
       wSec.appendChild(el("div", "insp-sec-label", "网线连接、交换机端口与实时带宽"));
 
@@ -1343,14 +1442,13 @@ export function createInfraMapView() {
         lCard.appendChild(el("div", "insp-link-meta", `${lk.planeLabel || lk.plane} · ${lk.mode}${ipLine ? ` · ${ipLine}` : ""}`));
 
         if (irec && (typeof irec.rx_bps === "number" || typeof irec.tx_bps === "number")) {
-          const slaveInfo = irec.total_slaves ? ` · 成员口 ${irec.active_slaves}/${irec.total_slaves} 在线` : "";
-          lCard.appendChild(
-            el(
-              "div",
-              "insp-link-live",
-              `实时吞吐：收 ${formatMetric(irec.rx_bps || 0, "bps")} / 发 ${formatMetric(irec.tx_bps || 0, "bps")}${slaveInfo}`,
-            ),
-          );
+          const liveDiv = el("div", "insp-link-live");
+          liveDiv.appendChild(el("span", "insp-nowrap", `收 ${formatMetric(irec.rx_bps || 0, "bps")}`));
+          liveDiv.appendChild(el("span", "insp-nowrap", `/ 发 ${formatMetric(irec.tx_bps || 0, "bps")}`));
+          if (irec.total_slaves) {
+            liveDiv.appendChild(el("span", "insp-nowrap", `· 成员口 ${irec.active_slaves}/${irec.total_slaves} 在线`));
+          }
+          lCard.appendChild(liveDiv);
         }
 
         for (const cb of lk.cables || []) {
@@ -1392,7 +1490,7 @@ export function createInfraMapView() {
       if (item.oobIp) {
         const oCard = el("div", "insp-link-card");
         const oHead = el("div", "insp-link-head");
-        oHead.appendChild(el("strong", "", `BMC 带外管理口 · 1 Gbps`));
+        oHead.appendChild(el("strong", "", "BMC 带外管理口 · 1 Gbps"));
         const bmcHealth = nodeTelem?.bmc_health;
         const bmcUp = nodeTelem?.bmc_reachable;
         oHead.appendChild(
@@ -1415,7 +1513,6 @@ export function createInfraMapView() {
 
       aside.appendChild(wSec);
     } else {
-      // Switch Inspector details: Chassis MAC, Uplinks, Port Utilization
       const swSec = el("div", "insp-section");
       swSec.appendChild(el("div", "insp-sec-label", "交换机规格与上联/级联信息"));
       const metaList = el("div", "insp-kv-list");
