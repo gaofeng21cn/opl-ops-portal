@@ -325,6 +325,253 @@ class PortalEngineTests(unittest.TestCase):
             mock_srv.shutdown()
             mock_srv.server_close()
 
+    def test_public_overview_redaction_cache_and_bounds(self) -> None:
+        mock_state = _MockMonitoringState()
+        mock_state.scalars.update(
+            {
+                "count(up{job=\"cluster_nodes\"} == 1)": 31.0,
+                "count(up{job=\"cluster_nodes\"})": 31.0,
+                "count(node_cpu_seconds_total{job=\"cluster_nodes\",mode=\"idle\"})": 1824.0,
+                "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"cluster_nodes\",mode=\"idle\"}[2m])))": 12.345,
+                "sum(node_memory_MemTotal_bytes{job=\"cluster_nodes\"})": 5.0 * (1024 ** 4),
+                "sum(node_memory_MemAvailable_bytes{job=\"cluster_nodes\"})": 4.25 * (1024 ** 4),
+                "sum(slurm_jobs_running)": 7.0,
+                "sum(slurm_jobs_pending)": 2.0,
+                "sum(gpu_total_a)": 8.0,
+                "count(gpu_free_a)": 6.0,
+                "100 * avg(gpu_util_a)": 24.6,
+                "100 * sum(gpu_vram_used_a)": 18.2,
+                "sum(gpu_total_inf)": 24.0,
+                "100 * avg(gpu_util_inf)": 31.4,
+                "100 * sum(gpu_vram_used_inf)": 91.2,
+                "avg(pool_ratio)": 0.8027,
+                "sum(pool_avail)": 432.2 * (1024 ** 4),
+                "sum(pool_total)": 700.0 * (1024 ** 4),
+                "min(svc_portal_up)": 1.0,
+            }
+        )
+        mock_state.prom_alerts = [
+            {
+                "state": "firing",
+                "labels": {"alertname": "SensitiveHostAlert", "node": "secret-compute-node-09", "severity": "critical"},
+                "annotations": {"summary": "Secret internal message at 198.51.100.77"},
+                "activeAt": "2026-12-15T01:00:00Z",
+                "value": "1",
+            }
+        ]
+        mock_srv, mock_port = _start_mock_monitoring(mock_state)
+        try:
+            cfg = {
+                "brand": {"parentName": "OPL", "productName": "Ops Console"},
+                "providers": {
+                    "prometheus": {"enabled": True, "baseUrl": f"http://127.0.0.1:{mock_port}"},
+                    "alertmanager": {"enabled": False},
+                },
+                "upstreams": {
+                    "prometheus": {"label": "Prometheus", "host": "127.0.0.1", "port": mock_port, "required": True},
+                    "helper": {"label": "Helper", "host": "127.0.0.1", "port": mock_port, "required": False},
+                },
+                "banner": {
+                    "onlineNodesQuery": "count(up{job=\"node_exporter\"} == 1)",
+                    "totalNodesQuery": "count(up{job=\"node_exporter\"})",
+                },
+                "publicOverview": {
+                    "statusLabels": {
+                        "operational": "Cluster operational",
+                        "degraded": "Partial degradation",
+                        "unavailable": "Telemetry unavailable",
+                    },
+                    "cluster": {
+                        "nodesOnlineQuery": "count(up{job=\"cluster_nodes\"} == 1)",
+                        "nodesTotalQuery": "count(up{job=\"cluster_nodes\"})",
+                        "fallbackNodesTotal": 31,
+                        "cpuCoresTotalQuery": "count(node_cpu_seconds_total{job=\"cluster_nodes\",mode=\"idle\"})",
+                        "cpuUtilPctQuery": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"cluster_nodes\",mode=\"idle\"}[2m])))",
+                        "memTotalBytesQuery": "sum(node_memory_MemTotal_bytes{job=\"cluster_nodes\"})",
+                        "memAvailBytesQuery": "sum(node_memory_MemAvailable_bytes{job=\"cluster_nodes\"})",
+                        "jobsRunningQuery": "sum(slurm_jobs_running)",
+                        "jobsPendingQuery": "sum(slurm_jobs_pending)",
+                    },
+                    "gpus": [
+                        {
+                            "id": "pool-a",
+                            "label": "Accelerator A",
+                            "partition": "gpu-a",
+                            "mode": "slurm",
+                            "totalQuery": "sum(gpu_total_a)",
+                            "freeQuery": "count(gpu_free_a)",
+                            "utilPctQuery": "100 * avg(gpu_util_a)",
+                            "vramUsedPctQuery": "100 * sum(gpu_vram_used_a)",
+                        },
+                        {
+                            "id": "inf-b",
+                            "label": "Inference B",
+                            "partition": "reserved",
+                            "mode": "inference",
+                            "totalQuery": "sum(gpu_total_inf)",
+                            "utilPctQuery": "100 * avg(gpu_util_inf)",
+                            "vramUsedPctQuery": "100 * sum(gpu_vram_used_inf)",
+                        },
+                    ],
+                    "storage": [
+                        {
+                            "id": "fast",
+                            "label": "Fast Pool",
+                            "pathHint": "/pool/fast",
+                            "ratioQuery": "avg(pool_ratio)",
+                            "availBytesQuery": "sum(pool_avail)",
+                            "totalBytesQuery": "sum(pool_total)",
+                            "warnPct": 80,
+                            "dangerPct": 90,
+                        }
+                    ],
+                    "services": [
+                        {"id": "portal", "label": "Portal", "query": "min(svc_portal_up)", "required": True},
+                        {"id": "helper", "label": "Helper", "upstream": "helper", "required": False},
+                    ],
+                },
+                "views": [{"id": "overview", "navLabel": "Overview", "kind": "native"}],
+            }
+
+            portal_srv, collector = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=cfg,
+                capabilities={
+                    "snapshotCacheTtlSec": 30.0,
+                    "publicOverview": True,
+                    "publicOverviewCacheTtlSec": 30.0,
+                },
+            )
+            p_port = portal_srv.server_address[1]
+            t = threading.Thread(target=portal_srv.serve_forever, daemon=True)
+            t.start()
+            base = f"http://127.0.0.1:{p_port}"
+            try:
+                # Populate /api/summary cache first to ensure /api/public-overview uses an independent cache key
+                with urllib.request.urlopen(f"{base}/api/summary", timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                calls_after_summary = mock_state.query_calls
+
+                # 1. GET & concurrent single-flight verification
+                results: List[Dict[str, Any]] = []
+
+                def fetch_public() -> None:
+                    with urllib.request.urlopen(f"{base}/api/public-overview", timeout=3) as r:
+                        self.assertEqual(r.status, 200)
+                        results.append(json.loads(r.read().decode("utf-8")))
+
+                workers = [threading.Thread(target=fetch_public) for _ in range(10)]
+                for w in workers:
+                    w.start()
+                for w in workers:
+                    w.join()
+
+                self.assertEqual(len(results), 10)
+                calls_after_public = mock_state.query_calls
+                self.assertEqual(calls_after_public - calls_after_summary, 19)
+
+                payload = results[0]
+                serialized = json.dumps(payload, ensure_ascii=False)
+                self.assertEqual(payload["status"], "operational")
+                self.assertEqual(payload["cache_ttl_sec"], 30)
+                self.assertEqual(payload["cluster"]["nodes_online"], 31)
+                self.assertEqual(payload["cluster"]["cpu_cores_total"], 1824)
+                self.assertAlmostEqual(payload["cluster"]["cpu_util_pct"], 12.3)
+                self.assertAlmostEqual(payload["cluster"]["mem_avail_tib"], 4.25)
+                self.assertEqual(payload["cluster"]["jobs_running"], 7)
+                self.assertEqual(payload["gpus"][0]["free"], 6)
+                self.assertEqual(payload["gpus"][0]["busy"], 2)
+                self.assertIsNone(payload["gpus"][1]["free"])
+                self.assertEqual(payload["storage"][0]["level"], "warn")
+                self.assertEqual([s["status"] for s in payload["services"]], ["up", "up"])
+                # Redaction checks: zero alert details or hostnames/IPs leaked
+                self.assertNotIn("SensitiveHostAlert", serialized)
+                self.assertNotIn("secret-compute-node-09", serialized)
+                self.assertNotIn("198.51.100.77", serialized)
+                self.assertNotIn("127.0.0.1", serialized)
+
+                # Subsequent hit served from 30s public cache without extra Prometheus queries
+                with urllib.request.urlopen(f"{base}/api/public-overview", timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                self.assertEqual(mock_state.query_calls, calls_after_public)
+
+                # HEAD method supported
+                head_req = urllib.request.Request(f"{base}/api/public-overview", method="HEAD")
+                with urllib.request.urlopen(head_req, timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertEqual(r.read(), b"")
+
+                # Strict path match (nested path -> 404)
+                with self.assertRaises(urllib.error.HTTPError) as nested_ctx:
+                    urllib.request.urlopen(f"{base}/ops-portal/api/public-overview", timeout=3)
+                self.assertEqual(nested_ctx.exception.code, 404)
+                nested_ctx.exception.close()
+            finally:
+                portal_srv.shutdown()
+                portal_srv.server_close()
+                collector.close()
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
+        # 2. Offline Prometheus degrades gracefully without 500, and disabled capability returns 404
+        import socket
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            dead_port = s.getsockname()[1]
+
+        offline_cfg = validate_portal_config(
+            {
+                "providers": {"prometheus": {"enabled": True, "baseUrl": f"http://127.0.0.1:{dead_port}"}},
+                "upstreams": {"prometheus": {"label": "Prometheus", "port": dead_port, "required": True}},
+                "publicOverview": {
+                    "cluster": {"fallbackNodesTotal": 31},
+                    "services": [{"id": "portal", "label": "Portal", "query": "min(svc_portal_up)", "required": True}],
+                },
+                "views": [{"id": "overview", "navLabel": "Overview"}],
+            }
+        )
+        srv_off, col_off = create_portal_server(
+            host="127.0.0.1",
+            port=0,
+            portal_config=offline_cfg,
+            capabilities={"publicOverview": True, "publicOverviewCacheTtlSec": 30.0},
+        )
+        t_off = threading.Thread(target=srv_off.serve_forever, daemon=True)
+        t_off.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{srv_off.server_address[1]}/api/public-overview", timeout=3) as r:
+                self.assertEqual(r.status, 200)
+                off_payload = json.loads(r.read().decode("utf-8"))
+            self.assertEqual(off_payload["status"], "unavailable")
+            self.assertEqual(off_payload["cluster"]["nodes_total"], 31)
+            self.assertIsNone(off_payload["cluster"]["nodes_online"])
+            self.assertEqual(off_payload["services"][0]["status"], "unknown")
+        finally:
+            srv_off.shutdown()
+            srv_off.server_close()
+            col_off.close()
+
+        srv_dis, col_dis = create_portal_server(
+            host="127.0.0.1",
+            port=0,
+            portal_config=offline_cfg,
+            capabilities={"publicOverview": False},
+        )
+        t_dis = threading.Thread(target=srv_dis.serve_forever, daemon=True)
+        t_dis.start()
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as dis_ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{srv_dis.server_address[1]}/api/public-overview", timeout=3)
+            self.assertEqual(dis_ctx.exception.code, 404)
+            dis_ctx.exception.close()
+        finally:
+            srv_dis.shutdown()
+            srv_dis.server_close()
+            col_dis.close()
+
 
 if __name__ == "__main__":
     unittest.main()

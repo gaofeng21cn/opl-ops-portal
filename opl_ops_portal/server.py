@@ -32,6 +32,7 @@ MIME_OVERRIDES = {
 class ReusableHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 64
 
 
 def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) -> Type[BaseHTTPRequestHandler]:
@@ -49,6 +50,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             content_type: str,
             data: bytes,
             cache_control: str = "no-store",
+            send_body: bool = True,
         ) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
@@ -57,11 +59,12 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
-            self.wfile.write(data)
+            if send_body:
+                self.wfile.write(data)
 
-        def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
+        def _send_json(self, code: int, payload: Dict[str, Any], send_body: bool = True) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self._send_bytes(code, "application/json; charset=utf-8", body)
+            self._send_bytes(code, "application/json; charset=utf-8", body, send_body=send_body)
 
         def _serve_static(self, rel_path: str) -> None:
             if "\x00" in rel_path:
@@ -80,10 +83,10 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             ctype = MIME_OVERRIDES.get(ext) or mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
             self._send_bytes(200, ctype, candidate.read_bytes(), cache_control="no-cache")
 
-        def _serve_index(self) -> None:
+        def _serve_index(self, send_body: bool = True) -> None:
             index_file = (resolved_web_root / "index.html").resolve()
             if not index_file.is_file():
-                self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=send_body)
                 return
             html = index_file.read_text(encoding="utf-8")
             boot_obj = {
@@ -101,7 +104,28 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
 
                 safe_title = html_mod.escape(p_title)
                 html = html.replace("<title>OPL · Ops Console</title>", f"<title>{safe_title}</title>", 1)
-            self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"), cache_control="no-store")
+            self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"), cache_control="no-store", send_body=send_body)
+
+        def do_HEAD(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            raw_path = urllib.parse.unquote(parsed.path or "/")
+
+            if raw_path in ("/", "/index.html"):
+                self._serve_index(send_body=False)
+                return
+
+            if raw_path == "/healthz" or raw_path.endswith("/healthz"):
+                self._send_bytes(200, "text/plain; charset=utf-8", b"ok\n", send_body=False)
+                return
+
+            if raw_path == "/api/public-overview":
+                if not collector.public_overview_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                self._send_json(200, collector.get_public_overview(), send_body=False)
+                return
+
+            self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
 
         def do_GET(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
@@ -113,6 +137,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
 
             if raw_path == "/healthz" or raw_path.endswith("/healthz"):
                 self._send_bytes(200, "text/plain; charset=utf-8", b"ok\n")
+                return
+
+            if raw_path == "/api/public-overview":
+                if not collector.public_overview_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                self._send_json(200, collector.get_public_overview())
                 return
 
             if raw_path == "/api/config" or raw_path.endswith("/api/config"):

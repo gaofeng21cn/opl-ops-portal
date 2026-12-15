@@ -186,6 +186,71 @@
       }
     ]
   },
+  "publicOverview": {
+    "statusLabels": {
+      "operational": "Core compute, storage, and research services operational",
+      "degraded": "Partial service degradation or high storage usage",
+      "unavailable": "Live telemetry temporarily unavailable"
+    },
+    "cluster": {
+      "nodesOnlineQuery": "count(up{job=\"node_exporter\"} == 1)",
+      "nodesTotalQuery": "count(up{job=\"node_exporter\"})",
+      "fallbackNodesTotal": 16,
+      "cpuCoresTotalQuery": "count(node_cpu_seconds_total{job=\"node_exporter\",mode=\"idle\"})",
+      "cpuUtilPctQuery": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"node_exporter\",mode=\"idle\"}[2m])))",
+      "memTotalBytesQuery": "sum(node_memory_MemTotal_bytes{job=\"node_exporter\"})",
+      "memAvailBytesQuery": "sum(node_memory_MemAvailable_bytes{job=\"node_exporter\"})",
+      "jobsRunningQuery": "sum(slurm_jobs_running)",
+      "jobsPendingQuery": "sum(slurm_jobs_pending)"
+    },
+    "gpus": [
+      {
+        "id": "gpu-pool-a",
+        "label": "Accelerator Pool A",
+        "partition": "gpu-a",
+        "mode": "slurm",
+        "totalQuery": "sum(gpu_count)",
+        "freeQuery": "count(gpu_util_ratio < 0.05)",
+        "utilPctQuery": "100 * avg(gpu_util_ratio)",
+        "vramUsedPctQuery": "100 * sum(gpu_mem_used_bytes) / clamp_min(sum(gpu_mem_total_bytes), 1)"
+      },
+      {
+        "id": "inference-pool",
+        "label": "Dedicated Inference Pool",
+        "partition": "reserved",
+        "mode": "inference",
+        "totalQuery": "sum(inference_gpu_count)",
+        "utilPctQuery": "100 * avg(inference_gpu_util_ratio)",
+        "vramUsedPctQuery": "100 * sum(inference_gpu_mem_used_bytes) / clamp_min(sum(inference_gpu_mem_total_bytes), 1)"
+      }
+    ],
+    "storage": [
+      {
+        "id": "pool-primary",
+        "label": "Primary Shared Pool",
+        "pathHint": "/pool/primary",
+        "ratioQuery": "avg(opl_zfs_pool_capacity_ratio)",
+        "availBytesQuery": "sum(node_filesystem_avail_bytes{mountpoint=\"/pool/primary\"})",
+        "totalBytesQuery": "sum(node_filesystem_size_bytes{mountpoint=\"/pool/primary\"})",
+        "warnPct": 80,
+        "dangerPct": 90
+      }
+    ],
+    "services": [
+      {
+        "id": "slurm",
+        "label": "Slurm Scheduler",
+        "query": "min(slurm_ctld_up)",
+        "required": true
+      },
+      {
+        "id": "grafana",
+        "label": "Grafana",
+        "upstream": "grafana",
+        "required": false
+      }
+    ]
+  },
   "views": [
     {
       "id": "overview",
