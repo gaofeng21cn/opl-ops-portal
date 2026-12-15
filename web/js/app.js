@@ -41,6 +41,18 @@ function applyBrandConfig(cfg) {
   document.title = brand.pageTitle || `${brand.parentName || "OPL"} · ${brand.productName || "Ops Console"}`;
   document.getElementById("brand-parent").textContent = brand.parentName || "OPL";
   document.getElementById("brand-product").textContent = brand.productName || "Ops Console";
+  const brandMarkEl = document.querySelector("#brand-home-btn .opl-wb-mark");
+  const rawLogoUrl = typeof brand.logoUrl === "string" ? brand.logoUrl.trim() : "";
+  if (brandMarkEl && rawLogoUrl.startsWith("/") && !rawLogoUrl.startsWith("//")) {
+    const img = document.createElement("img");
+    img.src = rawLogoUrl;
+    img.width = 20;
+    img.height = 20;
+    img.alt = "";
+    img.setAttribute("aria-hidden", "true");
+    brandMarkEl.classList.add("opl-wb-mark--img");
+    brandMarkEl.replaceChildren(img);
+  }
   if (brand.extWindowLabel) {
     document.getElementById("ext-link-label").textContent = brand.extWindowLabel;
   }

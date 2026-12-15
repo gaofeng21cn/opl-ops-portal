@@ -745,6 +745,40 @@ class PortalEngineTests(unittest.TestCase):
             mock_srv.shutdown()
             mock_srv.server_close()
 
+    def test_optional_brand_favicons_injection_and_sanitization(self) -> None:
+        portal_cfg = validate_portal_config(
+            {
+                "brand": {
+                    "parentName": "Lab",
+                    "productName": "Ops",
+                    "pageTitle": "Lab Ops",
+                    "faviconUrl": "/favicon.ico",
+                    "faviconSvgUrl": "/public/lab-logo.svg",
+                    "appleTouchIconUrl": "https://evil.example/icon.png",
+                },
+                "providers": {
+                    "prometheus": {"enabled": False},
+                    "alertmanager": {"enabled": False},
+                },
+                "upstreams": {},
+            }
+        )
+        srv, col = create_portal_server(host="127.0.0.1", port=0, portal_config=portal_cfg, capabilities={})
+        t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+        t_srv.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/", timeout=3) as r:
+                body = r.read().decode("utf-8")
+            self.assertIn('<link rel="icon" sizes="48x48" href="/favicon.ico">', body)
+            self.assertIn('<link rel="icon" type="image/svg+xml" href="/public/lab-logo.svg">', body)
+            self.assertNotIn('<link rel="apple-touch-icon"', body)
+            head_links = [ln for ln in body.splitlines() if "<link " in ln]
+            self.assertFalse(any("evil.example" in ln for ln in head_links))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            col.close()
+
 
 if __name__ == "__main__":
     unittest.main()

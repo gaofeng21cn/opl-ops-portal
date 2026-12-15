@@ -57,6 +57,17 @@
   justify-content: center;
 }
 
+.opl-wb-mark--img {
+  background: transparent;
+  border-color: transparent;
+}
+
+.opl-wb-mark--img img {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
 .opl-wb-wordmark {
   display: inline-flex;
   align-items: baseline;
