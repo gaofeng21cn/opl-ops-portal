@@ -16,7 +16,9 @@ body {
   margin: 0;
   padding: 0;
   block-size: 100%;
-  background: var(--opl-bg-app);
+  background:
+    radial-gradient(960px 380px at 50% -40px, var(--opl-accent-soft), transparent 72%),
+    var(--opl-bg-app);
   color: var(--opl-ink-primary);
   font-family: var(--opl-font-sans);
   line-height: 1.5;

@@ -59,3 +59,5 @@ export function renderCodeRichText(container, text) {
     }
   }
 }
+
+export const formatMetricValue = formatMetric;

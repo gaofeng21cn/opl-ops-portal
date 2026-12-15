@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import mimetypes
 import sys
@@ -66,6 +67,40 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self._send_bytes(code, "application/json; charset=utf-8", body, send_body=send_body)
 
+        def _resolve_viewer_and_config(self) -> tuple[Dict[str, Any], Dict[str, Any]]:
+            raw_cfg = collector.portal_config
+            admin_users = raw_cfg.get("adminUsers")
+            raw_user = (
+                self.headers.get("X-Forwarded-User")
+                or self.headers.get("X-Remote-User")
+                or ""
+            ).strip()
+            if isinstance(admin_users, list) and len(admin_users) > 0:
+                allowed = {str(u).strip().lower() for u in admin_users if str(u).strip()}
+                is_admin = bool(raw_user and raw_user.lower() in allowed)
+            else:
+                is_admin = True
+
+            viewer = {"authenticated": bool(raw_user), "isAdmin": is_admin}
+            client_cfg = copy.deepcopy(raw_cfg)
+            client_cfg.pop("adminUsers", None)
+            if not is_admin:
+                if isinstance(client_cfg.get("views"), list):
+                    client_cfg["views"] = [v for v in client_cfg["views"] if not v.get("adminOnly")]
+                if isinstance(client_cfg.get("serviceSection"), dict) and isinstance(
+                    client_cfg["serviceSection"].get("cards"), list
+                ):
+                    client_cfg["serviceSection"]["cards"] = [
+                        c for c in client_cfg["serviceSection"]["cards"] if not c.get("adminOnly")
+                    ]
+                if isinstance(client_cfg.get("switcher"), dict) and isinstance(
+                    client_cfg["switcher"].get("items"), list
+                ):
+                    client_cfg["switcher"]["items"] = [
+                        it for it in client_cfg["switcher"]["items"] if not it.get("adminOnly")
+                    ]
+            return viewer, client_cfg
+
         def _serve_static(self, rel_path: str) -> None:
             if "\x00" in rel_path:
                 self._send_bytes(400, "text/plain; charset=utf-8", b"Bad Request\n")
@@ -89,7 +124,8 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=send_body)
                 return
             html = index_file.read_text(encoding="utf-8")
-            brand_cfg = collector.portal_config.get("brand") or {}
+            viewer, client_cfg = self._resolve_viewer_and_config()
+            brand_cfg = client_cfg.get("brand") or {}
             icon_tags = []
 
             def _safe_rel_url(raw: Any) -> Optional[str]:
@@ -115,7 +151,8 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
 
             boot_obj = {
                 "ok": True,
-                "config": collector.portal_config,
+                "viewer": viewer,
+                "config": client_cfg,
                 "capabilities": collector.capabilities,
             }
             boot_json = json.dumps(boot_obj, ensure_ascii=False).replace("</", "<\\/")
@@ -176,11 +213,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 return
 
             if raw_path == "/api/config" or raw_path.endswith("/api/config"):
+                viewer, client_cfg = self._resolve_viewer_and_config()
                 self._send_json(
                     200,
                     {
                         "ok": True,
-                        "config": collector.portal_config,
+                        "viewer": viewer,
+                        "config": client_cfg,
                         "capabilities": collector.capabilities,
                     },
                 )

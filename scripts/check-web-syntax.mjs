@@ -11,6 +11,7 @@ const jsDir = path.join(webDir, "js");
 const jsFiles = fs
   .readdirSync(jsDir)
   .filter((name) => name.endsWith(".js"))
+  .sort()
   .map((name) => path.join(jsDir, name));
 
 assert.ok(jsFiles.length >= 6, "Expected modular web/js/*.js files");
@@ -19,7 +20,96 @@ for (const file of jsFiles) {
   execFileSync(process.execPath, ["--check", file], { stdio: "inherit" });
 }
 
+/**
+ * Extract named ES module exports from a source file so static import mismatches
+ * (e.g. `import { missingFn } from "./format.js"`) fail immediately at CI / self-test time.
+ */
+function collectNamedExports(src) {
+  const exported = new Set();
+  for (const m of src.matchAll(/\bexport\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)) {
+    exported.add(m[1]);
+  }
+  for (const m of src.matchAll(/\bexport\s+(?:const|let|var|class)\s+([A-Za-z_$][\w$]*)/g)) {
+    exported.add(m[1]);
+  }
+  for (const m of src.matchAll(/\bexport\s*\{([^}]+)\}/g)) {
+    for (const part of m[1].split(",")) {
+      const cleaned = part.trim();
+      if (!cleaned) continue;
+      const asMatch = cleaned.split(/\s+as\s+/);
+      exported.add((asMatch[1] || asMatch[0]).trim());
+    }
+  }
+  if (/\bexport\s+default\b/.test(src)) {
+    exported.add("default");
+  }
+  return exported;
+}
+
+const exportsByFile = new Map();
+const sourcesByFile = new Map();
+for (const file of jsFiles) {
+  const src = fs.readFileSync(file, "utf8");
+  sourcesByFile.set(file, src);
+  exportsByFile.set(file, collectNamedExports(src));
+}
+
+let verifiedImports = 0;
+for (const [file, src] of sourcesByFile.entries()) {
+  for (const m of src.matchAll(/\bimport\s+([^;]+?)\s+from\s+["']([^"']+)["']/g)) {
+    const clause = m[1].trim();
+    const spec = m[2].trim();
+    assert.ok(
+      spec.startsWith("./") || spec.startsWith("../"),
+      `[${path.basename(file)}] External bare/CDN import forbidden in zero-dependency web UI: ${spec}`,
+    );
+    const targetPath = path.resolve(path.dirname(file), spec);
+    assert.ok(
+      exportsByFile.has(targetPath),
+      `[${path.basename(file)}] Import target not found: ${spec} -> ${targetPath}`,
+    );
+    const targetExports = exportsByFile.get(targetPath);
+
+    const namedBlock = clause.match(/\{([^}]+)\}/);
+    if (namedBlock) {
+      for (const rawSym of namedBlock[1].split(",")) {
+        const cleaned = rawSym.trim();
+        if (!cleaned) continue;
+        const importedName = cleaned.split(/\s+as\s+/)[0].trim();
+        assert.ok(
+          targetExports.has(importedName),
+          `[${path.basename(file)}] Module '${spec}' does not export '${importedName}' (available: ${[...targetExports].join(", ")})`,
+        );
+        verifiedImports += 1;
+      }
+    }
+
+    const prefixBeforeBrace = clause.split("{")[0].replace(/,\s*$/, "").trim();
+    if (prefixBeforeBrace && !prefixBeforeBrace.startsWith("*")) {
+      assert.ok(
+        targetExports.has("default"),
+        `[${path.basename(file)}] Module '${spec}' has no default export for '${prefixBeforeBrace}'`,
+      );
+      verifiedImports += 1;
+    }
+  }
+}
+
 const indexHtml = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
+const htmlIds = new Set([...indexHtml.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+
+let verifiedDomIds = 0;
+for (const [file, src] of sourcesByFile.entries()) {
+  for (const m of src.matchAll(/\bdocument\.getElementById\(\s*["']([^"']+)["']\s*\)/g)) {
+    const id = m[1];
+    assert.ok(
+      htmlIds.has(id),
+      `[${path.basename(file)}] References missing DOM id="#${id}" in web/index.html`,
+    );
+    verifiedDomIds += 1;
+  }
+}
+
 const tokensCss = fs.readFileSync(path.join(webDir, "styles", "opl-brand-tokens.css"), "utf8");
 const wbCss = fs.readFileSync(path.join(webDir, "styles", "opl-workbench.css"), "utf8");
 
@@ -27,4 +117,11 @@ assert.ok(indexHtml.includes("opl-wb-topbar"), "web/index.html must mount 48px .
 assert.ok(tokensCss.includes("#0369a1") && tokensCss.includes("#38bdf8"), "Brand tokens must keep OPL Sky-Cobalt #0369a1/#38bdf8");
 assert.ok(wbCss.includes("--opl-topbar-workbench-h"), "Workbench CSS must preserve 48px workbench height token");
 
-console.log(JSON.stringify({ ok: true, checkedJsModules: jsFiles.length }));
+console.log(
+  JSON.stringify({
+    ok: true,
+    checkedJsModules: jsFiles.length,
+    verifiedImports,
+    verifiedDomIds,
+  }),
+);

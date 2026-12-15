@@ -27,7 +27,7 @@ export function createAlertsDrawer({ onJumpView }) {
     jumpAlerts: "告警中心",
   };
 
-  function configure(alertsCfg = {}, capabilities = {}) {
+  function configure(alertsCfg = {}, capabilities = {}, options = {}) {
     if (!capabilities.nativeAlertDrawer) {
       root.hidden = true;
       return;
@@ -41,6 +41,7 @@ export function createAlertsDrawer({ onJumpView }) {
       labels.empty = alertsCfg.emptyText;
     }
     jumpAmBtn.textContent = labels.jumpAlerts;
+    jumpAmBtn.hidden = options.canJumpAlertmanager === false;
     syncCollapseUi();
   }
 

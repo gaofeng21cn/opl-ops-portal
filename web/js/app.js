@@ -57,6 +57,25 @@ function applyBrandConfig(cfg) {
     document.getElementById("ext-link-label").textContent = brand.extWindowLabel;
   }
 
+  const topPortalBtn = document.getElementById("top-portal-btn");
+  if (topPortalBtn) {
+    if (brand.portalAction?.url) {
+      topPortalBtn.hidden = false;
+      topPortalBtn.href = brand.portalAction.url;
+      topPortalBtn.title = brand.portalAction.title || brand.portalAction.label || "";
+      if (brand.portalAction.newTab) {
+        topPortalBtn.target = "_blank";
+        topPortalBtn.rel = "noopener noreferrer";
+      } else {
+        topPortalBtn.removeAttribute("target");
+        topPortalBtn.removeAttribute("rel");
+      }
+      document.getElementById("top-portal-label").textContent = brand.portalAction.label || "Portal";
+    } else {
+      topPortalBtn.hidden = true;
+    }
+  }
+
   const topExtBtn = document.getElementById("top-external-btn");
   if (brand.externalAction?.url) {
     topExtBtn.hidden = false;
@@ -229,19 +248,36 @@ async function boot() {
   }
   portalConfig = payload.config || {};
   capabilities = payload.capabilities || {};
+  const isAdmin = payload.viewer?.isAdmin !== false;
 
   applyBrandConfig(portalConfig);
   const homeView = portalConfig.brand?.homeView || "overview";
   const activeViews = (portalConfig.views || []).filter(
-    (v) => v.kind !== "infra-map" || (capabilities.infraMap !== false && infraView.hasData(portalConfig.infraMap)),
+    (v) =>
+      (isAdmin || !v.adminOnly) &&
+      (v.kind !== "infra-map" || (capabilities.infraMap !== false && infraView.hasData(portalConfig.infraMap))),
   );
+  const hasAlertsView = activeViews.some((v) => v.id === "alerts");
+
+  const filteredSwitcher = portalConfig.switcher
+    ? {
+        ...portalConfig.switcher,
+        items: (portalConfig.switcher.items || []).filter((item) => isAdmin || !item.adminOnly),
+      }
+    : null;
+  const filteredServiceSection = portalConfig.serviceSection
+    ? {
+        ...portalConfig.serviceSection,
+        cards: (portalConfig.serviceSection.cards || []).filter((card) => isAdmin || !card.adminOnly),
+      }
+    : null;
 
   infraView.configure(portalConfig.infraMap || {}, capabilities.infraMap !== false);
   nav.buildNav(activeViews);
-  nav.buildSwitcher(portalConfig.switcher, capabilities.appSwitcher !== false);
-  nav.buildServiceCards(portalConfig.serviceSection, capabilities.serviceMatrix !== false);
+  nav.buildSwitcher(filteredSwitcher, capabilities.appSwitcher !== false);
+  nav.buildServiceCards(filteredServiceSection, capabilities.serviceMatrix !== false);
   kpiSection.build(portalConfig.kpiSection, capabilities.kpiSection !== false);
-  alertsDrawer.configure(portalConfig.alerts || {}, capabilities);
+  alertsDrawer.configure(portalConfig.alerts || {}, capabilities, { canJumpAlertmanager: hasAlertsView });
   router.configure(activeViews, homeView, capabilities, portalConfig.offlineGuardCopy || {});
 
   document.getElementById("brand-home-btn").addEventListener("click", () => router.setView(homeView));
