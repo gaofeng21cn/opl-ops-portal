@@ -89,19 +89,41 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=send_body)
                 return
             html = index_file.read_text(encoding="utf-8")
+            brand_cfg = collector.portal_config.get("brand") or {}
+            icon_tags = []
+
+            def _safe_rel_url(raw: Any) -> Optional[str]:
+                if not isinstance(raw, str):
+                    return None
+                val = raw.strip()
+                if not val or not val.startswith("/") or val.startswith("//"):
+                    return None
+                if any(ch in val for ch in ('"', "'", "<", ">", "\r", "\n", "\x00")):
+                    return None
+                return val
+
+            import html as html_mod
+
+            for key, attrs in (
+                ("faviconUrl", 'rel="icon" sizes="48x48"'),
+                ("faviconSvgUrl", 'rel="icon" type="image/svg+xml"'),
+                ("appleTouchIconUrl", 'rel="apple-touch-icon"'),
+            ):
+                safe_u = _safe_rel_url(brand_cfg.get(key))
+                if safe_u:
+                    icon_tags.append(f'<link {attrs} href="{html_mod.escape(safe_u, quote=True)}">')
+
             boot_obj = {
                 "ok": True,
                 "config": collector.portal_config,
                 "capabilities": collector.capabilities,
             }
             boot_json = json.dumps(boot_obj, ensure_ascii=False).replace("</", "<\\/")
-            boot_tag = f"<script>window.__OPL_PORTAL_BOOT__={boot_json};</script>\n</head>"
+            head_inject = "\n".join(icon_tags + [f"<script>window.__OPL_PORTAL_BOOT__={boot_json};</script>", "</head>"])
             if "</head>" in html:
-                html = html.replace("</head>", boot_tag, 1)
-            p_title = str((collector.portal_config.get("brand") or {}).get("pageTitle") or "")
+                html = html.replace("</head>", head_inject, 1)
+            p_title = str(brand_cfg.get("pageTitle") or "")
             if p_title:
-                import html as html_mod
-
                 safe_title = html_mod.escape(p_title)
                 html = html.replace("<title>OPL · Ops Console</title>", f"<title>{safe_title}</title>", 1)
             self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"), cache_control="no-store", send_body=send_body)
