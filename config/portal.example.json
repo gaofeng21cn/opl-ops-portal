@@ -251,11 +251,181 @@
       }
     ]
   },
+  "infraMap": {
+    "defaultMode": "racks",
+    "racks": [
+      {
+        "id": "R-01",
+        "name": "R-01",
+        "role": "Core Switching & Storage",
+        "totalU": 42
+      },
+      {
+        "id": "R-02",
+        "name": "R-02",
+        "role": "GPU & CPU Compute",
+        "totalU": 42
+      }
+    ],
+    "switches": [
+      {
+        "id": "sw-core-01",
+        "name": "sw-core-01",
+        "rackId": "R-01",
+        "uStart": 40,
+        "uEnd": 40,
+        "ip": "192.0.2.254",
+        "plane": "biz207",
+        "supportedPlanes": ["biz207", "stor12"],
+        "model": "48x25G / 8x100G Core",
+        "role": "25G LACP Core Switch",
+        "shortCap": "25G/100G",
+        "capacityLabel": "48×25G SFP28 + 8×100G QSFP28"
+      },
+      {
+        "id": "sw-oob-01",
+        "name": "sw-oob-01",
+        "rackId": "R-01",
+        "uStart": 38,
+        "uEnd": 38,
+        "ip": "198.51.100.254",
+        "plane": "oob208",
+        "supportedPlanes": ["oob208"],
+        "model": "48x1GbE OOB Switch",
+        "role": "1G Out-of-Band BMC Switch",
+        "shortCap": "1G OOB",
+        "capacityLabel": "48×1GbE RJ45"
+      }
+    ],
+    "groups": [
+      {
+        "id": "grp-storage",
+        "title": "Primary Shared Storage",
+        "shortTitle": "Storage Pool",
+        "primarySwitch": "core",
+        "uplinkBadge": "50G LACP",
+        "portsHint": "eth-0-1..4"
+      },
+      {
+        "id": "grp-compute",
+        "title": "GPU & CPU Compute",
+        "shortTitle": "Compute Nodes",
+        "primarySwitch": "core",
+        "uplinkBadge": "50G LACP",
+        "portsHint": "eth-0-5..8"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "storage-01",
+        "name": "storage-01",
+        "group": "grp-storage",
+        "tier": "storage",
+        "rackId": "R-01",
+        "uStart": 10,
+        "uEnd": 13,
+        "role": "Shared ZFS Storage Node",
+        "model": "4U 60-Bay Storage Server",
+        "ip": "192.0.2.21",
+        "oobIp": "198.51.100.21",
+        "oobSwitchId": "sw-oob-01",
+        "links": [
+          {
+            "ifName": "bond0",
+            "plane": "biz207",
+            "planeLabel": "Frontend Data Plane",
+            "mode": "802.3ad LACP",
+            "mtu": 1500,
+            "bandwidthGbps": 50,
+            "ip": "192.0.2.21",
+            "switchId": "sw-core-01",
+            "switchPortsSummary": "eth-0-1..2 (agg1)",
+            "cables": [
+              {
+                "nic": "ens1f0",
+                "switchId": "sw-core-01",
+                "switchLabel": "sw-core-01",
+                "switchPort": "eth-0-1",
+                "agg": "agg1",
+                "speedGbps": 25
+              },
+              {
+                "nic": "ens1f1",
+                "switchId": "sw-core-01",
+                "switchLabel": "sw-core-01",
+                "switchPort": "eth-0-2",
+                "agg": "agg1",
+                "speedGbps": 25
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "gpu-01",
+        "name": "gpu-01",
+        "group": "grp-compute",
+        "tier": "gpu",
+        "rackId": "R-02",
+        "uStart": 6,
+        "uEnd": 9,
+        "role": "8x GPU Training Node",
+        "model": "4U Accelerator Server",
+        "ip": "192.0.2.11",
+        "oobIp": "198.51.100.11",
+        "oobSwitchId": "sw-oob-01",
+        "links": [
+          {
+            "ifName": "bond0",
+            "plane": "biz207",
+            "planeLabel": "Frontend Data Plane",
+            "mode": "802.3ad LACP",
+            "mtu": 1500,
+            "bandwidthGbps": 50,
+            "ip": "192.0.2.11",
+            "switchId": "sw-core-01",
+            "switchPortsSummary": "eth-0-5..6 (agg3)",
+            "cables": [
+              {
+                "nic": "ens2f0",
+                "switchId": "sw-core-01",
+                "switchLabel": "sw-core-01",
+                "switchPort": "eth-0-5",
+                "agg": "agg3",
+                "speedGbps": 25
+              },
+              {
+                "nic": "ens2f1",
+                "switchId": "sw-core-01",
+                "switchLabel": "sw-core-01",
+                "switchPort": "eth-0-6",
+                "agg": "agg3",
+                "speedGbps": 25
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "telemetry": {
+      "nodeLabel": "node",
+      "deviceLabel": "device",
+      "bondLabel": "bond",
+      "nodeUpQuery": "up{job=\"node_exporter\"}",
+      "linkRxBpsQuery": "rate(node_network_receive_bytes_total{device=~\"bond.*\"}[2m])",
+      "linkTxBpsQuery": "rate(node_network_transmit_bytes_total{device=~\"bond.*\"}[2m])"
+    }
+  },
   "views": [
     {
       "id": "overview",
       "navLabel": "Overview",
       "kind": "native"
+    },
+    {
+      "id": "infra",
+      "navLabel": "Racks & Wiring",
+      "kind": "infra-map"
     },
     {
       "id": "storage",

@@ -6,5 +6,8 @@
   "alertDeduplication": true,
   "knownIssueAnnotations": true,
   "offlineFrameGuard": true,
-  "snapshotCacheTtlSec": 2.5
+  "publicOverview": true,
+  "infraMap": true,
+  "snapshotCacheTtlSec": 2.5,
+  "publicOverviewCacheTtlSec": 30
 }

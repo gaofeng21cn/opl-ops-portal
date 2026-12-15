@@ -40,6 +40,13 @@ class PortalCollector:
         return bool(self._capabilities.get("publicOverview", True) and isinstance(pub, dict) and pub)
 
     @property
+    def infra_map_enabled(self) -> bool:
+        im = self._config.get("infraMap")
+        if not self._capabilities.get("infraMap", True) or not isinstance(im, dict):
+            return False
+        return bool(im.get("racks") or im.get("switches") or im.get("nodes"))
+
+    @property
     def portal_config(self) -> Dict[str, Any]:
         return self._config
 
@@ -58,8 +65,172 @@ class PortalCollector:
         snap = self._cache.get_or_compute("snapshot", self._collect_snapshot)
         return snap["alerts"]
 
+    def get_infra_telemetry(self) -> Dict[str, Any]:
+        return self._cache.get_or_compute("infra_telemetry", self._collect_infra_telemetry)
+
     def get_public_overview(self) -> Dict[str, Any]:
         return self._public_cache.get_or_compute("public_overview", self._collect_public_overview)
+
+    def _collect_infra_telemetry(self) -> Dict[str, Any]:
+        im = self._config.get("infraMap") or {}
+        telem_cfg = im.get("telemetry") if isinstance(im.get("telemetry"), dict) else {}
+        node_lbl = str(telem_cfg.get("nodeLabel") or "node")
+        dev_lbl = str(telem_cfg.get("deviceLabel") or "device")
+        bond_lbl = str(telem_cfg.get("bondLabel") or "bond")
+
+        upstreams_cfg = self._config.get("upstreams") or {}
+        prom_probe = (
+            probe_upstreams({"prometheus": upstreams_cfg["prometheus"]})
+            if isinstance(upstreams_cfg.get("prometheus"), dict)
+            else {}
+        )
+        providers_cfg = self._config.get("providers") or {}
+        prom_cfg = providers_cfg.get("prometheus") or {}
+        prom_enabled = bool(prom_cfg.get("enabled") and prom_cfg.get("baseUrl"))
+        if "prometheus" in prom_probe and not prom_probe["prometheus"].get("up"):
+            prom_reachable = False
+        else:
+            prom_reachable = prom_enabled
+
+        q_keys = (
+            "nodeUpQuery",
+            "linkRxBpsQuery",
+            "linkTxBpsQuery",
+            "bondActiveQuery",
+            "bondTotalQuery",
+            "bmcReachableQuery",
+            "bmcHealthQuery",
+        )
+        exprs = [str(telem_cfg[k]) for k in q_keys if telem_cfg.get(k)] if prom_reachable else []
+        vectors: Dict[str, Optional[List[Dict[str, Any]]]] = {}
+        telemetry_ok = False
+        if prom_reachable and exprs:
+            try:
+                vectors = self._prom.query_vectors_many(
+                    str(prom_cfg["baseUrl"]),
+                    exprs,
+                    float(prom_cfg.get("timeoutSec", 3.0)),
+                )
+                telemetry_ok = any(v is not None for v in vectors.values())
+            except Exception:
+                vectors = {}
+                telemetry_ok = False
+
+        nodes_out: Dict[str, Dict[str, Any]] = {}
+
+        def ensure_node(nid: str) -> Dict[str, Any]:
+            return nodes_out.setdefault(
+                nid,
+                {
+                    "up": None,
+                    "bmc_reachable": None,
+                    "bmc_health": None,
+                    "interfaces": {},
+                },
+            )
+
+        def ensure_iface(nid: str, if_name: str) -> Dict[str, Any]:
+            nrec = ensure_node(nid)
+            return nrec["interfaces"].setdefault(
+                if_name,
+                {
+                    "rx_bps": None,
+                    "tx_bps": None,
+                    "active_slaves": None,
+                    "total_slaves": None,
+                    "degraded": False,
+                },
+            )
+
+        def samples_for(key: str) -> List[Dict[str, Any]]:
+            q = telem_cfg.get(key)
+            if not q:
+                return []
+            return vectors.get(str(q)) or []
+
+        for s in samples_for("nodeUpQuery"):
+            nid = s["metric"].get(node_lbl)
+            if nid:
+                ensure_node(nid)["up"] = s["value"] >= 1.0
+
+        for s in samples_for("bmcReachableQuery"):
+            nid = s["metric"].get(node_lbl)
+            if nid:
+                ensure_node(nid)["bmc_reachable"] = s["value"] >= 1.0
+
+        for s in samples_for("bmcHealthQuery"):
+            nid = s["metric"].get(node_lbl)
+            if nid:
+                ensure_node(nid)["bmc_health"] = int(round(s["value"]))
+
+        for s in samples_for("linkRxBpsQuery"):
+            nid = s["metric"].get(node_lbl)
+            if_name = s["metric"].get(dev_lbl)
+            if nid and if_name:
+                irec = ensure_iface(nid, if_name)
+                irec["rx_bps"] = round(max(0.0, s["value"]), 1)
+
+        for s in samples_for("linkTxBpsQuery"):
+            nid = s["metric"].get(node_lbl)
+            if_name = s["metric"].get(dev_lbl)
+            if nid and if_name:
+                irec = ensure_iface(nid, if_name)
+                irec["tx_bps"] = round(max(0.0, s["value"]), 1)
+
+        for s in samples_for("bondActiveQuery"):
+            nid = s["metric"].get(node_lbl)
+            b_name = s["metric"].get(bond_lbl) or s["metric"].get(dev_lbl)
+            if nid and b_name:
+                irec = ensure_iface(nid, b_name)
+                irec["active_slaves"] = int(round(max(0.0, s["value"])))
+
+        for s in samples_for("bondTotalQuery"):
+            nid = s["metric"].get(node_lbl)
+            b_name = s["metric"].get(bond_lbl) or s["metric"].get(dev_lbl)
+            if nid and b_name:
+                irec = ensure_iface(nid, b_name)
+                irec["total_slaves"] = int(round(max(0.0, s["value"])))
+
+        nodes_online = 0
+        nodes_monitored = 0
+        bonds_degraded = 0
+        total_rx_bps = 0.0
+        total_tx_bps = 0.0
+
+        for nrec in nodes_out.values():
+            if nrec["up"] is not None:
+                nodes_monitored += 1
+                if nrec["up"]:
+                    nodes_online += 1
+            for irec in nrec["interfaces"].values():
+                if irec["rx_bps"] is not None:
+                    total_rx_bps += irec["rx_bps"]
+                if irec["tx_bps"] is not None:
+                    total_tx_bps += irec["tx_bps"]
+                act = irec["active_slaves"]
+                tot = irec["total_slaves"]
+                if act is not None and tot is not None and tot > 0 and act < tot:
+                    irec["degraded"] = True
+                    bonds_degraded += 1
+
+        updated_at = (
+            datetime.datetime.now(datetime.timezone.utc)
+            .astimezone()
+            .isoformat(timespec="seconds")
+        )
+        return {
+            "ok": True,
+            "telemetry_ok": telemetry_ok,
+            "updated_at": updated_at,
+            "totals": {
+                "nodes_online": nodes_online if nodes_monitored > 0 else None,
+                "nodes_monitored": nodes_monitored if nodes_monitored > 0 else None,
+                "bonds_degraded": bonds_degraded,
+                "rx_bps": round(total_rx_bps, 1) if telemetry_ok else None,
+                "tx_bps": round(total_tx_bps, 1) if telemetry_ok else None,
+            },
+            "nodes": nodes_out,
+        }
 
     def _gather_public_expressions(self, pub_cfg: Dict[str, Any]) -> List[str]:
         exprs: List[str] = []

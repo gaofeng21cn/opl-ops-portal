@@ -7,6 +7,7 @@ function interpolateUrl(template, theme) {
 
 export function createFrameRouter({ onViewChanged, onRetryProbe }) {
   const overviewEl = document.getElementById("view-overview");
+  const infraEl = document.getElementById("view-infra");
   const frameStage = document.getElementById("frame-stage");
   const frameContainers = document.getElementById("frame-containers");
   const offlineGuard = document.getElementById("frame-offline-guard");
@@ -62,14 +63,26 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
 
   function syncActiveFrameVisibility() {
     const v = viewMap.get(currentView);
-    if (!v || v.kind !== "iframe") {
+    const kind = v?.kind || "native";
+
+    if (kind === "infra-map") {
+      overviewEl.hidden = true;
+      if (infraEl) infraEl.hidden = false;
+      frameStage.hidden = true;
+      extLink.hidden = true;
+      return;
+    }
+
+    if (kind !== "iframe") {
       overviewEl.hidden = false;
+      if (infraEl) infraEl.hidden = true;
       frameStage.hidden = true;
       extLink.hidden = true;
       return;
     }
 
     overviewEl.hidden = true;
+    if (infraEl) infraEl.hidden = true;
     frameStage.hidden = false;
     extLink.hidden = false;
     extLink.href = resolveUrl(v, true);
@@ -143,6 +156,16 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
     }
   }
 
+  function isNativePolledView() {
+    const v = viewMap.get(currentView);
+    const kind = v?.kind || "native";
+    return kind === "native" || kind === "infra-map";
+  }
+
+  function getCurrentViewKind() {
+    return viewMap.get(currentView)?.kind || "native";
+  }
+
   retryBtn.addEventListener("click", async () => {
     if (onRetryProbe) await onRetryProbe();
     reloadCurrentFrame();
@@ -164,6 +187,8 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
     updateServices,
     reloadCurrentFrame,
     syncEmbeddedThemes,
+    isNativePolledView,
+    getCurrentViewKind,
     getCurrentView: () => currentView,
     getHomeView: () => homeView,
   };
