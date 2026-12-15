@@ -88,6 +88,7 @@ export function createServiceNavigation({ onJumpView }) {
 
     for (const item of switcherCfg.items) {
       const isJump = Boolean(item.jumpView);
+      const opensNewTab = !isJump && item.newTab !== false;
       const el = document.createElement(isJump ? "button" : "a");
       el.className = "opl-switcher__item";
       if (isJump) {
@@ -100,8 +101,11 @@ export function createServiceNavigation({ onJumpView }) {
         switcherJumpItems.push(el);
       } else {
         el.href = item.url || "#";
-        el.target = "_blank";
-        el.rel = "noopener noreferrer";
+        if (opensNewTab) {
+          el.target = "_blank";
+          el.rel = "noopener noreferrer";
+        }
+        el.addEventListener("click", () => closeSwitcher());
       }
 
       const glyph = document.createElement("span");
@@ -120,7 +124,7 @@ export function createServiceNavigation({ onJumpView }) {
       copy.append(nameEl, descEl);
 
       el.append(glyph, copy);
-      if (!isJump) {
+      if (opensNewTab) {
         const arrow = document.createElement("span");
         arrow.className = "opl-switcher__ext-arrow";
         arrow.setAttribute("aria-hidden", "true");
@@ -213,8 +217,10 @@ export function createServiceNavigation({ onJumpView }) {
           const a = document.createElement("a");
           a.className = "btn btn-primary btn-sm";
           a.href = card.primaryAction.url;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
+          if (card.primaryAction.newTab !== false) {
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+          }
           a.textContent = card.primaryAction.label || "Open";
           footer.appendChild(a);
         }
@@ -223,12 +229,23 @@ export function createServiceNavigation({ onJumpView }) {
         const a = document.createElement("a");
         a.className = "btn btn-ghost btn-sm";
         a.href = card.secondaryAction.url;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
+        const isHashJump = String(card.secondaryAction.url).startsWith("#");
+        if (isHashJump) {
+          const targetId = String(card.secondaryAction.url).slice(1);
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            if (onJumpView && targetId) onJumpView(targetId);
+          });
+        } else if (card.secondaryAction.newTab !== false) {
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+        }
         const sp = document.createElement("span");
         sp.textContent = card.secondaryAction.label || "Open";
         a.appendChild(sp);
-        a.insertAdjacentHTML("beforeend", renderIconSvg("extArrow"));
+        if (!isHashJump && card.secondaryAction.newTab !== false) {
+          a.insertAdjacentHTML("beforeend", renderIconSvg("extArrow"));
+        }
         footer.appendChild(a);
       }
       article.appendChild(footer);
@@ -237,6 +254,7 @@ export function createServiceNavigation({ onJumpView }) {
   }
 
   function setActiveView(viewId) {
+    closeSwitcher();
     for (const [id, btn] of navBtns.entries()) {
       if (id === viewId) {
         btn.setAttribute("aria-current", "page");
@@ -287,5 +305,6 @@ export function createServiceNavigation({ onJumpView }) {
     setActiveView,
     updateServicesStatus,
     updateNavAlertBadge,
+    closeSwitcher,
   };
 }
