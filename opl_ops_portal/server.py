@@ -125,6 +125,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_json(200, collector.get_public_overview(), send_body=False)
                 return
 
+            if raw_path == "/api/infra" or raw_path.endswith("/api/infra"):
+                if not collector.infra_map_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                self._send_json(200, collector.get_infra_telemetry(), send_body=False)
+                return
+
             self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
 
         def do_GET(self) -> None:
@@ -163,6 +170,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
 
             if raw_path == "/api/alerts" or raw_path.endswith("/api/alerts"):
                 self._send_json(200, collector.get_alerts())
+                return
+
+            if raw_path == "/api/infra" or raw_path.endswith("/api/infra"):
+                if not collector.infra_map_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                self._send_json(200, collector.get_infra_telemetry())
                 return
 
             idx_web = raw_path.find("/web/")
@@ -215,6 +229,7 @@ def run_self_test(
             html = r.read().decode("utf-8")
             assert "opl-wb-topbar" in html
             assert "alerts-drawer" in html
+            assert "view-infra" in html
 
         with urllib.request.urlopen(f"{base}/web/styles/opl-brand-tokens.css", timeout=3) as r:
             assert r.status == 200
@@ -244,6 +259,13 @@ def run_self_test(
             alerts = json.loads(r.read().decode("utf-8"))
             assert alerts["ok"] is True
             assert "counts" in alerts and "alerts" in alerts
+
+        if collector.infra_map_enabled:
+            with urllib.request.urlopen(f"{base}/api/infra", timeout=5) as r:
+                assert r.status == 200
+                infra = json.loads(r.read().decode("utf-8"))
+                assert infra["ok"] is True
+                assert "nodes" in infra and "totals" in infra
     finally:
         srv.shutdown()
         srv.server_close()

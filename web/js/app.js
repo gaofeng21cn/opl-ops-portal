@@ -1,6 +1,7 @@
 import { createAlertsDrawer } from "./alerts-drawer.js";
 import { renderCodeRichText } from "./format.js";
 import { createFrameRouter } from "./frame-router.js";
+import { createInfraMapView } from "./infra-map.js";
 import { createKpiSection } from "./kpi-cards.js";
 import { createServiceNavigation } from "./service-cards.js";
 import { onThemeChange, toggleTheme } from "./theme.js";
@@ -23,8 +24,15 @@ const kpiSection = createKpiSection({
   onJumpView: (viewId) => router.setView(viewId),
 });
 
+const infraView = createInfraMapView();
+
 const router = createFrameRouter({
-  onViewChanged: (viewId) => nav.setActiveView(viewId),
+  onViewChanged: (viewId) => {
+    nav.setActiveView(viewId);
+    if (router.getCurrentViewKind() === "infra-map" && infraView.isEnabled()) {
+      refreshAll();
+    }
+  },
   onRetryProbe: () => refreshAll(),
 });
 
@@ -150,14 +158,17 @@ async function refreshAll() {
   inFlightRefresh = (async () => {
     try {
       const fetchAlerts = capabilities.nativeAlertDrawer !== false;
+      const fetchInfra = infraView.isEnabled() && router.getCurrentViewKind() === "infra-map";
       const reqs = [
         fetch("api/summary", { cache: "no-store" }),
         fetchAlerts ? fetch("api/alerts", { cache: "no-store" }) : Promise.resolve(null),
+        fetchInfra ? fetch("api/infra", { cache: "no-store" }).catch(() => null) : Promise.resolve(null),
       ];
-      const [sumRes, alertsRes] = await Promise.all(reqs);
+      const [sumRes, alertsRes, infraRes] = await Promise.all(reqs);
       if (!sumRes.ok) throw new Error(`HTTP ${sumRes.status}`);
       const summary = await sumRes.json();
       const alertsData = alertsRes && alertsRes.ok ? await alertsRes.json() : null;
+      const infraData = infraRes && infraRes.ok ? await infraRes.json() : null;
 
       consecutiveFailures = 0;
       updateBanner(summary, alertsData);
@@ -165,6 +176,9 @@ async function refreshAll() {
       nav.updateServicesStatus(summary.services || {});
       router.updateServices(summary.services || {});
       alertsDrawer.render(alertsData, capabilities.nativeAlertDrawer !== false);
+      if (infraView.isEnabled()) {
+        infraView.updateTelemetry(infraData, alertsData);
+      }
     } catch (_err) {
       consecutiveFailures += 1;
       renderDisconnectedBanner();
@@ -185,7 +199,7 @@ function schedulePoll() {
 
   pollTimer = setTimeout(async () => {
     try {
-      if (!document.hidden && router.getCurrentView() === router.getHomeView()) {
+      if (!document.hidden && router.isNativePolledView()) {
         await refreshAll();
       }
     } finally {
@@ -206,13 +220,17 @@ async function boot() {
 
   applyBrandConfig(portalConfig);
   const homeView = portalConfig.brand?.homeView || "overview";
+  const activeViews = (portalConfig.views || []).filter(
+    (v) => v.kind !== "infra-map" || (capabilities.infraMap !== false && infraView.hasData(portalConfig.infraMap)),
+  );
 
-  nav.buildNav(portalConfig.views || []);
+  infraView.configure(portalConfig.infraMap || {}, capabilities.infraMap !== false);
+  nav.buildNav(activeViews);
   nav.buildSwitcher(portalConfig.switcher, capabilities.appSwitcher !== false);
   nav.buildServiceCards(portalConfig.serviceSection, capabilities.serviceMatrix !== false);
   kpiSection.build(portalConfig.kpiSection, capabilities.kpiSection !== false);
   alertsDrawer.configure(portalConfig.alerts || {}, capabilities);
-  router.configure(portalConfig.views || [], homeView, capabilities, portalConfig.offlineGuardCopy || {});
+  router.configure(activeViews, homeView, capabilities, portalConfig.offlineGuardCopy || {});
 
   document.getElementById("brand-home-btn").addEventListener("click", () => router.setView(homeView));
   document.getElementById("theme-toggle").addEventListener("click", () => toggleTheme());

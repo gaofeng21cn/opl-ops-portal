@@ -27,6 +27,7 @@ class _MockMonitoringState:
             "sum(rate(node_disk_read_bytes_total[2m]))": 104857600.0,
             "sum(rate(node_disk_written_bytes_total[2m]))": 52428800.0,
         }
+        self.vectors: Dict[str, List[Dict[str, Any]]] = {}
         self.prom_alerts: List[Dict[str, Any]] = []
         self.am_alerts: List[Dict[str, Any]] = []
 
@@ -42,7 +43,12 @@ def _start_mock_monitoring(state: _MockMonitoringState) -> tuple[ThreadingHTTPSe
                 state.query_calls += 1
                 qs = urllib.parse.parse_qs(parsed.query)
                 expr = (qs.get("query") or [""])[0]
-                if expr in state.scalars:
+                if expr in state.vectors:
+                    payload = {
+                        "status": "success",
+                        "data": {"resultType": "vector", "result": state.vectors[expr]},
+                    }
+                elif expr in state.scalars:
                     payload = {
                         "status": "success",
                         "data": {"resultType": "vector", "result": [{"metric": {}, "value": [1700000000, str(state.scalars[expr])]}]},
@@ -571,6 +577,173 @@ class PortalEngineTests(unittest.TestCase):
             srv_dis.shutdown()
             srv_dis.server_close()
             col_dis.close()
+
+    def test_infra_map_companion_file_and_live_vector_telemetry(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from opl_ops_portal.config import load_runtime_configs
+
+        mock_state = _MockMonitoringState()
+        mock_state.vectors = {
+            "up{job=\"cluster_nodes\"}": [
+                {"metric": {"node": "compute-01"}, "value": [1700000000, "1"]},
+                {"metric": {"node": "storage-01"}, "value": [1700000000, "1"]},
+            ],
+            "rate(node_network_receive_bytes_total[2m])": [
+                {"metric": {"node": "compute-01", "device": "bond0"}, "value": [1700000000, "125000000"]},
+                {"metric": {"node": "storage-01", "device": "bond0"}, "value": [1700000000, "250000000"]},
+            ],
+            "rate(node_network_transmit_bytes_total[2m])": [
+                {"metric": {"node": "compute-01", "device": "bond0"}, "value": [1700000000, "64000000"]},
+            ],
+            "opl_bond_active_slaves": [
+                {"metric": {"node": "compute-01", "bond": "bond0"}, "value": [1700000000, "2"]},
+                {"metric": {"node": "storage-01", "bond": "bond0"}, "value": [1700000000, "1"]},
+            ],
+            "opl_bond_slave_count": [
+                {"metric": {"node": "compute-01", "bond": "bond0"}, "value": [1700000000, "2"]},
+                {"metric": {"node": "storage-01", "bond": "bond0"}, "value": [1700000000, "2"]},
+            ],
+            "opl_bmc_reachable": [
+                {"metric": {"node": "compute-01"}, "value": [1700000000, "1"]},
+                {"metric": {"node": "storage-01"}, "value": [1700000000, "1"]},
+            ],
+            "opl_bmc_health_status": [
+                {"metric": {"node": "compute-01"}, "value": [1700000000, "0"]},
+                {"metric": {"node": "storage-01"}, "value": [1700000000, "2"]},
+            ],
+        }
+        mock_srv, mock_port = _start_mock_monitoring(mock_state)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                tdir = Path(td)
+                companion = {
+                    "racks": [{"id": "R-01", "name": "R-01", "totalU": 42}],
+                    "switches": [{"id": "sw-core-01", "name": "sw-core-01", "rackId": "R-01", "uStart": 40, "uEnd": 40}],
+                    "nodes": [
+                        {
+                            "id": "compute-01",
+                            "name": "compute-01",
+                            "rackId": "R-01",
+                            "uStart": 10,
+                            "uEnd": 11,
+                            "ip": "192.0.2.11",
+                            "oobIp": "198.51.100.11",
+                            "links": [{"ifName": "bond0", "bandwidthGbps": 50, "plane": "biz207"}],
+                        },
+                        {
+                            "id": "storage-01",
+                            "name": "storage-01",
+                            "rackId": "R-01",
+                            "uStart": 2,
+                            "uEnd": 5,
+                            "ip": "192.0.2.21",
+                            "oobIp": "198.51.100.21",
+                            "links": [{"ifName": "bond0", "bandwidthGbps": 50, "plane": "biz207"}],
+                        },
+                    ],
+                    "telemetry": {
+                        "nodeLabel": "node",
+                        "deviceLabel": "device",
+                        "bondLabel": "bond",
+                        "nodeUpQuery": "up{job=\"cluster_nodes\"}",
+                        "linkRxBpsQuery": "rate(node_network_receive_bytes_total[2m])",
+                        "linkTxBpsQuery": "rate(node_network_transmit_bytes_total[2m])",
+                        "bondActiveQuery": "opl_bond_active_slaves",
+                        "bondTotalQuery": "opl_bond_slave_count",
+                        "bmcReachableQuery": "opl_bmc_reachable",
+                        "bmcHealthQuery": "opl_bmc_health_status",
+                    },
+                }
+                (tdir / "infra-map.json").write_text(json.dumps(companion), encoding="utf-8")
+                cfg_path = tdir / "portal.config.json"
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "providers": {"prometheus": {"enabled": True, "baseUrl": f"http://127.0.0.1:{mock_port}"}},
+                            "upstreams": {"prometheus": {"label": "Prometheus", "port": mock_port, "required": True}},
+                            "infraMapPath": "infra-map.json",
+                            "views": [
+                                {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                                {"id": "infra", "navLabel": "Infra & Topology", "kind": "infra-map"},
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                cap_path = tdir / "capabilities.json"
+                cap_path.write_text(json.dumps({"infraMap": True, "snapshotCacheTtlSec": 10.0}), encoding="utf-8")
+
+                # Verify path-traversal guard on infraMapPath
+                bad_cfg_path = tdir / "bad.portal.json"
+                bad_cfg_path.write_text(json.dumps({"infraMapPath": "../escape.json"}), encoding="utf-8")
+                with self.assertRaises(ConfigValidationError):
+                    load_runtime_configs(str(bad_cfg_path), str(cap_path))
+
+                srv, col = create_portal_server(
+                    host="127.0.0.1",
+                    port=0,
+                    config_path=str(cfg_path),
+                    capabilities_path=str(cap_path),
+                )
+                t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+                t_srv.start()
+                base = f"http://127.0.0.1:{srv.server_address[1]}"
+                try:
+                    results: List[Dict[str, Any]] = []
+
+                    def fetch_infra() -> None:
+                        with urllib.request.urlopen(f"{base}/ops-portal/api/infra", timeout=3) as r:
+                            self.assertEqual(r.status, 200)
+                            results.append(json.loads(r.read().decode("utf-8")))
+
+                    workers = [threading.Thread(target=fetch_infra) for _ in range(8)]
+                    for w in workers:
+                        w.start()
+                    for w in workers:
+                        w.join()
+
+                    self.assertEqual(len(results), 8)
+                    self.assertEqual(mock_state.query_calls, 7)
+                    infra = results[0]
+                    self.assertTrue(infra["ok"])
+                    self.assertTrue(infra["telemetry_ok"])
+                    self.assertEqual(infra["totals"]["nodes_online"], 2)
+                    self.assertEqual(infra["totals"]["bonds_degraded"], 1)
+                    self.assertAlmostEqual(infra["totals"]["rx_bps"], 375000000.0)
+                    self.assertAlmostEqual(infra["totals"]["tx_bps"], 64000000.0)
+                    self.assertTrue(infra["nodes"]["storage-01"]["interfaces"]["bond0"]["degraded"])
+                    self.assertEqual(infra["nodes"]["storage-01"]["bmc_health"], 2)
+
+                    head_req = urllib.request.Request(f"{base}/api/infra", method="HEAD")
+                    with urllib.request.urlopen(head_req, timeout=3) as r:
+                        self.assertEqual(r.status, 200)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    col.close()
+
+                # Disabled capability returns 404
+                srv_off, col_off = create_portal_server(
+                    host="127.0.0.1",
+                    port=0,
+                    portal_config=col.portal_config,
+                    capabilities={"infraMap": False},
+                )
+                t_off = threading.Thread(target=srv_off.serve_forever, daemon=True)
+                t_off.start()
+                try:
+                    with self.assertRaises(urllib.error.HTTPError) as ctx404:
+                        urllib.request.urlopen(f"http://127.0.0.1:{srv_off.server_address[1]}/api/infra", timeout=3)
+                    self.assertEqual(ctx404.exception.code, 404)
+                    ctx404.exception.close()
+                finally:
+                    srv_off.shutdown()
+                    srv_off.server_close()
+                    col_off.close()
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
 
 
 if __name__ == "__main__":

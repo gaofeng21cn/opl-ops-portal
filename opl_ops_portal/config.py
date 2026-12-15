@@ -21,13 +21,63 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "knownIssueAnnotations": True,
     "offlineFrameGuard": True,
     "publicOverview": True,
+    "infraMap": True,
     "snapshotCacheTtlSec": 2.5,
     "publicOverviewCacheTtlSec": 30.0,
 }
 
+VALID_VIEW_KINDS = {"native", "iframe", "infra-map"}
+
 
 class ConfigValidationError(ValueError):
     """Raised when declarative portal or capabilities JSON violates schema invariants."""
+
+
+def validate_infra_map(infra: Any) -> Dict[str, Any]:
+    if not isinstance(infra, dict):
+        raise ConfigValidationError("'infraMap' must be a JSON object.")
+    if not infra:
+        return {}
+
+    out = copy.deepcopy(infra)
+    for list_key in ("racks", "switches", "nodes", "groups", "planes"):
+        if list_key in out and not isinstance(out[list_key], list):
+            raise ConfigValidationError(f"'infraMap.{list_key}' must be an array when provided.")
+
+    seen_racks = set()
+    for rack in out.get("racks") or []:
+        if not isinstance(rack, dict) or not rack.get("id"):
+            raise ConfigValidationError("Each entry in 'infraMap.racks' must be an object with a non-empty 'id'.")
+        rid = str(rack["id"])
+        if rid in seen_racks:
+            raise ConfigValidationError(f"Duplicate rack id '{rid}' in 'infraMap.racks'.")
+        seen_racks.add(rid)
+        total_u = rack.get("totalU", 42)
+        if not isinstance(total_u, int) or not (1 <= total_u <= 60):
+            raise ConfigValidationError(f"Rack '{rid}' totalU must be an integer between 1 and 60.")
+        rack["totalU"] = total_u
+
+    seen_entities = set()
+    for sw in out.get("switches") or []:
+        if not isinstance(sw, dict) or not sw.get("id"):
+            raise ConfigValidationError("Each entry in 'infraMap.switches' must be an object with a non-empty 'id'.")
+        sid = str(sw["id"])
+        if sid in seen_entities:
+            raise ConfigValidationError(f"Duplicate switch/device id '{sid}' in 'infraMap'.")
+        seen_entities.add(sid)
+
+    for node in out.get("nodes") or []:
+        if not isinstance(node, dict) or not node.get("id"):
+            raise ConfigValidationError("Each entry in 'infraMap.nodes' must be an object with a non-empty 'id'.")
+        nid = str(node["id"])
+        if nid in seen_entities:
+            raise ConfigValidationError(f"Duplicate node/device id '{nid}' in 'infraMap'.")
+        seen_entities.add(nid)
+
+    telem = out.setdefault("telemetry", {})
+    if not isinstance(telem, dict):
+        raise ConfigValidationError("'infraMap.telemetry' must be an object.")
+    return out
 
 
 def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -78,6 +128,10 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             raise ConfigValidationError(f"Duplicate view id '{vid}'.")
         seen_ids.add(vid)
         v.setdefault("kind", "iframe" if v.get("urlTemplate") else "native")
+        if v["kind"] not in VALID_VIEW_KINDS:
+            raise ConfigValidationError(
+                f"View '{vid}' has unsupported kind '{v['kind']}' (expected one of {sorted(VALID_VIEW_KINDS)})."
+            )
 
     out.setdefault("banner", {})
     out.setdefault("alerts", {})
@@ -86,6 +140,13 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     pub = out.setdefault("publicOverview", {})
     if not isinstance(pub, dict):
         raise ConfigValidationError("'publicOverview' must be an object.")
+
+    infra_path = out.get("infraMapPath")
+    if infra_path is not None:
+        if not isinstance(infra_path, str) or not infra_path.strip() or "\x00" in infra_path:
+            raise ConfigValidationError("'infraMapPath' must be a non-empty relative JSON file path.")
+
+    out["infraMap"] = validate_infra_map(out.get("infraMap") or {})
     return out
 
 
@@ -105,6 +166,7 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         raise ConfigValidationError("'publicOverviewCacheTtlSec' must be a number between 0 and 600.")
     merged["publicOverviewCacheTtlSec"] = float(pub_ttl)
     merged["publicOverview"] = bool(merged.get("publicOverview", True))
+    merged["infraMap"] = bool(merged.get("infraMap", True))
     return merged
 
 
@@ -120,6 +182,21 @@ def _read_json_file(path: Path) -> Dict[str, Any]:
     if not isinstance(data, dict):
         raise ConfigValidationError(f"JSON root in '{path}' must be an object.")
     return data
+
+
+def _resolve_companion_json(base_cfg_path: Path, rel_path_str: str) -> Dict[str, Any]:
+    base_dir = base_cfg_path.parent.resolve()
+    cand_raw = Path(rel_path_str)
+    if cand_raw.is_absolute():
+        raise ConfigValidationError(f"'infraMapPath' must be relative to '{base_dir}', got '{rel_path_str}'.")
+    resolved = (base_dir / cand_raw).resolve()
+    try:
+        resolved.relative_to(base_dir)
+    except ValueError as exc:
+        raise ConfigValidationError(
+            f"'infraMapPath' ('{rel_path_str}') escapes config directory '{base_dir}'."
+        ) from exc
+    return _read_json_file(resolved)
 
 
 def load_runtime_configs(
@@ -144,7 +221,14 @@ def load_runtime_configs(
     else:
         resolved_cap_path = None
 
-    portal_cfg = validate_portal_config(_read_json_file(resolved_cfg_path))
+    raw_portal_cfg = _read_json_file(resolved_cfg_path)
+    if raw_portal_cfg.get("infraMapPath") and not raw_portal_cfg.get("infraMap"):
+        infra_path_val = raw_portal_cfg["infraMapPath"]
+        if not isinstance(infra_path_val, str) or not infra_path_val.strip() or "\x00" in infra_path_val:
+            raise ConfigValidationError("'infraMapPath' must be a non-empty relative JSON file path.")
+        raw_portal_cfg["infraMap"] = _resolve_companion_json(resolved_cfg_path, infra_path_val.strip())
+
+    portal_cfg = validate_portal_config(raw_portal_cfg)
     raw_caps = _read_json_file(resolved_cap_path) if resolved_cap_path else None
     capabilities = validate_capabilities(raw_caps)
 
