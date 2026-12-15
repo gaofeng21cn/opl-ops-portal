@@ -20,7 +20,9 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "alertDeduplication": True,
     "knownIssueAnnotations": True,
     "offlineFrameGuard": True,
+    "publicOverview": True,
     "snapshotCacheTtlSec": 2.5,
+    "publicOverviewCacheTtlSec": 30.0,
 }
 
 
@@ -81,6 +83,9 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     out.setdefault("alerts", {})
     out.setdefault("kpiSection", {"cards": []})
     out.setdefault("serviceSection", {"cards": []})
+    pub = out.setdefault("publicOverview", {})
+    if not isinstance(pub, dict):
+        raise ConfigValidationError("'publicOverview' must be an object.")
     return out
 
 
@@ -92,9 +97,14 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         for k, v in cap.items():
             merged[k] = v
     ttl = merged.get("snapshotCacheTtlSec", 2.5)
-    if not isinstance(ttl, (int, float)) or ttl < 0 or ttl > 300:
+    if not isinstance(ttl, (int, float)) or isinstance(ttl, bool) or ttl < 0 or ttl > 300:
         raise ConfigValidationError("'snapshotCacheTtlSec' must be a number between 0 and 300.")
     merged["snapshotCacheTtlSec"] = float(ttl)
+    pub_ttl = merged.get("publicOverviewCacheTtlSec", 30.0)
+    if not isinstance(pub_ttl, (int, float)) or isinstance(pub_ttl, bool) or pub_ttl < 0 or pub_ttl > 600:
+        raise ConfigValidationError("'publicOverviewCacheTtlSec' must be a number between 0 and 600.")
+    merged["publicOverviewCacheTtlSec"] = float(pub_ttl)
+    merged["publicOverview"] = bool(merged.get("publicOverview", True))
     return merged
 
 

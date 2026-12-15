@@ -29,6 +29,15 @@ class PortalCollector:
             ttl_sec=float(capabilities.get("snapshotCacheTtlSec", 2.5)),
             max_entries=16,
         )
+        self._public_cache = SnapshotCache(
+            ttl_sec=float(capabilities.get("publicOverviewCacheTtlSec", 30.0)),
+            max_entries=4,
+        )
+
+    @property
+    def public_overview_enabled(self) -> bool:
+        pub = self._config.get("publicOverview")
+        return bool(self._capabilities.get("publicOverview", True) and isinstance(pub, dict) and pub)
 
     @property
     def portal_config(self) -> Dict[str, Any]:
@@ -48,6 +57,269 @@ class PortalCollector:
     def get_alerts(self) -> Dict[str, Any]:
         snap = self._cache.get_or_compute("snapshot", self._collect_snapshot)
         return snap["alerts"]
+
+    def get_public_overview(self) -> Dict[str, Any]:
+        return self._public_cache.get_or_compute("public_overview", self._collect_public_overview)
+
+    def _gather_public_expressions(self, pub_cfg: Dict[str, Any]) -> List[str]:
+        exprs: List[str] = []
+        cluster_cfg = pub_cfg.get("cluster") or {}
+        if isinstance(cluster_cfg, dict):
+            for key in (
+                "nodesOnlineQuery",
+                "nodesTotalQuery",
+                "cpuCoresTotalQuery",
+                "cpuUtilPctQuery",
+                "memTotalBytesQuery",
+                "memAvailBytesQuery",
+                "jobsRunningQuery",
+                "jobsPendingQuery",
+            ):
+                if cluster_cfg.get(key):
+                    exprs.append(str(cluster_cfg[key]))
+
+        for gpu in pub_cfg.get("gpus") or []:
+            if not isinstance(gpu, dict):
+                continue
+            for key in ("totalQuery", "freeQuery", "utilPctQuery", "vramUsedPctQuery"):
+                if gpu.get(key):
+                    exprs.append(str(gpu[key]))
+
+        for store in pub_cfg.get("storage") or []:
+            if not isinstance(store, dict):
+                continue
+            for key in ("ratioQuery", "availBytesQuery", "totalBytesQuery"):
+                if store.get(key):
+                    exprs.append(str(store[key]))
+
+        for svc in pub_cfg.get("services") or []:
+            if isinstance(svc, dict) and svc.get("query"):
+                exprs.append(str(svc["query"]))
+        return exprs
+
+    @staticmethod
+    def _opt_int(val: Optional[float], minimum: Optional[int] = 0) -> Optional[int]:
+        if val is None:
+            return None
+        rounded = round(val)
+        if minimum is not None and rounded < minimum:
+            return minimum
+        return int(rounded)
+
+    @staticmethod
+    def _opt_round(val: Optional[float], digits: int = 1, low: Optional[float] = None, high: Optional[float] = None) -> Optional[float]:
+        if val is None:
+            return None
+        if low is not None and val < low:
+            val = low
+        if high is not None and val > high:
+            val = high
+        return round(float(val), digits)
+
+    @staticmethod
+    def _bytes_to_tib(val: Optional[float], digits: int = 1) -> Optional[float]:
+        if val is None or val < 0:
+            return None
+        return round(float(val) / 1099511627776.0, digits)
+
+    def _collect_public_overview(self) -> Dict[str, Any]:
+        pub_cfg = self._config.get("publicOverview") or {}
+        if not isinstance(pub_cfg, dict):
+            pub_cfg = {}
+
+        upstreams_cfg = self._config.get("upstreams") or {}
+        needed_upstream_ids = set()
+        if "prometheus" in upstreams_cfg:
+            needed_upstream_ids.add("prometheus")
+        for svc in pub_cfg.get("services") or []:
+            if isinstance(svc, dict) and svc.get("upstream"):
+                uid = str(svc["upstream"])
+                if uid in upstreams_cfg:
+                    needed_upstream_ids.add(uid)
+        subset_upstreams = {uid: upstreams_cfg[uid] for uid in needed_upstream_ids if isinstance(upstreams_cfg.get(uid), dict)}
+        services_probe = probe_upstreams(subset_upstreams) if subset_upstreams else {}
+
+        providers_cfg = self._config.get("providers") or {}
+        prom_cfg = providers_cfg.get("prometheus") or {}
+        prom_enabled = bool(prom_cfg.get("enabled") and prom_cfg.get("baseUrl"))
+        if "prometheus" in services_probe and not services_probe["prometheus"].get("up"):
+            prom_reachable = False
+        else:
+            prom_reachable = prom_enabled
+
+        exprs = self._gather_public_expressions(pub_cfg) if prom_reachable else []
+        prom_values: Dict[str, Optional[float]] = {}
+        prom_query_ok = False
+        if prom_reachable and exprs:
+            try:
+                prom_values = self._prom.query_many(
+                    str(prom_cfg["baseUrl"]),
+                    exprs,
+                    float(prom_cfg.get("timeoutSec", 2.5)),
+                )
+                prom_query_ok = any(v is not None for v in prom_values.values())
+            except Exception:
+                prom_values = {}
+                prom_query_ok = False
+        elif prom_reachable and not exprs:
+            prom_query_ok = True
+
+        def qval(query: Optional[str]) -> Optional[float]:
+            if not query:
+                return None
+            return prom_values.get(str(query))
+
+        # 1. Cluster summary
+        c_cfg = pub_cfg.get("cluster") if isinstance(pub_cfg.get("cluster"), dict) else {}
+        nodes_online = self._opt_int(qval(c_cfg.get("nodesOnlineQuery")))
+        nodes_total_raw = qval(c_cfg.get("nodesTotalQuery"))
+        if nodes_total_raw is not None and nodes_total_raw > 0:
+            nodes_total: Optional[int] = round(nodes_total_raw)
+        elif isinstance(c_cfg.get("fallbackNodesTotal"), int):
+            nodes_total = int(c_cfg["fallbackNodesTotal"])
+        else:
+            nodes_total = None
+
+        cluster_out = {
+            "nodes_online": nodes_online,
+            "nodes_total": nodes_total,
+            "cpu_cores_total": self._opt_int(qval(c_cfg.get("cpuCoresTotalQuery"))),
+            "cpu_util_pct": self._opt_round(qval(c_cfg.get("cpuUtilPctQuery")), 1, 0.0, 100.0),
+            "mem_total_tib": self._bytes_to_tib(qval(c_cfg.get("memTotalBytesQuery")), 2),
+            "mem_avail_tib": self._bytes_to_tib(qval(c_cfg.get("memAvailBytesQuery")), 2),
+            "jobs_running": self._opt_int(qval(c_cfg.get("jobsRunningQuery"))),
+            "jobs_pending": self._opt_int(qval(c_cfg.get("jobsPendingQuery"))),
+        }
+
+        # 2. GPU summary
+        gpus_out: List[Dict[str, Any]] = []
+        for g in pub_cfg.get("gpus") or []:
+            if not isinstance(g, dict) or not g.get("id"):
+                continue
+            mode = str(g.get("mode") or "slurm")
+            total = self._opt_int(qval(g.get("totalQuery")))
+            if mode == "inference":
+                free = None
+                busy = None
+            else:
+                raw_free = self._opt_int(qval(g.get("freeQuery")))
+                if raw_free is not None and total is not None:
+                    free = min(max(raw_free, 0), total)
+                    busy = max(total - free, 0)
+                else:
+                    free = raw_free
+                    busy = None
+            gpus_out.append(
+                {
+                    "id": str(g["id"]),
+                    "label": str(g.get("label") or g["id"]),
+                    "partition": str(g.get("partition") or ""),
+                    "mode": mode,
+                    "total": total,
+                    "free": free,
+                    "busy": busy,
+                    "util_pct": self._opt_round(qval(g.get("utilPctQuery")), 1, 0.0, 100.0),
+                    "vram_used_pct": self._opt_round(qval(g.get("vramUsedPctQuery")), 1, 0.0, 100.0),
+                }
+            )
+
+        # 3. Storage pool watermarks
+        storage_out: List[Dict[str, Any]] = []
+        any_storage_danger = False
+        for s in pub_cfg.get("storage") or []:
+            if not isinstance(s, dict) or not s.get("id"):
+                continue
+            ratio = qval(s.get("ratioQuery"))
+            used_pct = self._opt_round(ratio * 100.0, 1, 0.0, 100.0) if ratio is not None else None
+            warn_pct = float(s.get("warnPct", 80))
+            danger_pct = float(s.get("dangerPct", 90))
+            if used_pct is None:
+                level = "unknown"
+            elif used_pct >= danger_pct:
+                level = "danger"
+                any_storage_danger = True
+            elif used_pct >= warn_pct:
+                level = "warn"
+            else:
+                level = "ok"
+            storage_out.append(
+                {
+                    "id": str(s["id"]),
+                    "label": str(s.get("label") or s["id"]),
+                    "path_hint": str(s.get("pathHint") or ""),
+                    "used_pct": used_pct,
+                    "avail_tib": self._bytes_to_tib(qval(s.get("availBytesQuery")), 1),
+                    "total_tib": self._bytes_to_tib(qval(s.get("totalBytesQuery")), 1),
+                    "level": level,
+                }
+            )
+
+        # 4. Core service health indicators
+        services_out: List[Dict[str, Any]] = []
+        req_not_up = False
+        any_svc_up = False
+        for svc in pub_cfg.get("services") or []:
+            if not isinstance(svc, dict) or not svc.get("id"):
+                continue
+            req = bool(svc.get("required", True))
+            if svc.get("upstream"):
+                uid = str(svc["upstream"])
+                probe = services_probe.get(uid)
+                status_val = "up" if (probe and probe.get("up")) else "down"
+            elif svc.get("query"):
+                val = qval(svc.get("query"))
+                if val is None:
+                    status_val = "unknown"
+                elif val >= 1.0:
+                    status_val = "up"
+                else:
+                    status_val = "down"
+            else:
+                status_val = "unknown"
+            if status_val == "up":
+                any_svc_up = True
+            if req and status_val != "up":
+                req_not_up = True
+            services_out.append(
+                {
+                    "id": str(svc["id"]),
+                    "label": str(svc.get("label") or svc["id"]),
+                    "status": status_val,
+                }
+            )
+
+        # Explicit 3-state public status machine: operational | degraded | unavailable
+        if not prom_query_ok and not any_svc_up:
+            pub_status = "unavailable"
+        elif req_not_up or any_storage_danger or not prom_query_ok:
+            pub_status = "degraded"
+        else:
+            pub_status = "operational"
+
+        status_labels = pub_cfg.get("statusLabels") if isinstance(pub_cfg.get("statusLabels"), dict) else {}
+        default_labels = {
+            "operational": "Core compute, storage, and research services operational",
+            "degraded": "Partial service degradation or high storage usage",
+            "unavailable": "Live telemetry temporarily unavailable",
+        }
+        status_label = str(status_labels.get(pub_status) or default_labels[pub_status])
+
+        updated_at = (
+            datetime.datetime.now(datetime.timezone.utc)
+            .astimezone()
+            .isoformat(timespec="seconds")
+        )
+        return {
+            "ok": True,
+            "status": pub_status,
+            "status_label": status_label,
+            "cache_ttl_sec": int(round(self._public_cache.ttl_sec)),
+            "updated_at": updated_at,
+            "cluster": cluster_out,
+            "gpus": gpus_out,
+            "storage": storage_out,
+            "services": services_out,
+        }
 
     def _gather_promql_expressions(self) -> List[str]:
         exprs: List[str] = []
