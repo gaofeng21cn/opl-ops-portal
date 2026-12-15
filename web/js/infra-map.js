@@ -1,4 +1,4 @@
-import { formatMetricValue } from "./format.js";
+import { formatMetric } from "./format.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -287,7 +287,7 @@ export function createInfraMapView() {
       );
       if (typeof totals.rx_bps === "number" || typeof totals.tx_bps === "number") {
         const sumBps = (totals.rx_bps || 0) + (totals.tx_bps || 0);
-        addPill(labels.statTraffic || "实时总吞吐", formatMetricValue(sumBps, "bps"));
+        addPill(labels.statTraffic || "实时总吞吐", formatMetric(sumBps, "bps"));
       }
     }
     return strip;
@@ -571,7 +571,7 @@ export function createInfraMapView() {
               subLine.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.badge));
             } else if (health.hasRate && health.rxBps + health.txBps >= 1048576) {
               subLine.appendChild(
-                el("span", "rack-mini-badge tone-accent", formatMetricValue(health.rxBps + health.txBps, "bps")),
+                el("span", "rack-mini-badge tone-accent", formatMetric(health.rxBps + health.txBps, "bps")),
               );
             }
             slot.appendChild(subLine);
@@ -931,7 +931,7 @@ export function createInfraMapView() {
       );
       const liveText =
         monCnt > 0
-          ? `在线 ${upCnt}/${grpNodes.length}${hasBps ? ` · ${formatMetricValue(grpBps, "bps")}` : ""}`
+          ? `在线 ${upCnt}/${grpNodes.length}${hasBps ? ` · ${formatMetric(grpBps, "bps")}` : ""}`
           : `${grpNodes.length} 台 · 点击筛选连线`;
       gNode.appendChild(
         svgEl(
@@ -1180,7 +1180,7 @@ export function createInfraMapView() {
               el(
                 "span",
                 "live-rate",
-                `收 ${formatMetricValue(irec.rx_bps || 0, "bps")} / 发 ${formatMetricValue(irec.tx_bps || 0, "bps")}`,
+                `收 ${formatMetric(irec.rx_bps || 0, "bps")} / 发 ${formatMetric(irec.tx_bps || 0, "bps")}`,
               ),
             );
           } else {
@@ -1348,7 +1348,7 @@ export function createInfraMapView() {
             el(
               "div",
               "insp-link-live",
-              `实时吞吐：收 ${formatMetricValue(irec.rx_bps || 0, "bps")} / 发 ${formatMetricValue(irec.tx_bps || 0, "bps")}${slaveInfo}`,
+              `实时吞吐：收 ${formatMetric(irec.rx_bps || 0, "bps")} / 发 ${formatMetric(irec.tx_bps || 0, "bps")}${slaveInfo}`,
             ),
           );
         }

@@ -133,6 +133,12 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 f"View '{vid}' has unsupported kind '{v['kind']}' (expected one of {sorted(VALID_VIEW_KINDS)})."
             )
 
+    admin_users = out.get("adminUsers")
+    if admin_users is not None:
+        if not isinstance(admin_users, list) or not all(isinstance(u, str) and u.strip() for u in admin_users):
+            raise ConfigValidationError("'adminUsers' must be an array of non-empty username strings when provided.")
+        out["adminUsers"] = [u.strip() for u in admin_users]
+
     out.setdefault("banner", {})
     out.setdefault("alerts", {})
     out.setdefault("kpiSection", {"cards": []})

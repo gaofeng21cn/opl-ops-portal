@@ -779,6 +779,57 @@ class PortalEngineTests(unittest.TestCase):
             srv.server_close()
             col.close()
 
+    def test_admin_users_filtering_and_redaction(self) -> None:
+        portal_cfg = validate_portal_config(
+            {
+                "adminUsers": ["alice-admin", "ops@example.org"],
+                "views": [
+                    {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                    {"id": "prometheus", "navLabel": "Prometheus", "kind": "iframe", "urlTemplate": "/prom/", "adminOnly": True},
+                    {"id": "alerts", "navLabel": "Alerts", "kind": "iframe", "urlTemplate": "/am/", "adminOnly": True},
+                ],
+                "serviceSection": {
+                    "cards": [
+                        {"id": "c-pub", "title": "Public Card"},
+                        {"id": "c-adm", "title": "Admin Card", "adminOnly": True},
+                    ]
+                },
+                "switcher": {
+                    "items": [
+                        {"id": "s-pub", "name": "Public", "jumpView": "overview"},
+                        {"id": "s-adm", "name": "Admin", "jumpView": "alerts", "adminOnly": True},
+                    ]
+                },
+                "providers": {"prometheus": {"enabled": False}, "alertmanager": {"enabled": False}},
+                "upstreams": {},
+            }
+        )
+        srv, col = create_portal_server(host="127.0.0.1", port=0, portal_config=portal_cfg, capabilities={})
+        t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+        t_srv.start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            req_member = urllib.request.Request(f"{base}/api/config", headers={"X-Forwarded-User": "bob-student"})
+            with urllib.request.urlopen(req_member, timeout=3) as r:
+                member_payload = json.loads(r.read().decode("utf-8"))
+            self.assertFalse(member_payload["viewer"]["isAdmin"])
+            self.assertNotIn("adminUsers", member_payload["config"])
+            self.assertEqual([v["id"] for v in member_payload["config"]["views"]], ["overview"])
+            self.assertEqual([c["id"] for c in member_payload["config"]["serviceSection"]["cards"]], ["c-pub"])
+            self.assertEqual([i["id"] for i in member_payload["config"]["switcher"]["items"]], ["s-pub"])
+
+            req_admin = urllib.request.Request(f"{base}/api/config", headers={"X-Forwarded-User": "OPS@example.org"})
+            with urllib.request.urlopen(req_admin, timeout=3) as r:
+                admin_payload = json.loads(r.read().decode("utf-8"))
+            self.assertTrue(admin_payload["viewer"]["isAdmin"])
+            self.assertNotIn("adminUsers", admin_payload["config"])
+            self.assertEqual([v["id"] for v in admin_payload["config"]["views"]], ["overview", "prometheus", "alerts"])
+            self.assertEqual([c["id"] for c in admin_payload["config"]["serviceSection"]["cards"]], ["c-pub", "c-adm"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            col.close()
+
 
 if __name__ == "__main__":
     unittest.main()
