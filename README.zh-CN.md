@@ -45,6 +45,31 @@ python3 -m opl_ops_portal \
 | `config/capabilities.config.json` | 能力开关与缓存 | 按需开关九宫格切换器、原生告警抽屉、KPI 面板、服务矩阵、重复告警折叠、子门户离线拦截卡与 `snapshotCacheTtlSec`。 |
 | `opl_ops_portal/providers/*` | 采集契约与状态机 | 有界连接池并发抓取 Prometheus 标量/告警与 Alertmanager v2 状态，单周期原子快照合并输出 `/api/summary` 与 `/api/alerts`。 |
 
+## 姊妹引擎架构分工与算力快照互通契约
+
+**OPL Ops Portal** 与 [**OPL Status**](https://github.com/gaofeng21cn/opl-status) 是同源同构的 Apache-2.0 开源姊妹基座：两者共享**「配置 · 接口 · 能力」三轴解耦范式**、`npm run check:public` 开源零隐私泄露门禁以及 **48px OPL Workbench** 视觉令牌（`opl-brand-tokens.css`），但在**物理故障域与运行时栈**上严格正交分工：
+
+| 对比维度 | `opl-ops-portal`（Inside-Out 机房内网运维基座） | `opl-status`（Outside-In 公网状态与死信哨兵基座） |
+| --- | --- | --- |
+| **观测视角与故障域** | **由内向外（Inside-Out）**：部署在机房边缘网关、集群管理节点或本地 SSH 隧道端 | **由外向内（Outside-In）**：部署在独立公网云端与边缘网络（即使机房断电或断网仍独立存活告警） |
+| **运行时技术栈** | **纯 Python 3.9+ 标准库（零第三方依赖）** + 原生 ES Modules（离线/受限 HPC Linux 节点零装包即启） | **TypeScript** + Cloudflare Workers / D1（单边缘模式）或 GCP Cloud Run + Cloudflare Edge（双云主备容灾模式） |
+| **核心承载职责** | 内网 Prometheus / Alertmanager 原生告警分诊、42U 等比机柜与交换机对口拓扑（`#infra`）、Slurm 算力协调与成员三维账单（`#compute`）、内网子系统同站聚合 | 公网 90 天可用率与 DoH DNS 漂移巡检、跨云 FinOps 账单、多租户 `AES-256-GCM` 密文金库，以及失联死信邮件 / Webhook / RFC 9180 HPKE 端到端加密推送 |
+
+### `compute-status` 跨引擎通用算力快照 JSON 契约
+
+两套引擎原生兼容同一份「算力 · 分层存储 · 成员归因」JSON 快照协议，采集端无需改写代码即可按团队规模选择投递拓扑：
+
+- **`collectorHost` 与 `collectedAt`**：采集主控标识与 ISO-8601 UTC 时间戳，用于双机 HA 单写者去重与快照新鲜度判定。
+- **`localNodes[]`**：网关与集群公共底座服务卡片（`category: "gateway" | "service" | "pve" | "nas"`），驱动顶部控制面健康状态条（如 Slurm 统一调度 HA、统一身份目录、出网代理与内网推理网关）。
+- **`pveHosts[]`**：单机 CPU、内存、负载及逐卡槽位遥测（`gpus[]` 兼容 NVIDIA CUDA、PPU、NPU、ROCm 与 Apple Silicon）。支持 `nodeMode: "interactive" | "inference_service"` 运行态解耦——阶段性承载公共大模型推理的通用节点在低请求时段不会被误标为“低算力占显存挂机”，服务迁离后无需改配置即可自动归队通用调度池。
+- **`storageVolumes[]`**：跨机去重的共享分布式存储池（`sharedKey`）与节点本地暂存卷，携带 `poolRole`（`ai_primary`、`bio_active`、`cold_archive`、`local_scratch`）、`readOnly` 与写盘准入红绿灯提示 `guidance`。
+- **`userResources[]`**：成员级三维资源台账，统一汇总实时在跑算力（`aiCardCount`、`aiVramUsedGib`、`cpuCoresUsed`、`memUsedGib`、`activeHosts`、`topCommand`）与跨卷存储占用明细（`storageUsedGib`、`storageBreakdown[]`）。
+
+**两种标准接入拓扑：**
+
+1. **纯内网拉取接入 `opl-ops-portal`（`#compute`）** *(推荐拥有独立机房门户的 HPC / GPU 集群采用)*：由内网主控原子生成 JSON 快照，配置 `providers.computeStatus.url`（内网主备 VIP 暴露的只读 `/compute-status.json` 端点）或 `filePath` 直拉渲染。所有内网拓扑与成员账单不出机房边界，并支持一键跳转 `#infra` 定位宿主机所在 42U 机柜 U 位。
+2. **加密公网推送接入 `opl-status`（`/api/ingest/home-infra`）** *(推荐无独立内网门户的零散工作站组或个人实验室采用)*：使用空间专属 `Bearer opls_...` 令牌推送同一份 JSON 至 `opl-status` 多人共享大屏或个人密文空间；当团队后续演进至独立 `opl-ops-portal` 门户时，可在 `opl-status` 中通过 `retiredSharedSpaceSlugs` 声明式清理旧共享空间，避免停推后触发离线死信误报。
+
 ## 本地校验与开源零泄露门禁
 
 ```bash
