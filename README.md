@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-ops-portal-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-ops-portal-logo.webp" />
+    <img src="assets/branding/opl-ops-portal-logo.webp" alt="OPL Ops Portal logo" width="132" decoding="async" />
+  </picture>
+</p>
+
 <p align="center"><strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a></p>
 
 <h1 align="center">OPL Ops Portal</h1>
@@ -5,6 +13,14 @@
 <p align="center"><strong>Three-axis decoupled, zero-dependency local &amp; edge operations workbench engine for Prometheus, Alertmanager, Grafana, and internal portals.</strong></p>
 
 **OPL Ops Portal** aggregates distributed operational surfaces (Grafana dashboards, Prometheus PromQL, Alertmanager, archive search, file browsers, and HPC web portals) behind a single **48px OPL Workbench** local or edge console—with **zero third-party runtime dependencies** (pure Python 3.9+ standard library + vanilla ES modules) and **100% configuration-from-engine decoupling** homologous with `opl-status`.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-ops-portal-overview-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-ops-portal-overview.webp" />
+    <img src="assets/branding/opl-ops-portal-overview.webp" alt="OPL Ops Portal Three-Axis Decoupled Operations Workbench Overview" width="100%" decoding="async" loading="lazy" />
+  </picture>
+</p>
 
 ## Key Features
 

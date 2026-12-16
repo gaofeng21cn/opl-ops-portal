@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-ops-portal-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-ops-portal-logo.webp" />
+    <img src="assets/branding/opl-ops-portal-logo.webp" alt="OPL Ops Portal 标志" width="132" decoding="async" />
+  </picture>
+</p>
+
 <p align="center"><a href="./README.md">English</a> | <strong>简体中文</strong></p>
 
 <h1 align="center">OPL Ops Portal</h1>
@@ -5,6 +13,14 @@
 <p align="center"><strong>配置 · 接口 · 能力三轴解耦的零依赖本地与边缘统一运维工作台引擎（与 <code>opl-status</code> 同构）。</strong></p>
 
 **OPL Ops Portal** 将分散在 SSH 隧道、内网网关或边缘节点上的 Grafana 监控大盘、Prometheus、Alertmanager、归档检索、只读文件浏览与交互计算门户聚合进单一 **48px OPL Workbench** 磨砂工作台——**零第三方运行时依赖**（纯 Python 3.9+ 标准库 + 原生 ES Modules），无需改动任何业务源码即可通过声明式 JSON 配置覆盖层复用到任意机房集群、家庭实验室或边缘站点。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-ops-portal-overview-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-ops-portal-overview.webp" />
+    <img src="assets/branding/opl-ops-portal-overview.webp" alt="OPL Ops Portal 三轴解耦统一运维工作台架构总览" width="100%" decoding="async" loading="lazy" />
+  </picture>
+</p>
 
 ## 核心特性
 
