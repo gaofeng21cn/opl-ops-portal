@@ -198,6 +198,56 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     cs_ui["hideIpForViewers"] = bool(cs_ui.get("hideIpForViewers", False))
     cs_ui["showSshCopy"] = bool(cs_ui.get("showSshCopy", False))
 
+    node_parts = cs_ui.get("nodePartitions")
+    if node_parts is not None:
+        if not isinstance(node_parts, dict) or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+            for k, v in node_parts.items()
+        ):
+            raise ConfigValidationError(
+                "'computeStatus.nodePartitions' must be an object mapping node IDs to non-empty partition names."
+            )
+        cs_ui["nodePartitions"] = {k.strip(): v.strip() for k, v in node_parts.items()}
+
+    quick_launch = cs_ui.get("quickLaunch")
+    if quick_launch is not None:
+        if not isinstance(quick_launch, dict):
+            raise ConfigValidationError("'computeStatus.quickLaunch' must be an object when provided.")
+        actions = quick_launch.get("actions", [])
+        if not isinstance(actions, list):
+            raise ConfigValidationError("'computeStatus.quickLaunch.actions' must be an array.")
+        norm_actions = []
+        for idx, act in enumerate(actions):
+            if not isinstance(act, dict):
+                raise ConfigValidationError(f"'computeStatus.quickLaunch.actions[{idx}]' must be an object.")
+            label = str(act.get("label") or "").strip()
+            url_tpl = str(act.get("urlTemplate") or "").strip()
+            scope = str(act.get("scope") or "all").strip().lower()
+            if not label or not url_tpl:
+                raise ConfigValidationError(
+                    f"'computeStatus.quickLaunch.actions[{idx}]' requires non-empty 'label' and 'urlTemplate'."
+                )
+            if not (url_tpl.startswith("/") and not url_tpl.startswith("//")) and not url_tpl.startswith(
+                ("http://", "https://")
+            ):
+                raise ConfigValidationError(
+                    f"'computeStatus.quickLaunch.actions[{idx}].urlTemplate' must be a root-relative path or http(s) URL."
+                )
+            if scope not in {"all", "gpu", "cpu"}:
+                raise ConfigValidationError(
+                    f"'computeStatus.quickLaunch.actions[{idx}].scope' must be one of 'all', 'gpu', or 'cpu'."
+                )
+            norm_actions.append(
+                {
+                    "id": str(act.get("id") or f"act-{idx}").strip(),
+                    "label": label,
+                    "urlTemplate": url_tpl,
+                    "scope": scope,
+                    "requireFreeGpu": bool(act.get("requireFreeGpu", False)),
+                }
+            )
+        cs_ui["quickLaunch"] = {"actions": norm_actions}
+
     cost_ui = out.setdefault("costLedger", {})
     if not isinstance(cost_ui, dict):
         raise ConfigValidationError("'costLedger' must be an object.")

@@ -304,6 +304,14 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         statusText = "CPU 与大内存充裕";
       }
 
+      const nodeKey = h.nodeId || h.id || h.hostName || "";
+      const cfgPart =
+        cfg.nodePartitions && typeof cfg.nodePartitions === "object" && cfg.nodePartitions[nodeKey]
+          ? String(cfg.nodePartitions[nodeKey]).trim()
+          : "";
+      const rawSlurm = String(nodeSlurm[h.nodeId || h.id] || cfgPart || "").trim();
+      const partitionId = cfgPart || (rawSlurm.split(/[\s,·|/]+/)[0] || "");
+
       return {
         host: h,
         discrete,
@@ -325,7 +333,8 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         holdByOwner,
         activeByOwner,
         cpuHeavyUsers,
-        slurmText: nodeSlurm[h.nodeId || h.id] || "",
+        slurmText: rawSlurm,
+        partitionId,
       };
     });
 
@@ -621,6 +630,37 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     return sec;
   }
 
+  function buildQuickLaunchRow(row) {
+    const actions = Array.isArray(cfg.quickLaunch?.actions) ? cfg.quickLaunch.actions : [];
+    if (!actions.length || !row.host?.ok || row.isInferenceService || !row.partitionId) return null;
+    const isGpuNode = row.discrete.length > 0;
+    const nodeId = row.host.nodeId || row.host.id || row.host.hostName || "";
+    const wrap = el("div", "compute-launch-row");
+    for (const act of actions) {
+      const scope = String(act.scope || "all").toLowerCase();
+      if (scope === "gpu" && !isGpuNode) continue;
+      if (scope === "cpu" && isGpuNode) continue;
+      if (act.requireFreeGpu && isGpuNode && row.freeCards <= 0) continue;
+      const tpl = String(act.urlTemplate || "").trim();
+      if (!tpl) continue;
+      const url = tpl
+        .replaceAll("{partition}", encodeURIComponent(row.partitionId))
+        .replaceAll("{node}", encodeURIComponent(nodeId));
+      if (!(url.startsWith("/") && !url.startsWith("//")) && !url.startsWith("https://") && !url.startsWith("http://")) {
+        continue;
+      }
+      const link = el("a", "compute-inline-btn compute-launch-link", act.label);
+      link.href = url;
+      link.title = `按分区 ${row.partitionId} 预填参数并打开启动表单`;
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      }
+      wrap.appendChild(link);
+    }
+    return wrap.childNodes.length > 0 ? wrap : null;
+  }
+
   function renderCoordinationBoard(stats) {
     if (stats.hostRows.length === 0) return null;
     const sec = el("section", "compute-card");
@@ -710,9 +750,11 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       td1.appendChild(subRow);
       trEl.appendChild(td1);
 
-      // Col 2: Dispatch availability badge
+      // Col 2: Dispatch availability badge + 1-click partition launch
       const td2 = el("td", "compute-td-metric");
       td2.appendChild(el("span", `badge ${row.statusTone}`, row.statusText));
+      const launchRow = buildQuickLaunchRow(row);
+      if (launchRow) td2.appendChild(launchRow);
       trEl.appendChild(td2);
 
       // Col 3: GPUs / PPUs
@@ -951,6 +993,8 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       subRow.appendChild(locBtn);
     }
     left.appendChild(subRow);
+    const cardLaunchRow = buildQuickLaunchRow(row);
+    if (cardLaunchRow) left.appendChild(cardLaunchRow);
     head.appendChild(left);
     head.appendChild(el("span", `badge ${stateBadgeTone(h.state)}`, stateLabelZh(h.state)));
     card.appendChild(head);
