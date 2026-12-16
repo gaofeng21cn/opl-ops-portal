@@ -45,6 +45,31 @@ python3 -m opl_ops_portal \
 | `config/capabilities.config.json` | Feature Switches | Enable/disable App Switcher, Native Alert Drawer, KPI cards, Service Matrix, deduplication, offline iframe guard, and cache TTL. |
 | `opl_ops_portal/providers/*` | Telemetry Contracts | Bounded keep-alive Prometheus scalar/alert queries, Alertmanager v2 correlation, and concurrent TCP port probing. |
 
+## Sister Engine Architecture & Compute Snapshot Contract
+
+**OPL Ops Portal** and [**OPL Status**](https://github.com/gaofeng21cn/opl-status) are homologous Apache-2.0 sister engines. They share the same **Configuration · Provider · Capability** three-axis decoupling, zero-disclosure release gate (`npm run check:public`), and 48px **OPL Workbench** visual tokens (`opl-brand-tokens.css`), while operating in intentionally isolated failure domains and runtimes:
+
+| Dimension | `opl-ops-portal` (Inside-Out Datacenter Workbench) | `opl-status` (Outside-In Public Status & Deadman Sentinel) |
+| --- | --- | --- |
+| **Perspective & Failure Domain** | **Inside-Out**: Deployed on an on-prem cluster edge node or local workstation SSH tunnel | **Outside-In**: Deployed on independent public cloud / edge infrastructure (survives full datacenter power or WAN outages) |
+| **Runtime Stack** | **Zero-dependency Python 3.9+ stdlib** + vanilla ES Modules (`0` external `pip` or runtime `npm` packages for restricted/air-gapped HPC hosts) | **TypeScript** on Cloudflare Workers + D1 (`single-runtime`) or GCP Cloud Run + Cloudflare Edge (`dual-cloud`) |
+| **Core Responsibilities** | Private Prometheus & Alertmanager triage, proportional 42U rack & switch port wiring (`#infra`), Slurm / GPU / storage ledger (`#compute`), and internal portal aggregation | Public 90-day availability & DoH DNS drift probes, multi-cloud FinOps billing, multi-tenant `AES-256-GCM` vaults, and deadman email / Webhook / RFC 9180 HPKE push alerts |
+
+### Shared `compute-status` JSON Interoperability Contract
+
+Both engines natively consume the same compute, storage, and member attribution JSON snapshot schema, allowing infrastructure teams to switch or combine delivery topologies without rewriting collectors:
+
+- **`collectorHost` & `collectedAt`**: Collector identifier and ISO-8601 UTC timestamp used for single-writer HA deduplication and staleness checks.
+- **`localNodes[]`**: Gateway and cluster foundation service cards (`category: "gateway" | "service" | "pve" | "nas"`), driving the control-plane status strip (e.g., Slurm scheduler HA, identity directory, egress proxy, and internal LLM APIs).
+- **`pveHosts[]`**: Per-node CPU, memory, load, and per-slot accelerator telemetry (`gpus[]` across NVIDIA CUDA, PPU, NPU, ROCm, or Apple Silicon). Supports `nodeMode: "interactive" | "inference_service"` so collectors can resolve migratable inference workloads dynamically without false idle-VRAM warnings and return hardware to general dispatch pools with zero config edits.
+- **`storageVolumes[]`**: Shared distributed pools (deduplicated via `sharedKey`) and local scratch mounts annotated with `poolRole` (`ai_primary`, `bio_active`, `cold_archive`, `local_scratch`), `readOnly`, and write-admission `guidance`.
+- **`userResources[]`**: Per-member 3D resource attribution combining live accelerator/CPU footprint (`aiCardCount`, `aiVramUsedGib`, `cpuCoresUsed`, `memUsedGib`, `activeHosts`, `topCommand`) with multi-volume storage breakdown (`storageUsedGib`, `storageBreakdown[]`).
+
+**Choosing a delivery path:**
+
+1. **Pure-LAN Pull into `opl-ops-portal` (`#compute`)** *(Recommended for dedicated HPC / GPU clusters)*: Point `providers.computeStatus.url` (an internal control-plane VIP endpoint serving `/compute-status.json`) or `filePath` at the snapshot. All cluster metrics stay strictly on the internal network and link directly to `#infra` 42U rack elevations.
+2. **Encrypted WAN Push into `opl-status` (`/api/ingest/home-infra`)** *(Recommended for small workstation groups or homelabs without an internal portal)*: Push the exact same JSON payload with a scoped `Bearer opls_...` token into an `opl-status` Shared Space or encrypted Private Space. If a team later consolidates onto `opl-ops-portal`, `opl-status` supports declarative `retiredSharedSpaceSlugs` cleanup to retire the cloud space without stale deadman alerts.
+
 ## Verification & Zero-Disclosure Gate
 
 ```bash
