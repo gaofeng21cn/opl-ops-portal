@@ -141,12 +141,27 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             ctype = MIME_OVERRIDES.get(ext) or mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
             self._send_bytes(200, ctype, candidate.read_bytes(), cache_control="no-cache")
 
-        def _serve_index(self, send_body: bool = True) -> None:
-            index_file = (resolved_web_root / "index.html").resolve()
-            if not index_file.is_file():
+        def _send_redirect(self, location: str, code: int = 301, send_body: bool = True) -> None:
+            self.send_response(code)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            if send_body:
+                self.wfile.write(b"")
+
+        def _serve_html_page(self, filename: str, page_title: Optional[str] = None, send_body: bool = True) -> None:
+            html_file = (resolved_web_root / filename).resolve()
+            try:
+                html_file.relative_to(resolved_web_root)
+            except ValueError:
+                self._send_bytes(403, "text/plain; charset=utf-8", b"Forbidden\n", send_body=send_body)
+                return
+            if not html_file.is_file():
                 self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=send_body)
                 return
-            html = index_file.read_text(encoding="utf-8")
+            html = html_file.read_text(encoding="utf-8")
             viewer, client_cfg = self._resolve_viewer_and_config()
             brand_cfg = client_cfg.get("brand") or {}
             icon_tags = []
@@ -182,13 +197,21 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             head_inject = "\n".join(icon_tags + [f"<script>window.__OPL_PORTAL_BOOT__={boot_json};</script>", "</head>"])
             if "</head>" in html:
                 html = html.replace("</head>", head_inject, 1)
-            p_title = str(brand_cfg.get("pageTitle") or "")
-            if p_title:
+            resolved_title = str(page_title or brand_cfg.get("pageTitle") or "")
+            if resolved_title:
                 import re as re_mod
 
-                safe_title = html_mod.escape(p_title)
+                safe_title = html_mod.escape(resolved_title)
                 html = re_mod.sub(r"<title>[^<]*</title>", f"<title>{safe_title}</title>", html, count=1)
             self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"), cache_control="no-store", send_body=send_body)
+
+        def _serve_index(self, send_body: bool = True) -> None:
+            self._serve_html_page("index.html", send_body=send_body)
+
+        def _serve_cost(self, send_body: bool = True) -> None:
+            cost_cfg = collector.portal_config.get("costLedger") or {}
+            title = cost_cfg.get("pageTitle") if isinstance(cost_cfg, dict) else None
+            self._serve_html_page("cost.html", page_title=title, send_body=send_body)
 
         def do_HEAD(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
@@ -196,6 +219,20 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
 
             if raw_path in ("/", "/index.html"):
                 self._serve_index(send_body=False)
+                return
+
+            if raw_path == "/cost":
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                self._send_redirect("/cost/", send_body=False)
+                return
+
+            if raw_path in ("/cost/", "/cost/index.html"):
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                self._serve_cost(send_body=False)
                 return
 
             if raw_path == "/healthz" or raw_path.endswith("/healthz"):
@@ -231,6 +268,20 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
 
             if raw_path in ("/", "/index.html"):
                 self._serve_index()
+                return
+
+            if raw_path == "/cost":
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                self._send_redirect("/cost/")
+                return
+
+            if raw_path in ("/cost/", "/cost/index.html"):
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                self._serve_cost()
                 return
 
             if raw_path == "/healthz" or raw_path.endswith("/healthz"):
@@ -372,6 +423,10 @@ def run_self_test(
                 assert r.status == 200
                 cs = json.loads(r.read().decode("utf-8"))
                 assert cs["ok"] is True
+            with urllib.request.urlopen(f"{base}/cost/", timeout=5) as r:
+                assert r.status == 200
+                cost_html = r.read().decode("utf-8")
+                assert "view-cost" in cost_html and "cost-app.js" in cost_html
     finally:
         srv.shutdown()
         srv.server_close()

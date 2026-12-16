@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OPL · 资源与成本账单</title>
+  <script>
+    (function () {
+      try {
+        var q = new URLSearchParams(window.location.search).get("theme");
+        var t = (q === "light" || q === "dark") ? q : (localStorage.getItem("opl-theme") || localStorage.getItem("opl_theme"));
+        if (t === "light" || t === "dark") {
+          document.documentElement.dataset.theme = t;
+          document.documentElement.style.colorScheme = t;
+        }
+      } catch (_e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="web/styles/opl-brand-tokens.css">
+  <link rel="stylesheet" href="web/styles/opl-workbench.css">
+  <link rel="stylesheet" href="web/styles/portal.css">
+</head>
+<body>
+  <header class="opl-wb-topbar">
+    <div class="topbar-inner">
+      <div class="opl-brand-anchor">
+        <div id="switcher-root" class="opl-switcher" hidden>
+          <button type="button" id="switcher-btn" class="opl-switcher__btn" aria-expanded="false" aria-haspopup="true" aria-controls="switcher-panel" aria-label="切换服务矩阵" title="切换服务矩阵">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <rect x="2" y="2" width="3" height="3" rx="0.8" />
+              <rect x="6.5" y="2" width="3" height="3" rx="0.8" />
+              <rect x="11" y="2" width="3" height="3" rx="0.8" />
+              <rect x="2" y="6.5" width="3" height="3" rx="0.8" />
+              <rect x="6.5" y="6.5" width="3" height="3" rx="0.8" />
+              <rect x="11" y="6.5" width="3" height="3" rx="0.8" />
+              <rect x="2" y="11" width="3" height="3" rx="0.8" />
+              <rect x="6.5" y="11" width="3" height="3" rx="0.8" />
+              <rect x="11" y="11" width="3" height="3" rx="0.8" />
+            </svg>
+          </button>
+          <div id="switcher-panel" class="opl-switcher__panel" role="dialog" aria-label="服务矩阵" hidden>
+            <div id="switcher-caption" class="opl-switcher__caption"></div>
+            <div id="switcher-grid" class="opl-switcher__grid"></div>
+            <div id="switcher-foot" class="opl-switcher__foot"></div>
+          </div>
+        </div>
+
+        <a id="cost-brand-home" class="opl-wb-brand" href="/" title="返回科研计算门户首页">
+          <span class="opl-wb-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="3" width="16" height="18" rx="2" />
+              <path d="M8 8h8M8 12h8M8 16h5" />
+            </svg>
+          </span>
+          <span class="opl-wb-wordmark">
+            <span id="brand-parent" class="opl-wb-parent">OPL</span>
+            <span class="opl-wb-sep" aria-hidden="true">/</span>
+            <span id="brand-product" class="opl-wb-product">资源与成本账单</span>
+          </span>
+        </a>
+      </div>
+
+      <nav id="cost-topbar-nav" class="opl-wb-segmented" aria-label="快速导航"></nav>
+
+      <div class="opl-wb-actions">
+        <button type="button" id="btn-refresh" class="icon-btn" aria-label="刷新账单快照" title="刷新账单快照">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </button>
+
+        <button type="button" id="theme-toggle" class="opl-wb-theme-btn" aria-label="切换浅色或深色主题" title="切换浅色或深色主题">
+          <svg class="opl-theme-icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg class="opl-theme-icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="opl-wb-stage">
+    <section id="view-cost" class="compute-pane" aria-label="全员资源占用与云计算成本台账"></section>
+  </main>
+
+  <footer id="cost-footer" class="hint-note cost-footer" hidden>
+    <span id="cost-footer-note"></span>
+    <a id="cost-footer-link" class="hint-link" href="#" hidden>
+      <span id="cost-footer-link-label"></span>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7 17 17 7M9 7h8v8" />
+      </svg>
+    </a>
+  </footer>
+
+  <script type="module" src="web/js/cost-app.js"></script>
+</body>
+</html>

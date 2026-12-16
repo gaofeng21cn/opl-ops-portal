@@ -198,6 +198,10 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     cs_ui["hideIpForViewers"] = bool(cs_ui.get("hideIpForViewers", False))
     cs_ui["showSshCopy"] = bool(cs_ui.get("showSshCopy", False))
 
+    cost_ui = out.setdefault("costLedger", {})
+    if not isinstance(cost_ui, dict):
+        raise ConfigValidationError("'costLedger' must be an object.")
+
     infra_path = out.get("infraMapPath")
     if infra_path is not None:
         if not isinstance(infra_path, str) or not infra_path.strip() or "\x00" in infra_path:

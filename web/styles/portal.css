@@ -3262,6 +3262,20 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.cost-footer {
+  width: min(1140px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 0 0 24px;
+}
+
+@media (forced-colors: active) {
+  .opl-wb-seg-btn[aria-current="page"],
+  .opl-switcher__item[aria-current="page"] {
+    outline: 2px solid Highlight;
+    border-color: Highlight;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
