@@ -127,8 +127,8 @@ class PortalCollector:
                     p = Path(file_path)
                     if p.is_file():
                         st_size = p.stat().st_size
-                        if st_size > 4 * 1024 * 1024:
-                            last_error = "Local compute snapshot file exceeds 4 MiB limit"
+                        if st_size > 8 * 1024 * 1024:
+                            last_error = "Local compute snapshot file exceeds 8 MiB limit"
                         else:
                             parsed = json.loads(p.read_text(encoding="utf-8"))
                             if isinstance(parsed, dict):
@@ -186,6 +186,9 @@ class PortalCollector:
         raw_users = raw_payload.get("userResources")
         user_resources = [u for u in raw_users if isinstance(u, dict)] if isinstance(raw_users, list) else []
 
+        raw_cloud_cost = raw_payload.get("cloudCost")
+        cloud_cost = raw_cloud_cost if isinstance(raw_cloud_cost, dict) else None
+
         raw_local_nodes = raw_payload.get("localNodes")
         local_nodes = [n for n in raw_local_nodes if isinstance(n, dict)] if isinstance(raw_local_nodes, list) else []
 
@@ -227,6 +230,7 @@ class PortalCollector:
                 "userResources": user_resources,
                 "foundationServices": foundation_services,
                 "nodeSlurm": node_slurm,
+                "cloudCost": cloud_cost,
             },
         }
 

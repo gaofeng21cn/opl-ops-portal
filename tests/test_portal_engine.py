@@ -934,7 +934,9 @@ class PortalEngineTests(unittest.TestCase):
             ],
             "userResources": [
                 {
-                    "user": "alice",
+                    "user": "爱丽丝",
+                    "userId": "alice",
+                    "displayName": "爱丽丝",
                     "cpuCoresUsed": 16.0,
                     "memUsedGib": 64.0,
                     "aiCardCount": 1,
@@ -943,8 +945,64 @@ class PortalEngineTests(unittest.TestCase):
                     "procCount": 2,
                     "activeHosts": ["gpu-node-01"],
                     "storageBreakdown": [{"label": "Fast AI Pool", "usedGib": 512.0}],
+                    "billing": {
+                        "7d": {
+                            "totalYuan": 480.5,
+                            "cpuYuan": 32.0,
+                            "gpuYuan": 400.0,
+                            "storageYuan": 48.5,
+                            "storageMonthlyYuan": 179.2,
+                            "idleGpuWasteYuan": 25.0,
+                            "idleGpuHours": 1.0,
+                            "jobsCount": 3,
+                        }
+                    },
                 }
             ],
+            "cloudCost": {
+                "currency": "CNY",
+                "currencySymbol": "¥",
+                "defaultWindow": "7d",
+                "meteringStartedAt": "2026-12-16T08:00:00+08:00",
+                "windows": {
+                    "7d": {
+                        "label": "近 7 天",
+                        "summary": {
+                            "personalTotalYuan": 480.5,
+                            "cpuYuan": 32.0,
+                            "gpuYuan": 400.0,
+                            "storageYuan": 48.5,
+                            "idleGpuWasteYuan": 25.0,
+                            "idleGpuHours": 1.0,
+                            "storageMonthlyYuan": 179.2,
+                            "activeBilledUsers": 1,
+                            "totalBilledUsers": 1,
+                        },
+                        "byUser": {
+                            "alice": {
+                                "totalYuan": 480.5,
+                                "cpuYuan": 32.0,
+                                "gpuYuan": 400.0,
+                                "storageYuan": 48.5,
+                                "storageMonthlyYuan": 179.2,
+                                "idleGpuWasteYuan": 25.0,
+                                "idleGpuHours": 1.0,
+                                "jobsCount": 3,
+                            }
+                        },
+                    }
+                },
+                "publicPools": {
+                    "totalMonthlyYuan": 1200.0,
+                    "sharedPublicGib": 2000.0,
+                    "sharedPublicMonthlyYuan": 700.0,
+                    "coldArchiveGib": 0.0,
+                    "coldArchiveMonthlyYuan": 0.0,
+                    "publicLlmCards": 0,
+                    "publicLlmMonthlyYuan": 0.0,
+                    "items": [],
+                },
+            },
         }
 
         with tempfile.TemporaryDirectory() as td:
@@ -1015,6 +1073,12 @@ class PortalEngineTests(unittest.TestCase):
                     viewer_cs["snapshot"]["nodeSlurm"]["gpu-node-01"],
                     "gpu-a100 · 已分配 32/256 核",
                 )
+                self.assertEqual(viewer_cs["snapshot"]["cloudCost"]["defaultWindow"], "7d")
+                self.assertEqual(
+                    viewer_cs["snapshot"]["cloudCost"]["windows"]["7d"]["summary"]["personalTotalYuan"],
+                    480.5,
+                )
+                self.assertEqual(viewer_cs["snapshot"]["userResources"][0]["displayName"], "爱丽丝")
 
                 # Admin receives unmasked IPs
                 req_admin = urllib.request.Request(
@@ -1025,6 +1089,7 @@ class PortalEngineTests(unittest.TestCase):
                     admin_cs = json.loads(r.read().decode("utf-8"))
                 self.assertEqual(admin_cs["snapshot"]["pveHosts"][0]["ip"], "198.51.100.9")
                 self.assertEqual(admin_cs["snapshot"]["foundationServices"][0]["ip"], "198.51.100.86")
+                self.assertEqual(admin_cs["snapshot"]["cloudCost"]["currencySymbol"], "¥")
 
                 # HEAD supported
                 head_req = urllib.request.Request(f"{base}/api/compute-status", method="HEAD")
