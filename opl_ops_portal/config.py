@@ -165,8 +165,27 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             raise ConfigValidationError("'adminUsers' must be an array of non-empty username strings when provided.")
         out["adminUsers"] = [u.strip() for u in admin_users]
 
-    out.setdefault("banner", {})
-    out.setdefault("alerts", {})
+    banner_cfg = out.setdefault("banner", {})
+    if not isinstance(banner_cfg, dict):
+        raise ConfigValidationError("'banner' must be an object.")
+    viewer_alert_title = banner_cfg.get("viewerAlertTitle")
+    if viewer_alert_title is not None and not isinstance(viewer_alert_title, str):
+        raise ConfigValidationError("'banner.viewerAlertTitle' must be a string when provided.")
+
+    alerts_cfg = out.setdefault("alerts", {})
+    if not isinstance(alerts_cfg, dict):
+        raise ConfigValidationError("'alerts' must be an object.")
+    if "collapseForViewers" in alerts_cfg:
+        alerts_cfg["collapseForViewers"] = bool(alerts_cfg.get("collapseForViewers"))
+    if "viewerSubtitle" in alerts_cfg and alerts_cfg["viewerSubtitle"] is not None:
+        if not isinstance(alerts_cfg["viewerSubtitle"], str):
+            raise ConfigValidationError("'alerts.viewerSubtitle' must be a string when provided.")
+    svc_impact = alerts_cfg.get("serviceImpactAlerts")
+    if svc_impact is not None:
+        if not isinstance(svc_impact, list) or not all(isinstance(a, str) and a.strip() for a in svc_impact):
+            raise ConfigValidationError("'alerts.serviceImpactAlerts' must be an array of non-empty alertname strings.")
+        alerts_cfg["serviceImpactAlerts"] = [a.strip() for a in svc_impact]
+
     out.setdefault("kpiSection", {"cards": []})
     out.setdefault("serviceSection", {"cards": []})
     pub = out.setdefault("publicOverview", {})

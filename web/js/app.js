@@ -9,6 +9,7 @@ import { onThemeChange, toggleTheme } from "./theme.js";
 
 let portalConfig = null;
 let capabilities = {};
+let viewerIsAdmin = true;
 let pollTimer = null;
 let inFlightRefresh = null;
 let consecutiveFailures = 0;
@@ -138,6 +139,26 @@ function applyBrandConfig(cfg) {
   document.getElementById("banner-sub").textContent = cfg.banner?.subtitle || "";
 }
 
+function formatAlertBannerTemplate(tpl, counts) {
+  let out = String(tpl || "");
+  for (const [k, v] of Object.entries(counts || {})) {
+    out = out.replaceAll(`{${k}}`, String(v ?? 0));
+  }
+  return out;
+}
+
+function hasServiceImpactAlerts(alertsData) {
+  const impactList = portalConfig?.alerts?.serviceImpactAlerts;
+  const items = alertsData?.alerts;
+  if (!Array.isArray(impactList) || impactList.length === 0 || !Array.isArray(items)) {
+    return false;
+  }
+  const impactSet = new Set(impactList.map((a) => String(a || "").trim()).filter(Boolean));
+  return items.some(
+    (it) => it && !it.acknowledged && !it.silenced && !it.inhibited && impactSet.has(String(it.alertname || "")),
+  );
+}
+
 function updateBanner(summary, alertsData) {
   const bCfg = portalConfig?.banner || {};
   const bLabels = bCfg.labels || {};
@@ -151,7 +172,20 @@ function updateBanner(summary, alertsData) {
   const pillAlerts = document.getElementById("pill-alerts");
 
   const state = summary.portal_state || "operational";
-  banner.className = `banner banner-${state}`;
+  const counts = alertsData?.counts || summary.alert_counts || {};
+  const totalAlerts = counts.total ?? summary.metrics?.firing_alerts ?? null;
+  const actionableCrit = counts.actionableCritical ?? 0;
+  const actionable = counts.actionable ?? totalAlerts ?? 0;
+  const calmViewerMode =
+    !viewerIsAdmin &&
+    typeof bCfg.viewerAlertTitle === "string" &&
+    bCfg.viewerAlertTitle.trim().length > 0 &&
+    state !== "outage" &&
+    state !== "partial_tunnel" &&
+    Boolean(totalAlerts && totalAlerts > 0) &&
+    !hasServiceImpactAlerts(alertsData);
+
+  banner.className = `banner banner-${calmViewerMode ? "operational" : state}`;
 
   if (state === "outage") {
     tunnelDot.className = "dot down";
@@ -164,7 +198,18 @@ function updateBanner(summary, alertsData) {
     stTunnel.textContent = bLabels.tunnelUp || "已连通";
   }
 
-  bTitle.textContent = summary.banner_title || bCfg.operationalTitle || "系统运行正常";
+  if (calmViewerMode) {
+    bTitle.textContent = formatAlertBannerTemplate(bCfg.viewerAlertTitle, {
+      total: totalAlerts,
+      actionable,
+      actionableCritical: actionableCrit,
+      acknowledged: counts.acknowledged ?? 0,
+      critical: counts.critical ?? 0,
+      warning: counts.warning ?? 0,
+    });
+  } else {
+    bTitle.textContent = summary.banner_title || bCfg.operationalTitle || "系统运行正常";
+  }
 
   const nodes = summary.nodes || {};
   if (nodes.online !== null && nodes.online !== undefined) {
@@ -174,16 +219,11 @@ function updateBanner(summary, alertsData) {
     stNodes.textContent = "--";
   }
 
-  const counts = alertsData?.counts || summary.alert_counts || {};
-  const totalAlerts = counts.total ?? summary.metrics?.firing_alerts ?? null;
-  const actionableCrit = counts.actionableCritical ?? 0;
-  const actionable = counts.actionable ?? totalAlerts ?? 0;
-
   stAlerts.textContent = totalAlerts !== null && totalAlerts !== undefined ? String(totalAlerts) : "--";
 
   if (totalAlerts && totalAlerts > 0) {
     banner.classList.add("is-interactive");
-    if (actionableCrit > 0) {
+    if (!calmViewerMode && actionableCrit > 0) {
       pillAlerts.className = "banner-stat-pill pill-danger";
     } else if (actionable > 0) {
       pillAlerts.className = "banner-stat-pill pill-warn";
@@ -195,7 +235,7 @@ function updateBanner(summary, alertsData) {
     pillAlerts.className = "banner-stat-pill";
   }
 
-  nav.updateNavAlertBadge(totalAlerts || 0, actionableCrit, actionable);
+  nav.updateNavAlertBadge(totalAlerts || 0, calmViewerMode ? 0 : actionableCrit, actionable);
 
   const updatedRaw = summary.updated_at || "";
   stUpdated.textContent = updatedRaw.replace("T", " ").slice(11, 19) || "--";
@@ -283,6 +323,7 @@ async function boot() {
   portalConfig = payload.config || {};
   capabilities = payload.capabilities || {};
   const isAdmin = payload.viewer?.isAdmin !== false;
+  viewerIsAdmin = isAdmin;
 
   applyBrandConfig(portalConfig);
   const homeView = portalConfig.brand?.homeView || "overview";
@@ -316,7 +357,7 @@ async function boot() {
   nav.buildSwitcher(filteredSwitcher, capabilities.appSwitcher !== false);
   nav.buildServiceCards(filteredServiceSection, capabilities.serviceMatrix !== false);
   kpiSection.build(portalConfig.kpiSection, capabilities.kpiSection !== false);
-  alertsDrawer.configure(portalConfig.alerts || {}, capabilities, { canJumpAlertmanager: hasAlertsView });
+  alertsDrawer.configure(portalConfig.alerts || {}, capabilities, { canJumpAlertmanager: hasAlertsView, isAdmin });
   router.configure(activeViews, homeView, capabilities, portalConfig.offlineGuardCopy || {});
 
   document.getElementById("brand-home-btn").addEventListener("click", () => router.setView(homeView));

@@ -1035,6 +1035,32 @@ class PortalEngineTests(unittest.TestCase):
                 srv.server_close()
                 col.close()
 
+    def test_viewer_calm_alert_config_validation(self) -> None:
+        cfg = validate_portal_config(
+            {
+                "banner": {
+                    "viewerAlertTitle": "计算与存储正常 · 后台含 {total} 项硬件维保巡检",
+                },
+                "alerts": {
+                    "collapseForViewers": True,
+                    "viewerSubtitle": "日常算力与双池读写不受影响（点击可展开维保明细）",
+                    "serviceImpactAlerts": ["SlurmctldPrimaryDown", " CoreServiceProbeDown "],
+                },
+                "views": [{"id": "overview", "navLabel": "Overview", "kind": "native"}],
+            }
+        )
+        self.assertTrue(cfg["alerts"]["collapseForViewers"])
+        self.assertEqual(
+            cfg["alerts"]["serviceImpactAlerts"],
+            ["SlurmctldPrimaryDown", "CoreServiceProbeDown"],
+        )
+        self.assertIn("{total}", cfg["banner"]["viewerAlertTitle"])
+
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config({"alerts": {"serviceImpactAlerts": [""]}})
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config({"banner": {"viewerAlertTitle": 123}})
+
 
 if __name__ == "__main__":
     unittest.main()
