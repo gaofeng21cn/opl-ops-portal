@@ -1091,6 +1091,39 @@ class PortalEngineTests(unittest.TestCase):
                 self.assertEqual(admin_cs["snapshot"]["foundationServices"][0]["ip"], "198.51.100.86")
                 self.assertEqual(admin_cs["snapshot"]["cloudCost"]["currencySymbol"], "¥")
 
+                # Standalone /cost/ page & routes
+                import http.client
+
+                conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=3)
+                try:
+                    conn.request("GET", "/cost")
+                    resp_redir = conn.getresponse()
+                    resp_redir.read()
+                    self.assertEqual(resp_redir.status, 301)
+                    self.assertEqual(resp_redir.getheader("Location"), "/cost/")
+                finally:
+                    conn.close()
+
+                with urllib.request.urlopen(f"{base}/cost/", timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                    cost_html = r.read().decode("utf-8")
+                self.assertIn("window.__OPL_PORTAL_BOOT__", cost_html)
+                self.assertIn("cost-app.js", cost_html)
+                self.assertIn("view-cost", cost_html)
+
+                head_cost_req = urllib.request.Request(f"{base}/cost/", method="HEAD")
+                with urllib.request.urlopen(head_cost_req, timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+
+                with urllib.request.urlopen(f"{base}/cost/api/compute-status", timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                    cost_cs = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(cost_cs["available"])
+
+                with urllib.request.urlopen(f"{base}/cost/web/js/cost-app.js", timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertIn("createCostLedgerRenderer", r.read().decode("utf-8"))
+
                 # HEAD supported
                 head_req = urllib.request.Request(f"{base}/api/compute-status", method="HEAD")
                 with urllib.request.urlopen(head_req, timeout=3) as r:
@@ -1099,6 +1132,26 @@ class PortalEngineTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 col.close()
+
+            # When computeStatus is disabled, /cost and /cost/ must return 404
+            srv_dis, col_dis = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=portal_cfg,
+                capabilities={"computeStatus": False},
+            )
+            t_dis = threading.Thread(target=srv_dis.serve_forever, daemon=True)
+            t_dis.start()
+            try:
+                for pth in ("/cost", "/cost/", "/cost/index.html"):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx404:
+                        urllib.request.urlopen(f"http://127.0.0.1:{srv_dis.server_address[1]}{pth}", timeout=3)
+                    self.assertEqual(ctx404.exception.code, 404)
+                    ctx404.exception.close()
+            finally:
+                srv_dis.shutdown()
+                srv_dis.server_close()
+                col_dis.close()
 
     def test_viewer_calm_alert_config_validation(self) -> None:
         cfg = validate_portal_config(

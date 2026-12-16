@@ -95,8 +95,23 @@ for (const [file, src] of sourcesByFile.entries()) {
   }
 }
 
-const indexHtml = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
-const htmlIds = new Set([...indexHtml.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+const htmlFiles = fs
+  .readdirSync(webDir)
+  .filter((name) => name.endsWith(".html"))
+  .sort()
+  .map((name) => path.join(webDir, name));
+
+const htmlIds = new Set();
+let indexHtml = "";
+let costHtml = "";
+for (const htmlPath of htmlFiles) {
+  const htmlSrc = fs.readFileSync(htmlPath, "utf8");
+  if (path.basename(htmlPath) === "index.html") indexHtml = htmlSrc;
+  if (path.basename(htmlPath) === "cost.html") costHtml = htmlSrc;
+  for (const m of htmlSrc.matchAll(/\bid="([^"]+)"/g)) {
+    htmlIds.add(m[1]);
+  }
+}
 
 let verifiedDomIds = 0;
 for (const [file, src] of sourcesByFile.entries()) {
@@ -104,7 +119,7 @@ for (const [file, src] of sourcesByFile.entries()) {
     const id = m[1];
     assert.ok(
       htmlIds.has(id),
-      `[${path.basename(file)}] References missing DOM id="#${id}" in web/index.html`,
+      `[${path.basename(file)}] References missing DOM id="#${id}" in web/*.html`,
     );
     verifiedDomIds += 1;
   }
@@ -114,6 +129,7 @@ const tokensCss = fs.readFileSync(path.join(webDir, "styles", "opl-brand-tokens.
 const wbCss = fs.readFileSync(path.join(webDir, "styles", "opl-workbench.css"), "utf8");
 
 assert.ok(indexHtml.includes("opl-wb-topbar"), "web/index.html must mount 48px .opl-wb-topbar chrome");
+assert.ok(costHtml.includes("opl-wb-topbar"), "web/cost.html must mount 48px .opl-wb-topbar chrome");
 assert.ok(tokensCss.includes("#0369a1") && tokensCss.includes("#38bdf8"), "Brand tokens must keep OPL Sky-Cobalt #0369a1/#38bdf8");
 assert.ok(wbCss.includes("--opl-topbar-workbench-h"), "Workbench CSS must preserve 48px workbench height token");
 
