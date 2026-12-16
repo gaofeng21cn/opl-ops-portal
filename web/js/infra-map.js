@@ -893,38 +893,28 @@ export function createInfraMapView() {
     const oobSw = switches.find((s) => s.plane === "oob208");
 
     // Top row coordinates inside 1280px viewBox:
-    // Upstream Box: x=20, y=20, w=236, h=70 (cx=138)
-    // Core 25G Switch: x=362, y=18, w=344, h=74 (cx=534)
-    // 10G IRF Stack: x=816, y=18, w=278, h=74 (cx=955)
-    // OOB 1G Switch: x=1110, y=18, w=150, h=74 (cx=1185)
+    // Upstream Box: x=16, y=20, w=224, h=70 (cx=128)
+    // Gap 1: 240..350 (110px, mid=295)
+    // Core 25G Switch: x=350, y=18, w=286, h=74 (cx=493)
+    // Gap 2: 636..810 (174px, mid=723)
+    // 10G IRF Stack: x=810, y=18, w=300, h=74 (cx=960)
+    // OOB 1G Switch: x=1122, y=18, w=142, h=74 (cx=1193)
 
     if (coreSw) {
-      const upLbl = cfg.upstreamEdgeLabel || "2×10G agg23";
-      const upPw = Math.max(82, measureSvgTextUnits(upLbl, 10.2) + 18);
-      svg.appendChild(svgEl("line", { x1: 256, y1: 55, x2: 362, y2: 55, class: "arch-edge is-uplink" }));
-      svg.appendChild(svgEl("rect", { x: 309 - upPw / 2, y: 44, width: upPw, height: 22, rx: 11, class: "arch-pill" }));
-      svg.appendChild(
-        svgEl(
-          "text",
-          { x: 309, y: 55, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt" },
-          upLbl,
-        ),
-      );
+      svg.appendChild(svgEl("line", { x1: 240, y1: 55, x2: 350, y2: 55, class: "arch-edge is-uplink" }));
     }
 
+    const interLbl = cfg.interSwitchLabel || "eth-0-48 10G";
+    const interIsFast = /100G|200G|LACP/i.test(interLbl);
     if (coreSw && stackSws.length > 0) {
-      const interLbl = cfg.interSwitchLabel || "eth-0-48 10G";
-      const interPw = Math.max(88, measureSvgTextUnits(interLbl, 10.2) + 18);
-      svg.appendChild(svgEl("line", { x1: 706, y1: 55, x2: 816, y2: 55, class: "arch-edge is-bottleneck" }));
       svg.appendChild(
-        svgEl("rect", { x: 761 - interPw / 2, y: 44, width: interPw, height: 22, rx: 11, class: "arch-pill is-warn" }),
-      );
-      svg.appendChild(
-        svgEl(
-          "text",
-          { x: 761, y: 55, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt is-warn" },
-          interLbl,
-        ),
+        svgEl("line", {
+          x1: 636,
+          y1: 55,
+          x2: 810,
+          y2: 55,
+          class: interIsFast ? "arch-edge is-50g" : "arch-edge is-bottleneck",
+        }),
       );
     }
 
@@ -941,7 +931,7 @@ export function createInfraMapView() {
       const grpNodes = (cfg.nodes || []).filter((n) => n.group === grp.id);
       const usesCore =
         grp.primarySwitch === "core" || grpNodes.some((n) => (n.links || []).some((l) => l.switchId === coreSw?.id));
-      const srcX = usesCore ? 534 : 955;
+      const srcX = usesCore ? 493 : 960;
       const midY = usesCore ? 136 : 154;
       const edgeCls = usesCore ? "arch-edge is-50g" : "arch-edge is-20g";
 
@@ -957,7 +947,7 @@ export function createInfraMapView() {
       if (oobSw && (activePlane === "all" || activePlane === "oob208")) {
         svg.appendChild(
           svgEl("path", {
-            d: `M 1185 92 L 1185 182 L ${gcx + 12} 182 L ${gcx + 12} ${gy}`,
+            d: `M 1193 92 L 1193 182 L ${gcx + 12} 182 L ${gcx + 12} ${gy}`,
             class: "arch-edge is-oob",
             fill: "none",
           }),
@@ -1050,18 +1040,18 @@ export function createInfraMapView() {
 
     // Upstream box
     const upG = svgEl("g", { class: "arch-box-static" });
-    upG.appendChild(svgEl("rect", { x: 20, y: 20, width: 236, height: 70, rx: 12, class: "arch-node-rect is-muted" }));
+    upG.appendChild(svgEl("rect", { x: 16, y: 20, width: 224, height: 70, rx: 12, class: "arch-node-rect is-muted" }));
     upG.appendChild(
       svgEl(
         "text",
-        { x: 138, y: 44, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
+        { x: 128, y: 44, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
         cfg.upstreamTitle || "上游核心路由网关",
       ),
     );
     upG.appendChild(
       svgEl(
         "text",
-        { x: 138, y: 67, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
+        { x: 128, y: 67, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
         cfg.upstreamSub || "三层出口与 VPN 边界",
       ),
     );
@@ -1070,19 +1060,19 @@ export function createInfraMapView() {
     // Core switch box
     if (coreSw) {
       const cG = svgEl("g", { class: `arch-box-group ${selectedId === coreSw.id ? "is-active" : ""}` });
-      cG.appendChild(svgEl("rect", { x: 362, y: 18, width: 344, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
+      cG.appendChild(svgEl("rect", { x: 350, y: 18, width: 286, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
       cG.appendChild(
         svgEl(
           "text",
-          { x: 534, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
+          { x: 493, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
           `${coreSw.name} (${coreSw.ip || ""})`,
         ),
       );
       cG.appendChild(
         svgEl(
           "text",
-          { x: 534, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
-          `${coreSw.rackId} ${coreSw.uStart}U · ${coreSw.model || "25G/100G Core"}`,
+          { x: 493, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
+          `${coreSw.rackId} ${coreSw.uStart}U · ${coreSw.shortCap || coreSw.model || "25G/100G"}`,
         ),
       );
       cG.addEventListener("click", () => selectEntity(coreSw.id));
@@ -1094,18 +1084,18 @@ export function createInfraMapView() {
       const s0 = stackSws[0];
       const isSel = stackSws.some((s) => s.id === selectedId);
       const sG = svgEl("g", { class: `arch-box-group ${isSel ? "is-active" : ""}` });
-      sG.appendChild(svgEl("rect", { x: 816, y: 18, width: 278, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
+      sG.appendChild(svgEl("rect", { x: 810, y: 18, width: 300, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
       sG.appendChild(
         svgEl(
           "text",
-          { x: 955, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
+          { x: 960, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
           cfg.accessStackTitle || `${s0.name} (${s0.ip || ""})`,
         ),
       );
       sG.appendChild(
         svgEl(
           "text",
-          { x: 955, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
+          { x: 960, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
           cfg.accessStackSub || `${s0.rackId} · 双机跨框堆叠`,
         ),
       );
@@ -1116,23 +1106,64 @@ export function createInfraMapView() {
     // OOB switch box
     if (oobSw) {
       const oG = svgEl("g", { class: `arch-box-group ${selectedId === oobSw.id ? "is-active" : ""}` });
-      oG.appendChild(svgEl("rect", { x: 1110, y: 18, width: 150, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
+      oG.appendChild(svgEl("rect", { x: 1122, y: 18, width: 142, height: 74, rx: 13, class: "arch-node-rect is-switch" }));
       oG.appendChild(
         svgEl(
           "text",
-          { x: 1185, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
+          { x: 1193, y: 42, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-title" },
           oobSw.name,
         ),
       );
       oG.appendChild(
         svgEl(
           "text",
-          { x: 1185, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
-          `${oobSw.rackId} ${oobSw.uStart}U · 1G OOB`,
+          { x: 1193, y: 66, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-node-sub" },
+          `${oobSw.rackId} ${oobSw.uStart}U · 1G 带外`,
         ),
       );
       oG.addEventListener("click", () => selectEntity(oobSw.id));
       svg.appendChild(oG);
+    }
+
+    // Horizontal link pills drawn on top so they never clip under switch borders
+    if (coreSw) {
+      const upLbl = cfg.upstreamEdgeLabel || "2×10G agg23";
+      const upPw = Math.max(82, measureSvgTextUnits(upLbl, 10.2) + 18);
+      svg.appendChild(svgEl("rect", { x: 295 - upPw / 2, y: 44, width: upPw, height: 22, rx: 11, class: "arch-pill" }));
+      svg.appendChild(
+        svgEl(
+          "text",
+          { x: 295, y: 55, "text-anchor": "middle", "dominant-baseline": "central", class: "arch-pill-txt" },
+          upLbl,
+        ),
+      );
+    }
+
+    if (coreSw && stackSws.length > 0) {
+      const interPw = Math.max(88, measureSvgTextUnits(interLbl, 10.2) + 18);
+      svg.appendChild(
+        svgEl("rect", {
+          x: 723 - interPw / 2,
+          y: 44,
+          width: interPw,
+          height: 22,
+          rx: 11,
+          class: interIsFast ? "arch-pill is-accent" : "arch-pill is-warn",
+        }),
+      );
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: 723,
+            y: 55,
+            "text-anchor": "middle",
+            "dominant-baseline": "central",
+            class: interIsFast ? "arch-pill-txt" : "arch-pill-txt is-warn",
+          },
+          interLbl,
+        ),
+      );
     }
 
     card.appendChild(svg);
