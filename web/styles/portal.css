@@ -2753,12 +2753,36 @@ a:focus-visible {
   padding: 1px 7px;
   border-radius: 5px;
   cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   white-space: nowrap;
   transition: border-color 120ms var(--opl-ease), background-color 120ms var(--opl-ease);
 }
 .compute-inline-btn:hover {
   border-color: var(--opl-accent);
   background: var(--opl-accent-soft);
+  text-decoration: none;
+}
+.compute-launch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+.compute-launch-link {
+  font-family: var(--opl-font-sans);
+  font-size: 0.71rem;
+  padding: 2px 8px;
+  background: var(--opl-accent-soft);
+  border-color: var(--opl-accent-border);
+  color: var(--opl-accent);
+}
+.compute-launch-link:hover {
+  background: color-mix(in srgb, var(--opl-accent-soft) 72%, var(--opl-accent) 14%);
+  border-color: var(--opl-accent);
 }
 .compute-inline-link {
   font-size: 0.73rem;

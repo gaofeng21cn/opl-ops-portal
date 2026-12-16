@@ -1179,6 +1179,57 @@ class PortalEngineTests(unittest.TestCase):
         with self.assertRaises(ConfigValidationError):
             validate_portal_config({"banner": {"viewerAlertTitle": 123}})
 
+    def test_compute_quick_launch_config_validation(self) -> None:
+        cfg = validate_portal_config(
+            {
+                "computeStatus": {
+                    "nodePartitions": {"gpu-01": " gpu-pool-a ", "cpu-01": "cpu"},
+                    "quickLaunch": {
+                        "actions": [
+                            {
+                                "id": "nb",
+                                "label": "Launch Notebook →",
+                                "urlTemplate": "/workbench/launch/notebook?partition={partition}",
+                                "scope": "gpu",
+                                "requireFreeGpu": True,
+                            },
+                            {
+                                "id": "ide",
+                                "label": "Launch Studio →",
+                                "urlTemplate": "/workbench/launch/studio?partition={partition}",
+                                "scope": "cpu",
+                            },
+                        ]
+                    },
+                },
+                "views": [{"id": "overview", "navLabel": "Overview", "kind": "native"}],
+            }
+        )
+        self.assertEqual(cfg["computeStatus"]["nodePartitions"]["gpu-01"], "gpu-pool-a")
+        self.assertEqual(len(cfg["computeStatus"]["quickLaunch"]["actions"]), 2)
+        self.assertTrue(cfg["computeStatus"]["quickLaunch"]["actions"][0]["requireFreeGpu"])
+
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config(
+                {
+                    "computeStatus": {
+                        "quickLaunch": {
+                            "actions": [{"label": "Bad", "urlTemplate": "javascript:alert(1)"}]
+                        }
+                    }
+                }
+            )
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config(
+                {
+                    "computeStatus": {
+                        "quickLaunch": {
+                            "actions": [{"label": "BadScope", "urlTemplate": "/ok", "scope": "invalid"}]
+                        }
+                    }
+                }
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
