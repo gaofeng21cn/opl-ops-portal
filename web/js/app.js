@@ -1,4 +1,5 @@
 import { createAlertsDrawer } from "./alerts-drawer.js";
+import { createComputeStatusView } from "./compute-status.js";
 import { renderCodeRichText } from "./format.js";
 import { createFrameRouter } from "./frame-router.js";
 import { createInfraMapView } from "./infra-map.js";
@@ -11,6 +12,7 @@ let capabilities = {};
 let pollTimer = null;
 let inFlightRefresh = null;
 let consecutiveFailures = 0;
+let infraViewId = "infra";
 
 const nav = createServiceNavigation({
   onJumpView: (viewId) => router.setView(viewId),
@@ -26,21 +28,42 @@ const kpiSection = createKpiSection({
 
 const infraView = createInfraMapView();
 
+const computeView = createComputeStatusView({
+  canLocateInfra: (nodeId) => infraView.isEnabled() && infraView.hasEntity(nodeId),
+  onLocateInfra: (nodeId) => {
+    if (!infraView.isEnabled()) return;
+    router.setView(infraViewId);
+    infraView.focusEntity(nodeId, "racks");
+  },
+});
+
 const router = createFrameRouter({
   onViewChanged: (viewId) => {
     nav.setActiveView(viewId);
-    if (router.getCurrentViewKind() === "infra-map" && infraView.isEnabled()) {
+    const curKind = router.getCurrentViewKind();
+    if (
+      (curKind === "infra-map" && infraView.isEnabled()) ||
+      (curKind === "compute-status" && computeView.isEnabled())
+    ) {
       refreshAll();
     }
   },
   onRetryProbe: () => refreshAll(),
 });
 
+function syncThemeButtonCopy(theme) {
+  const btn = document.getElementById("theme-toggle");
+  if (!btn) return;
+  const label = theme === "dark" ? "切换至浅色模式" : "切换至深色模式";
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute("title", label);
+}
+
 function applyBrandConfig(cfg) {
   const brand = cfg.brand || {};
-  document.title = brand.pageTitle || `${brand.parentName || "OPL"} · ${brand.productName || "Ops Console"}`;
+  document.title = brand.pageTitle || `${brand.parentName || "OPL"} · ${brand.productName || "运维总控台"}`;
   document.getElementById("brand-parent").textContent = brand.parentName || "OPL";
-  document.getElementById("brand-product").textContent = brand.productName || "Ops Console";
+  document.getElementById("brand-product").textContent = brand.productName || "运维总控台";
   const brandMarkEl = document.querySelector("#brand-home-btn .opl-wb-mark");
   const rawLogoUrl = typeof brand.logoUrl === "string" ? brand.logoUrl.trim() : "";
   if (brandMarkEl && rawLogoUrl.startsWith("/") && !rawLogoUrl.startsWith("//")) {
@@ -74,7 +97,7 @@ function applyBrandConfig(cfg) {
         topPortalBtn.removeAttribute("target");
         topPortalBtn.removeAttribute("rel");
       }
-      document.getElementById("top-portal-label").textContent = brand.portalAction.label || "Portal";
+      document.getElementById("top-portal-label").textContent = brand.portalAction.label || "工作台";
     } else {
       topPortalBtn.hidden = true;
     }
@@ -85,7 +108,7 @@ function applyBrandConfig(cfg) {
     topExtBtn.hidden = false;
     topExtBtn.href = brand.externalAction.url;
     topExtBtn.title = brand.externalAction.title || brand.externalAction.label || "";
-    document.getElementById("top-external-label").textContent = brand.externalAction.label || "Status";
+    document.getElementById("top-external-label").textContent = brand.externalAction.label || "状态大屏";
   } else {
     topExtBtn.hidden = true;
   }
@@ -141,7 +164,7 @@ function updateBanner(summary, alertsData) {
     stTunnel.textContent = bLabels.tunnelUp || "已连通";
   }
 
-  bTitle.textContent = summary.banner_title || bCfg.operationalTitle || "Operational";
+  bTitle.textContent = summary.banner_title || bCfg.operationalTitle || "系统运行正常";
 
   const nodes = summary.nodes || {};
   if (nodes.online !== null && nodes.online !== undefined) {
@@ -193,17 +216,21 @@ async function refreshAll() {
   inFlightRefresh = (async () => {
     try {
       const fetchAlerts = capabilities.nativeAlertDrawer !== false;
-      const fetchInfra = infraView.isEnabled() && router.getCurrentViewKind() === "infra-map";
+      const curKind = router.getCurrentViewKind();
+      const fetchInfra = infraView.isEnabled() && curKind === "infra-map";
+      const fetchCompute = computeView.isEnabled() && curKind === "compute-status";
       const reqs = [
         fetch("api/summary", { cache: "no-store" }),
         fetchAlerts ? fetch("api/alerts", { cache: "no-store" }) : Promise.resolve(null),
         fetchInfra ? fetch("api/infra", { cache: "no-store" }).catch(() => null) : Promise.resolve(null),
+        fetchCompute ? fetch("api/compute-status", { cache: "no-store" }).catch(() => null) : Promise.resolve(null),
       ];
-      const [sumRes, alertsRes, infraRes] = await Promise.all(reqs);
+      const [sumRes, alertsRes, infraRes, computeRes] = await Promise.all(reqs);
       if (!sumRes.ok) throw new Error(`HTTP ${sumRes.status}`);
       const summary = await sumRes.json();
       const alertsData = alertsRes && alertsRes.ok ? await alertsRes.json() : null;
       const infraData = infraRes && infraRes.ok ? await infraRes.json() : null;
+      const computeData = computeRes && computeRes.ok ? await computeRes.json() : null;
 
       consecutiveFailures = 0;
       updateBanner(summary, alertsData);
@@ -213,6 +240,9 @@ async function refreshAll() {
       alertsDrawer.render(alertsData, capabilities.nativeAlertDrawer !== false);
       if (infraView.isEnabled()) {
         infraView.updateTelemetry(infraData, alertsData);
+      }
+      if (computeView.isEnabled() && computeData) {
+        computeView.updateData(computeData);
       }
     } catch (_err) {
       consecutiveFailures += 1;
@@ -259,8 +289,12 @@ async function boot() {
   const activeViews = (portalConfig.views || []).filter(
     (v) =>
       (isAdmin || !v.adminOnly) &&
-      (v.kind !== "infra-map" || (capabilities.infraMap !== false && infraView.hasData(portalConfig.infraMap))),
+      (v.kind !== "infra-map" || (capabilities.infraMap !== false && infraView.hasData(portalConfig.infraMap))) &&
+      (v.kind !== "compute-status" || capabilities.computeStatus !== false),
   );
+  const foundInfraView = activeViews.find((v) => v.kind === "infra-map");
+  if (foundInfraView) infraViewId = foundInfraView.id;
+  const hasComputeView = activeViews.some((v) => v.kind === "compute-status");
   const hasAlertsView = activeViews.some((v) => v.id === "alerts");
 
   const filteredSwitcher = portalConfig.switcher
@@ -276,7 +310,8 @@ async function boot() {
       }
     : null;
 
-  infraView.configure(portalConfig.infraMap || {}, capabilities.infraMap !== false);
+  infraView.configure(portalConfig.infraMap || {}, capabilities.infraMap !== false, portalConfig.alerts?.alertNames || {});
+  computeView.configure(portalConfig.computeStatus || {}, capabilities.computeStatus !== false, hasComputeView);
   nav.buildNav(activeViews);
   nav.buildSwitcher(filteredSwitcher, capabilities.appSwitcher !== false);
   nav.buildServiceCards(filteredServiceSection, capabilities.serviceMatrix !== false);
@@ -285,8 +320,15 @@ async function boot() {
   router.configure(activeViews, homeView, capabilities, portalConfig.offlineGuardCopy || {});
 
   document.getElementById("brand-home-btn").addEventListener("click", () => router.setView(homeView));
-  document.getElementById("theme-toggle").addEventListener("click", () => toggleTheme());
-  onThemeChange((theme) => router.syncEmbeddedThemes(theme));
+  syncThemeButtonCopy(document.documentElement.dataset.theme || "light");
+  document.getElementById("theme-toggle").addEventListener("click", () => {
+    const next = toggleTheme();
+    syncThemeButtonCopy(next);
+  });
+  onThemeChange((theme) => {
+    syncThemeButtonCopy(theme);
+    router.syncEmbeddedThemes(theme);
+  });
 
   document.getElementById("pill-alerts").addEventListener("click", (e) => {
     e.stopPropagation();

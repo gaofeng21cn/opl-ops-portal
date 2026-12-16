@@ -14,6 +14,7 @@
   - `opl_ops_portal/providers/*`：带显式截止时间的并发 TCP 探活、有界 HTTP/1.1 Keep-Alive 连接池与单飞（Single-Flight）并发合并快照缓存（`SE-R3`–`SE-R5`）。
 - **概览页 `#overview` 原生告警分级速览抽屉**：自动关联 Prometheus `/api/v1/alerts` 与 Alertmanager `/api/v2/alerts`，折叠同源重复计数（如同一 ZFS 池的文件系统与池水位双触发），自动识别静默状态与 `knownIssues`（待换件 RMA / 计划重装 / 迁移暂存），支持点击横幅或告警胶囊一键展开并按 `全部 / 待处置 / Critical / Warning / 已知维保·静默` 实时过滤。
 - **双模「机房与拓扑」原生页签（`kind: "infra-map"`）**：通过声明式 `infraMap`（或同目录伴随文件 `infraMapPath`）一键渲染 42U 等比机柜物理立面图（支持双子星左右刀片槽位、待核贴虚线 U 位与非纳管隔离区）与交互式交换机前面板端口图、汇聚带宽分层 SVG 拓扑及逐根光纤对口明细表，并叠加 `/api/infra` 实时网卡吞吐、聚合口健康度与 BMC 状态。
+- **原生「算力与账单」协调页签（`kind: "compute-status"`）**：通过 `providers.computeStatus`（内网只读 HTTP 或本地 JSON 快照 + 单飞缓存 + 可选普通成员 IP 脱敏）同站呈现通用加速卡空闲排序、低算力占显存同侪协调提示、可迁移推理服务承载态、分层存储池写盘红绿灯、成员级三维算力与分卷存储台账，以及逐卡槽位矩阵与一键跨页签 42U 机柜定位。
 - **`SM-R1` 五态显式门户状态机与端口离线守护**：严格区分 `operational`（全绿）、`degraded`（待处理警告或已报备维保）、`critical`（未报备严重故障）、`partial_tunnel`（精确列出未通的转发端口）与 `outage`（隧道重连中）；当子服务端口离线时自动展示友好恢复引导卡，告别 iframe 浏览器原生报错白屏。
 - **壳画分离双主题实时联动**：基于 `opl-brand-tokens.css`（瓷白 `#ffffff`/`#fafafa` + 曜石黑 `#0c0d10`/`#161921` + 天青蓝 `#0369a1`/`#38bdf8`）与 48px `.opl-wb-topbar` 标准顶栏，切换深浅色主题时自动同步 Grafana URL 主题与子门户 `postMessage` 主题通知，并完整支持浏览器 `hashchange` 前进/后退导航。
 

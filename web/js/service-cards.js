@@ -210,7 +210,7 @@ export function createServiceNavigation({ onJumpView }) {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn btn-primary btn-sm";
-          btn.textContent = card.primaryAction.label || "Open";
+          btn.textContent = card.primaryAction.label || "打开";
           btn.addEventListener("click", () => onJumpView && onJumpView(card.primaryAction.jumpView));
           footer.appendChild(btn);
         } else if (card.primaryAction.url) {
@@ -221,7 +221,7 @@ export function createServiceNavigation({ onJumpView }) {
             a.target = "_blank";
             a.rel = "noopener noreferrer";
           }
-          a.textContent = card.primaryAction.label || "Open";
+          a.textContent = card.primaryAction.label || "打开";
           footer.appendChild(a);
         }
       }
@@ -241,7 +241,7 @@ export function createServiceNavigation({ onJumpView }) {
           a.rel = "noopener noreferrer";
         }
         const sp = document.createElement("span");
-        sp.textContent = card.secondaryAction.label || "Open";
+        sp.textContent = card.secondaryAction.label || "详情";
         a.appendChild(sp);
         if (!isHashJump && card.secondaryAction.newTab !== false) {
           a.insertAdjacentHTML("beforeend", renderIconSvg("extArrow"));

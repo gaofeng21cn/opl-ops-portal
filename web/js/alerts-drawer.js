@@ -1,5 +1,81 @@
 import { formatDurationSince } from "./format.js";
 
+const DEFAULT_ALERT_NAMES = {
+  NodeDown: "节点离线失联",
+  RootFilesystemHigh: "系统根分区空间高水位",
+  RootFilesystemCritical: "系统根分区空间严重告警",
+  DataFilesystemHigh: "数据分区空间高水位",
+  ClockDriftHigh: "节点时钟偏移过大",
+  ZfsPoolDegraded: "ZFS 存储池降级",
+  ZfsPoolCapacityHigh: "ZFS 存储池容量高水位",
+  ZfsPoolErrorsIncreasing: "ZFS 存储池读写校验错误",
+  ZfsScrubOverdue: "ZFS 存储池巡检超期",
+  IcfsNearFullOsds: "ICFS 存在高水位 OSD",
+  IcfsOsdDown: "ICFS 存储 OSD 离线",
+  IcfsHealthError: "ICFS 存储集群健康异常",
+  IcfsPoolCapacityHigh: "ICFS 存储池容量高水位",
+  Icfs1pMountStale: "icfs1p 共享存储挂载超时",
+  Icfs2pMountStale: "icfs2p 共享存储挂载超时",
+  BmcHardwareCritical: "BMC 带外硬件严重告警",
+  BmcUnreachable: "BMC 带外管理口不可达",
+  SmartDiskUnhealthy: "磁盘健康检查异常",
+  DiskTempHigh: "磁盘温度偏高",
+  DiskWillFillIn72Hours: "磁盘预计 72 小时内写满",
+  GpuOverTemperature: "加速卡温度过高",
+  GpuEccUncorrected: "加速卡未纠正 ECC 错误",
+  GpuCardCountDrop: "节点加速卡掉卡",
+  GpuXidCritical: "GPU 硬件 Xid 严重错误",
+  GpuZombieVramAllocation: "加速卡长时间占显存低负载",
+  OplArchiveUnitFailed: "冷归档后台服务异常",
+  BondLinkDegraded: "网卡聚合链路降级",
+  BondLacpChurned: "LACP 链路聚合协商异常",
+  CollectorStale: "指标采集器刷新停滞",
+  VllmEngineDown: "大模型推理引擎离线",
+  VllmQueueBacklog: "大模型推理请求排队积压",
+  VllmKvCacheHigh: "大模型推理显存缓存高水位",
+  NetworkRxDropSpike: "网卡持续收包丢包",
+  NetworkInterfaceErrors: "网卡物理收发错包",
+  HostOomKill: "节点触发 OOM 内存强杀",
+  HighBlockedProcesses: "节点不可中断阻塞进程过多",
+  NfsClientRpcLatencyHigh: "客户端存储 RPC 延迟偏高",
+  NfsClientRpcRetransOrTimeout: "客户端存储 RPC 超时重传",
+  SlurmctldPrimaryDown: "Slurm 主调度控制器离线",
+  SlurmctldBackupDown: "Slurm 备调度控制器离线",
+  SlurmdbdDown: "Slurm 记账服务不可用",
+  SlurmNodeDownOrDrained: "Slurm 计算节点离线或隔离",
+  SlurmJobPendingLong: "Slurm 作业长时间排队",
+  CoreServiceProbeDown: "核心基础设施服务探活失败",
+  KeepalivedVipChanged: "控制面高可用虚拟 IP 发生切换",
+  OpticalRxPowerLow: "光模块接收光功率偏弱",
+  OpticalRxPowerCritical: "光模块接收光功率严重劣化",
+};
+
+function normalizeTargetLabel(rawTarget) {
+  if (!rawTarget) return "";
+  const str = String(rawTarget);
+  if (str.startsWith("pool:")) return `存储池 ${str.slice(5)}`;
+  if (str.startsWith("gpu:")) return `GPU ${str.slice(4)}`;
+  return str;
+}
+
+function normalizeAlertText(text) {
+  if (!text) return "";
+  return String(text)
+    .replace(/上报\s+Critical/g, "上报严重故障")
+    .replace(/状态=DEGRADED\s*\(health=1\)/g, "处于降级状态")
+    .replace(/处于\s+failed\s+状态的/g, "失败状态的")
+    .replace(/处于\s+down\s+状态/g, "离线状态");
+}
+
+export function resolveAlertDisplayName(alertname, customMap = null) {
+  const key = String(alertname || "").trim();
+  if (!key) return "集群告警";
+  if (customMap && typeof customMap === "object" && customMap[key]) {
+    return String(customMap[key]);
+  }
+  return DEFAULT_ALERT_NAMES[key] || key;
+}
+
 export function createAlertsDrawer({ onJumpView }) {
   const root = document.getElementById("alerts-drawer");
   const titleEl = document.getElementById("alerts-drawer-title");
@@ -13,19 +89,43 @@ export function createAlertsDrawer({ onJumpView }) {
   let collapsed = false;
   let userToggled = false;
   let lastPayload = null;
+  let configuredSubtitle = "";
+  let alertNames = {};
   let labels = {
-    collapse: "收起",
-    expand: "展开",
-    empty: "当前无活跃告警",
+    collapse: "收起面板",
+    expand: "展开详情",
+    empty: "当前筛选条件下无活跃告警",
     all: "全部",
     actionable: "待处置",
-    critical: "Critical",
-    warning: "Warning",
-    known: "已知维保/静默",
+    critical: "严重",
+    warning: "警告",
+    info: "提示",
+    known: "已知维保",
     silenced: "已静默",
-    deduped: "合并重复信号",
-    jumpAlerts: "告警中心",
+    deduped: "已合并同源重复",
+    jumpAlerts: "告警静默后台",
+    sourceDual: "告警与指标双源实时关联",
+    sourceAlertmanager: "告警中心实时关联",
+    sourcePrometheus: "指标引擎实时关联",
+    sourceOffline: "告警源暂未连接",
   };
+
+  function formatSourceText(rawSource) {
+    if (!rawSource) return "";
+    const s = String(rawSource).trim();
+    if (s === "Alertmanager + Prometheus") return labels.sourceDual;
+    if (s === "Alertmanager") return labels.sourceAlertmanager;
+    if (s === "Prometheus") return labels.sourcePrometheus;
+    if (s === "offline") return labels.sourceOffline;
+    return s;
+  }
+
+  function formatSeverityLabel(sev) {
+    const norm = String(sev || "info").toLowerCase();
+    if (norm === "critical") return labels.severityCritical || labels.critical || "严重";
+    if (norm === "warning") return labels.severityWarning || labels.warning || "警告";
+    return labels.severityInfo || labels.info || "提示";
+  }
 
   function configure(alertsCfg = {}, capabilities = {}, options = {}) {
     if (!capabilities.nativeAlertDrawer) {
@@ -33,9 +133,15 @@ export function createAlertsDrawer({ onJumpView }) {
       return;
     }
     if (alertsCfg.drawerTitle) titleEl.textContent = alertsCfg.drawerTitle;
-    if (alertsCfg.drawerSubtitle) subEl.textContent = alertsCfg.drawerSubtitle;
+    configuredSubtitle = alertsCfg.drawerSubtitle || "";
+    if (configuredSubtitle) subEl.textContent = configuredSubtitle;
     if (alertsCfg.labels) {
       labels = { ...labels, ...alertsCfg.labels };
+    }
+    if (alertsCfg.alertNames && typeof alertsCfg.alertNames === "object") {
+      alertNames = { ...alertsCfg.alertNames };
+    } else {
+      alertNames = {};
     }
     if (alertsCfg.emptyText) {
       labels.empty = alertsCfg.emptyText;
@@ -138,10 +244,12 @@ export function createAlertsDrawer({ onJumpView }) {
 
     const subtitleParts = [];
     if (counts.deduped > 0) {
-      subtitleParts.push(`${labels.deduped} -${counts.deduped}（原始 ${counts.rawTotal} 条）`);
+      subtitleParts.push(`${labels.deduped} ${counts.deduped} 条（原始 ${counts.rawTotal} 条）`);
     }
-    if (alertsPayload.source) {
-      subtitleParts.push(alertsPayload.source);
+    if (configuredSubtitle) {
+      subtitleParts.push(configuredSubtitle);
+    } else if (alertsPayload.source) {
+      subtitleParts.push(formatSourceText(alertsPayload.source));
     }
     if (subtitleParts.length > 0) {
       subEl.textContent = subtitleParts.join(" · ");
@@ -168,7 +276,7 @@ export function createAlertsDrawer({ onJumpView }) {
       const sevBadge = document.createElement("span");
       const sevClass = item.severity === "critical" ? "badge-bad" : item.severity === "warning" ? "badge-warn" : "badge-neutral";
       sevBadge.className = `badge ${sevClass}`;
-      sevBadge.textContent = (item.severity || "info").toUpperCase();
+      sevBadge.textContent = formatSeverityLabel(item.severity);
       row.appendChild(sevBadge);
 
       const main = document.createElement("div");
@@ -179,7 +287,11 @@ export function createAlertsDrawer({ onJumpView }) {
 
       const nameEl = document.createElement("span");
       nameEl.className = "alert-row__name";
-      nameEl.textContent = item.alertname || "Alert";
+      const displayName = resolveAlertDisplayName(item.alertname, alertNames);
+      nameEl.textContent = displayName;
+      if (item.alertname && displayName !== item.alertname) {
+        nameEl.title = item.alertname;
+      }
       top.appendChild(nameEl);
 
       if (item.node) {
@@ -192,7 +304,7 @@ export function createAlertsDrawer({ onJumpView }) {
       if (item.target) {
         const targetEl = document.createElement("code");
         targetEl.className = "alert-row__node";
-        targetEl.textContent = item.target;
+        targetEl.textContent = normalizeTargetLabel(item.target);
         top.appendChild(targetEl);
       }
 
@@ -222,9 +334,11 @@ export function createAlertsDrawer({ onJumpView }) {
 
       const sumEl = document.createElement("div");
       sumEl.className = "alert-row__summary";
-      sumEl.textContent = item.description
-        ? `${item.summary || ""} — ${item.description}`
-        : item.summary || "";
+      const cleanSummary = normalizeAlertText(item.summary || "");
+      const cleanDesc = normalizeAlertText(item.description || "");
+      sumEl.textContent = cleanDesc
+        ? `${cleanSummary} — ${cleanDesc}`
+        : cleanSummary;
       main.appendChild(sumEl);
 
       if (item.knownIssue?.note) {

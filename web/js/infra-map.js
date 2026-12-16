@@ -1,3 +1,4 @@
+import { resolveAlertDisplayName } from "./alerts-drawer.js";
 import { formatMetric } from "./format.js";
 
 const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
@@ -97,6 +98,7 @@ export function createInfraMapView() {
   let selectedId = "";
   let telemetry = null;
   let alertsPayload = null;
+  let alertNames = {};
 
   const entityMap = new Map(); // id -> { kind: "node" | "switch", item }
   const alertsByNode = new Map();
@@ -211,10 +213,11 @@ export function createInfraMapView() {
     }
 
     if (unackedCrit) {
-      const badge = unackedCrit.knownIssue?.badge || unackedCrit.alertname || "严重告警";
+      const cnAlert = unackedCrit.alertname ? resolveAlertDisplayName(unackedCrit.alertname, alertNames) : "";
+      const badge = unackedCrit.knownIssue?.badge || cnAlert || "严重告警";
       return {
         state: "critical",
-        badge: unackedCrit.alertname || badge,
+        badge: cnAlert || badge,
         shortBadge: compactRackBadge(badge, "critical", nodeAlerts.length),
         badgeTone: "bad",
         alerts: nodeAlerts,
@@ -226,8 +229,9 @@ export function createInfraMapView() {
     }
 
     if (bondDegraded || unackedWarn) {
-      const fullBadge = bondDegraded ? "聚合降级" : unackedWarn.alertname || "告警";
-      const preferredShort = bondDegraded ? "聚合降级" : unackedWarn.knownIssue?.badge || fullBadge;
+      const cnWarn = unackedWarn?.alertname ? resolveAlertDisplayName(unackedWarn.alertname, alertNames) : "";
+      const fullBadge = bondDegraded ? "聚合降级" : cnWarn || "告警";
+      const preferredShort = bondDegraded ? "聚合降级" : unackedWarn?.knownIssue?.badge || fullBadge;
       return {
         state: "warn",
         badge: fullBadge,
@@ -699,7 +703,7 @@ export function createInfraMapView() {
           const uText = `${baseU}${item.provisionalU ? "*" : ""}${sideSuffix}`;
           r1.appendChild(el("span", "rack-compact-u", uText));
           r1.appendChild(el("strong", "rack-compact-name", item.name || item.id));
-          const bw = kind === "node" ? formatTotalBandwidth(item.links) : compactSwitchTag(item) || "SW";
+          const bw = kind === "node" ? formatTotalBandwidth(item.links) : compactSwitchTag(item) || "交换机";
           if (bw) r1.appendChild(el("span", "rack-tag-bw", bw));
           card.appendChild(r1);
 
@@ -1291,7 +1295,7 @@ export function createInfraMapView() {
               el(
                 "span",
                 `badge ${irec.degraded ? "badge-warn" : "badge-ok"}`,
-                `${irec.active_slaves}/${irec.total_slaves} UP`,
+                `${irec.active_slaves}/${irec.total_slaves} 在线`,
               ),
             );
           }
@@ -1303,10 +1307,10 @@ export function createInfraMapView() {
         const bmcHealth = nodeTelem?.bmc_health;
         const oobTxt =
           bmcHealth !== null && bmcHealth !== undefined && bmcHealth >= 2
-            ? `BMC ${shortIp(nd.oobIp)} · RMA告警`
+            ? `BMC ${shortIp(nd.oobIp)} · 待换件 RMA`
             : bmcUp === false
               ? `BMC ${shortIp(nd.oobIp)} · 离线`
-              : `BMC ${shortIp(nd.oobIp)} · 1G就绪`;
+              : `BMC ${shortIp(nd.oobIp)} · 1G 在线`;
         const oobCls =
           bmcHealth >= 2 || bmcUp === false ? "live-oob is-warn" : "live-oob";
         td4.appendChild(el("div", oobCls, oobTxt));
@@ -1413,9 +1417,16 @@ export function createInfraMapView() {
       aSec.appendChild(el("div", "insp-sec-label", `关联告警与维保记录 (${health.alerts.length})`));
       for (const al of health.alerts) {
         const aBox = el("div", `insp-alert-box ${al.acknowledged ? "is-acked" : "is-active"}`);
-        aBox.appendChild(
-          el("div", "insp-alert-title", `${al.alertname}${al.knownIssue?.badge ? ` · ${al.knownIssue.badge}` : ""}`),
+        const cnTitle = resolveAlertDisplayName(al.alertname, alertNames);
+        const titleNode = el(
+          "div",
+          "insp-alert-title",
+          `${cnTitle}${al.knownIssue?.badge ? ` · ${al.knownIssue.badge}` : ""}`,
         );
+        if (al.alertname && cnTitle !== al.alertname) {
+          titleNode.title = al.alertname;
+        }
+        aBox.appendChild(titleNode);
         aBox.appendChild(el("div", "insp-alert-desc", al.knownIssue?.note || al.summary || al.description || ""));
         aSec.appendChild(aBox);
       }
@@ -1436,7 +1447,7 @@ export function createInfraMapView() {
         );
         lCard.appendChild(lHead);
 
-        const ipLine = [lk.ip, ...(item.vips && lk.plane === "biz207" ? [`VIP: ${item.vips.join(", ")}`] : [])]
+        const ipLine = [lk.ip, ...(item.vips && lk.plane === "biz207" ? [`虚拟 IP: ${item.vips.join(", ")}`] : [])]
           .filter(Boolean)
           .join(" · ");
         lCard.appendChild(el("div", "insp-link-meta", `${lk.planeLabel || lk.plane} · ${lk.mode}${ipLine ? ` · ${ipLine}` : ""}`));
@@ -1518,7 +1529,7 @@ export function createInfraMapView() {
       const metaList = el("div", "insp-kv-list");
       const pairs = [
         ["管理地址", item.ip || "IRF 堆叠共享管理面"],
-        ["Chassis MAC", item.chassisMac || "—"],
+        ["机箱 MAC", item.chassisMac || "—"],
         ["端口容量", item.capacityLabel || "—"],
         ["运维状态", item.statusNote || "运行正常"],
       ];
@@ -1572,8 +1583,9 @@ export function createInfraMapView() {
     rootEl.appendChild(container);
   }
 
-  function configure(infraCfg = {}, isCapEnabled = true) {
+  function configure(infraCfg = {}, isCapEnabled = true, customAlertNames = {}) {
     cfg = infraCfg || {};
+    alertNames = customAlertNames && typeof customAlertNames === "object" ? { ...customAlertNames } : {};
     enabled = Boolean(isCapEnabled && hasData(cfg));
     if (!enabled) {
       if (rootEl) rootEl.textContent = "";
@@ -1601,6 +1613,8 @@ export function createInfraMapView() {
   return {
     configure,
     updateTelemetry,
+    focusEntity: (id, targetMode = "racks") => selectEntity(id, targetMode),
+    hasEntity: (id) => entityMap.has(id),
     hasData,
     isEnabled: () => enabled,
   };

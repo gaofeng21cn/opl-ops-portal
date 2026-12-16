@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime
+import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .cache import SnapshotCache
@@ -33,6 +35,10 @@ class PortalCollector:
             ttl_sec=float(capabilities.get("publicOverviewCacheTtlSec", 30.0)),
             max_entries=4,
         )
+        self._compute_cache = SnapshotCache(
+            ttl_sec=float(capabilities.get("computeStatusCacheTtlSec", 15.0)),
+            max_entries=4,
+        )
 
     @property
     def public_overview_enabled(self) -> bool:
@@ -45,6 +51,18 @@ class PortalCollector:
         if not self._capabilities.get("infraMap", True) or not isinstance(im, dict):
             return False
         return bool(im.get("racks") or im.get("switches") or im.get("nodes"))
+
+    @property
+    def compute_status_enabled(self) -> bool:
+        if not self._capabilities.get("computeStatus", True):
+            return False
+        cs_prov = (self._config.get("providers") or {}).get("computeStatus") or {}
+        if isinstance(cs_prov, dict) and cs_prov.get("enabled") and (cs_prov.get("url") or cs_prov.get("filePath")):
+            return True
+        return any(
+            isinstance(v, dict) and v.get("kind") == "compute-status"
+            for v in (self._config.get("views") or [])
+        )
 
     @property
     def portal_config(self) -> Dict[str, Any]:
@@ -70,6 +88,147 @@ class PortalCollector:
 
     def get_public_overview(self) -> Dict[str, Any]:
         return self._public_cache.get_or_compute("public_overview", self._collect_public_overview)
+
+    def get_compute_status(self) -> Dict[str, Any]:
+        return self._compute_cache.get_or_compute("compute_status", self._collect_compute_status)
+
+    def _collect_compute_status(self) -> Dict[str, Any]:
+        providers_cfg = self._config.get("providers") or {}
+        cs_prov = providers_cfg.get("computeStatus") or {}
+        if not isinstance(cs_prov, dict):
+            cs_prov = {}
+
+        url = str(cs_prov.get("url") or "").strip()
+        file_path = str(cs_prov.get("filePath") or "").strip()
+        timeout_sec = float(cs_prov.get("timeoutSec", 3.5))
+        stale_threshold_sec = float(cs_prov.get("staleThresholdSec", 600.0))
+
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        updated_at = now_utc.astimezone().isoformat(timespec="seconds")
+
+        raw_payload: Optional[Dict[str, Any]] = None
+        source_kind = "none"
+        last_error = ""
+
+        if cs_prov.get("enabled", bool(url or file_path)):
+            if url:
+                try:
+                    fetched = self._http_pool.get_json(url, timeout=timeout_sec)
+                    if isinstance(fetched, dict):
+                        raw_payload = fetched
+                        source_kind = "url"
+                    else:
+                        last_error = "Upstream compute snapshot root is not a JSON object"
+                except Exception as exc:
+                    last_error = str(exc)[:160]
+
+            if raw_payload is None and file_path:
+                try:
+                    p = Path(file_path)
+                    if p.is_file():
+                        st_size = p.stat().st_size
+                        if st_size > 4 * 1024 * 1024:
+                            last_error = "Local compute snapshot file exceeds 4 MiB limit"
+                        else:
+                            parsed = json.loads(p.read_text(encoding="utf-8"))
+                            if isinstance(parsed, dict):
+                                raw_payload = parsed
+                                source_kind = "file"
+                            else:
+                                last_error = "Local compute snapshot root is not a JSON object"
+                    elif not last_error:
+                        last_error = "Compute snapshot file not yet generated"
+                except Exception as exc:
+                    if not last_error:
+                        last_error = str(exc)[:160]
+        else:
+            last_error = "Compute status provider not configured"
+
+        if raw_payload is None:
+            return {
+                "ok": True,
+                "available": False,
+                "source": "none",
+                "updated_at": updated_at,
+                "collected_at": None,
+                "collector_host": "",
+                "age_sec": None,
+                "stale_threshold_sec": stale_threshold_sec,
+                "is_stale": False,
+                "error": last_error or "Compute snapshot temporarily unavailable",
+                "snapshot": None,
+            }
+
+        collected_at_raw = str(raw_payload.get("collectedAt") or "").strip()
+        age_sec: Optional[float] = None
+        is_stale = False
+        if collected_at_raw:
+            try:
+                iso_norm = (
+                    collected_at_raw[:-1] + "+00:00"
+                    if collected_at_raw.endswith("Z")
+                    else collected_at_raw
+                )
+                dt_parsed = datetime.datetime.fromisoformat(iso_norm)
+                if dt_parsed.tzinfo is None:
+                    dt_parsed = dt_parsed.replace(tzinfo=datetime.timezone.utc)
+                age_sec = round(max(0.0, (now_utc - dt_parsed.astimezone(datetime.timezone.utc)).total_seconds()), 1)
+                is_stale = age_sec > stale_threshold_sec
+            except ValueError:
+                age_sec = None
+
+        raw_hosts = raw_payload.get("pveHosts")
+        pve_hosts = [h for h in raw_hosts if isinstance(h, dict)] if isinstance(raw_hosts, list) else []
+
+        raw_vols = raw_payload.get("storageVolumes")
+        storage_volumes = [v for v in raw_vols if isinstance(v, dict)] if isinstance(raw_vols, list) else []
+
+        raw_users = raw_payload.get("userResources")
+        user_resources = [u for u in raw_users if isinstance(u, dict)] if isinstance(raw_users, list) else []
+
+        raw_local_nodes = raw_payload.get("localNodes")
+        local_nodes = [n for n in raw_local_nodes if isinstance(n, dict)] if isinstance(raw_local_nodes, list) else []
+
+        foundation_services: List[Dict[str, Any]] = []
+        node_slurm: Dict[str, str] = {}
+        for ln in local_nodes:
+            if ln.get("category") == "service":
+                foundation_services.append(
+                    {
+                        "id": str(ln.get("id") or ""),
+                        "name": str(ln.get("name") or ""),
+                        "ip": str(ln.get("ip") or ""),
+                        "ok": bool(ln.get("ok", True)),
+                        "state": str(ln.get("state") or "operational"),
+                        "summary": str(ln.get("summary") or ""),
+                        "metrics": ln.get("metrics") if isinstance(ln.get("metrics"), dict) else {},
+                    }
+                )
+            nid = str(ln.get("id") or "").strip()
+            metrics = ln.get("metrics")
+            if nid and isinstance(metrics, dict):
+                slurm_val = metrics.get("Slurm 调度") or metrics.get("Slurm")
+                if isinstance(slurm_val, str) and slurm_val.strip():
+                    node_slurm[nid] = slurm_val.strip()
+
+        return {
+            "ok": True,
+            "available": True,
+            "source": source_kind,
+            "updated_at": updated_at,
+            "collected_at": collected_at_raw or None,
+            "collector_host": str(raw_payload.get("collectorHost") or ""),
+            "age_sec": age_sec,
+            "stale_threshold_sec": stale_threshold_sec,
+            "is_stale": is_stale,
+            "snapshot": {
+                "pveHosts": pve_hosts,
+                "storageVolumes": storage_volumes,
+                "userResources": user_resources,
+                "foundationServices": foundation_services,
+                "nodeSlurm": node_slurm,
+            },
+        }
 
     def _collect_infra_telemetry(self) -> Dict[str, Any]:
         im = self._config.get("infraMap") or {}

@@ -37,12 +37,17 @@ export function formatDurationSince(isoTimestamp) {
   const ts = Date.parse(isoTimestamp);
   if (Number.isNaN(ts)) return "";
   const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (sec < 60) return `${sec}s`;
+  if (sec < 60) return `${sec} 秒`;
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m`;
+  if (min < 60) return `${min} 分钟`;
   const hr = Math.floor(min / 60);
-  if (hr < 48) return `${hr}h ${min % 60}m`;
-  return `${Math.floor(hr / 24)}d ${hr % 24}h`;
+  if (hr < 48) {
+    const remMin = min % 60;
+    return remMin > 0 ? `${hr} 小时 ${remMin} 分` : `${hr} 小时`;
+  }
+  const days = Math.floor(hr / 24);
+  const remHr = hr % 24;
+  return remHr > 0 ? `${days} 天 ${remHr} 小时` : `${days} 天`;
 }
 
 export function renderCodeRichText(container, text) {

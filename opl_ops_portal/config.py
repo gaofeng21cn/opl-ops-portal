@@ -22,11 +22,13 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "offlineFrameGuard": True,
     "publicOverview": True,
     "infraMap": True,
+    "computeStatus": True,
     "snapshotCacheTtlSec": 2.5,
     "publicOverviewCacheTtlSec": 30.0,
+    "computeStatusCacheTtlSec": 15.0,
 }
 
-VALID_VIEW_KINDS = {"native", "iframe", "infra-map"}
+VALID_VIEW_KINDS = {"native", "iframe", "infra-map", "compute-status"}
 
 
 class ConfigValidationError(ValueError):
@@ -59,8 +61,9 @@ def validate_infra_map(infra: Any) -> Dict[str, Any]:
 
     seen_entities = set()
     for sw in out.get("switches") or []:
-        if not isinstance(sw, dict) or not sw.get("id"):
-            raise ConfigValidationError("Each entry in 'infraMap.switches' must be an object with a non-empty 'id'.")
+        if not isinstance(sw, dict) or not isinstance(sw.get("id"), str) or not sw.get("id"):
+            if not isinstance(sw, dict) or not sw.get("id"):
+                raise ConfigValidationError("Each entry in 'infraMap.switches' must be an object with a non-empty 'id'.")
         sid = str(sw["id"])
         if sid in seen_entities:
             raise ConfigValidationError(f"Duplicate switch/device id '{sid}' in 'infraMap'.")
@@ -116,6 +119,29 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         p.setdefault("enabled", bool(p.get("baseUrl")))
         p.setdefault("timeoutSec", 4.0)
 
+    cs_prov = providers.setdefault("computeStatus", {"enabled": False})
+    if not isinstance(cs_prov, dict):
+        raise ConfigValidationError("Provider 'computeStatus' must be an object.")
+    cs_url = cs_prov.get("url")
+    if cs_url is not None:
+        if not isinstance(cs_url, str) or (cs_url.strip() and not cs_url.strip().startswith(("http://", "https://"))):
+            raise ConfigValidationError("Provider 'computeStatus.url' must be an http:// or https:// URL string.")
+        cs_prov["url"] = cs_url.strip()
+    cs_file = cs_prov.get("filePath")
+    if cs_file is not None:
+        if not isinstance(cs_file, str) or "\x00" in cs_file:
+            raise ConfigValidationError("Provider 'computeStatus.filePath' must be a valid file path string.")
+        cs_prov["filePath"] = cs_file.strip()
+    cs_prov.setdefault("enabled", bool(cs_prov.get("url") or cs_prov.get("filePath")))
+    cs_timeout = cs_prov.setdefault("timeoutSec", 3.5)
+    if not isinstance(cs_timeout, (int, float)) or isinstance(cs_timeout, bool) or not (0.2 <= float(cs_timeout) <= 30.0):
+        raise ConfigValidationError("Provider 'computeStatus.timeoutSec' must be a number between 0.2 and 30.")
+    cs_prov["timeoutSec"] = float(cs_timeout)
+    cs_stale = cs_prov.setdefault("staleThresholdSec", 600.0)
+    if not isinstance(cs_stale, (int, float)) or isinstance(cs_stale, bool) or not (10.0 <= float(cs_stale) <= 86400.0):
+        raise ConfigValidationError("Provider 'computeStatus.staleThresholdSec' must be a number between 10 and 86400.")
+    cs_prov["staleThresholdSec"] = float(cs_stale)
+
     views = out.setdefault("views", [{"id": "overview", "navLabel": "Overview", "kind": "native"}])
     if not isinstance(views, list) or len(views) == 0:
         raise ConfigValidationError("'views' must be a non-empty array.")
@@ -147,6 +173,12 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(pub, dict):
         raise ConfigValidationError("'publicOverview' must be an object.")
 
+    cs_ui = out.setdefault("computeStatus", {})
+    if not isinstance(cs_ui, dict):
+        raise ConfigValidationError("'computeStatus' must be an object.")
+    cs_ui["hideIpForViewers"] = bool(cs_ui.get("hideIpForViewers", False))
+    cs_ui["showSshCopy"] = bool(cs_ui.get("showSshCopy", False))
+
     infra_path = out.get("infraMapPath")
     if infra_path is not None:
         if not isinstance(infra_path, str) or not infra_path.strip() or "\x00" in infra_path:
@@ -171,8 +203,13 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(pub_ttl, (int, float)) or isinstance(pub_ttl, bool) or pub_ttl < 0 or pub_ttl > 600:
         raise ConfigValidationError("'publicOverviewCacheTtlSec' must be a number between 0 and 600.")
     merged["publicOverviewCacheTtlSec"] = float(pub_ttl)
+    cs_ttl = merged.get("computeStatusCacheTtlSec", 15.0)
+    if not isinstance(cs_ttl, (int, float)) or isinstance(cs_ttl, bool) or cs_ttl < 0 or cs_ttl > 600:
+        raise ConfigValidationError("'computeStatusCacheTtlSec' must be a number between 0 and 600.")
+    merged["computeStatusCacheTtlSec"] = float(cs_ttl)
     merged["publicOverview"] = bool(merged.get("publicOverview", True))
     merged["infraMap"] = bool(merged.get("infraMap", True))
+    merged["computeStatus"] = bool(merged.get("computeStatus", True))
     return merged
 
 
@@ -247,5 +284,15 @@ def load_runtime_configs(
     if am_override:
         portal_cfg["providers"]["alertmanager"]["baseUrl"] = am_override
         portal_cfg["providers"]["alertmanager"]["enabled"] = True
+
+    cs_url_override = os.environ.get("OPL_PORTAL_COMPUTE_STATUS_URL")
+    if cs_url_override:
+        portal_cfg["providers"]["computeStatus"]["url"] = cs_url_override.strip()
+        portal_cfg["providers"]["computeStatus"]["enabled"] = True
+
+    cs_file_override = os.environ.get("OPL_PORTAL_COMPUTE_STATUS_FILE")
+    if cs_file_override:
+        portal_cfg["providers"]["computeStatus"]["filePath"] = cs_file_override.strip()
+        portal_cfg["providers"]["computeStatus"]["enabled"] = True
 
     return portal_cfg, capabilities

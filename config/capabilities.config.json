@@ -8,6 +8,8 @@
   "offlineFrameGuard": true,
   "publicOverview": true,
   "infraMap": true,
+  "computeStatus": true,
   "snapshotCacheTtlSec": 2.5,
-  "publicOverviewCacheTtlSec": 30
+  "publicOverviewCacheTtlSec": 30,
+  "computeStatusCacheTtlSec": 15
 }

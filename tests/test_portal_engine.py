@@ -830,6 +830,211 @@ class PortalEngineTests(unittest.TestCase):
             srv.server_close()
             col.close()
 
+    def test_compute_status_url_fallback_file_cache_and_viewer_ip_redaction(self) -> None:
+        import datetime
+        import tempfile
+        from pathlib import Path
+
+        now_iso = (
+            datetime.datetime.now(datetime.timezone.utc)
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+        sample_snapshot = {
+            "collectorHost": "ctrl-mgt-01",
+            "collectedAt": now_iso,
+            "localNodes": [
+                {
+                    "id": "svc-slurm-ha",
+                    "name": "Slurm Scheduler HA",
+                    "category": "service",
+                    "ip": "198.51.100.86",
+                    "ok": True,
+                    "state": "operational",
+                    "summary": "Idle 1280/1824 cores",
+                    "metrics": {"角色": "统一作业调度"},
+                },
+                {
+                    "id": "gpu-node-01",
+                    "name": "Accelerator Node 01",
+                    "category": "pve",
+                    "ip": "198.51.100.9",
+                    "ok": True,
+                    "state": "operational",
+                    "summary": "8x A100",
+                    "metrics": {"Slurm 调度": "gpu-a100 · 已分配 32/256 核"},
+                },
+            ],
+            "pveHosts": [
+                {
+                    "id": "gpu-node-01",
+                    "nodeId": "gpu-node-01",
+                    "hostName": "gpu-node-01",
+                    "displayName": "Accelerator Node 01",
+                    "roleLabel": "通用大显存 GPU",
+                    "nodeMode": "interactive",
+                    "sshCommand": "ssh 198.51.100.9",
+                    "ip": "198.51.100.9",
+                    "ok": True,
+                    "state": "operational",
+                    "cpuCoresTotal": 256,
+                    "cpuPct": 12.5,
+                    "load1": 32.0,
+                    "load5": 28.0,
+                    "load15": 24.0,
+                    "memAvailMib": 655360,
+                    "memTotalMib": 1048576,
+                    "diskUsedPct": 42.0,
+                    "gpus": [
+                        {
+                            "index": 0,
+                            "name": "A100-40GB",
+                            "vendor": "nvidia",
+                            "utilPct": 1.0,
+                            "vramUsedMib": 24576,
+                            "vramTotalMib": 40960,
+                            "owners": ["alice (24.0G)"],
+                        }
+                    ],
+                },
+                {
+                    "id": "gpu-node-02",
+                    "nodeId": "gpu-node-02",
+                    "hostName": "gpu-node-02",
+                    "displayName": "Accelerator Node 02",
+                    "roleLabel": "通用大显存 GPU",
+                    "nodeMode": "inference_service",
+                    "serviceSummary": "LLM API (:8001 / :8010)",
+                    "sshCommand": "ssh 198.51.100.102",
+                    "ip": "198.51.100.102",
+                    "ok": True,
+                    "state": "operational",
+                    "cpuCoresTotal": 128,
+                    "cpuPct": 8.0,
+                    "load1": 8.0,
+                    "load5": 7.0,
+                    "load15": 6.0,
+                    "memAvailMib": 800000,
+                    "memTotalMib": 1048576,
+                    "diskUsedPct": 20.0,
+                },
+            ],
+            "storageVolumes": [
+                {
+                    "id": "vol-fast",
+                    "mount": "/pool/fast",
+                    "label": "Fast AI Pool",
+                    "usedGib": 240000.0,
+                    "totalGib": 700000.0,
+                    "usedPct": 34.3,
+                    "sharedKey": "fast-pool",
+                    "poolRole": "ai_primary",
+                }
+            ],
+            "userResources": [
+                {
+                    "user": "alice",
+                    "cpuCoresUsed": 16.0,
+                    "memUsedGib": 64.0,
+                    "aiCardCount": 1,
+                    "aiVramUsedGib": 24.0,
+                    "storageUsedGib": 512.0,
+                    "procCount": 2,
+                    "activeHosts": ["gpu-node-01"],
+                    "storageBreakdown": [{"label": "Fast AI Pool", "usedGib": 512.0}],
+                }
+            ],
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            snap_file = Path(td) / "compute-status.json"
+            snap_file.write_text(json.dumps(sample_snapshot), encoding="utf-8")
+
+            import socket
+
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                dead_port = s.getsockname()[1]
+
+            portal_cfg = validate_portal_config(
+                {
+                    "adminUsers": ["pi-admin"],
+                    "providers": {
+                        "prometheus": {"enabled": False},
+                        "alertmanager": {"enabled": False},
+                        "computeStatus": {
+                            "enabled": True,
+                            "url": f"http://127.0.0.1:{dead_port}/compute-status.json",
+                            "filePath": str(snap_file),
+                            "timeoutSec": 0.4,
+                            "staleThresholdSec": 600,
+                        },
+                    },
+                    "computeStatus": {
+                        "title": "Cluster Compute & Storage Ledger",
+                        "hideIpForViewers": True,
+                    },
+                    "views": [
+                        {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                        {"id": "compute", "navLabel": "Compute & Ledger", "kind": "compute-status"},
+                    ],
+                }
+            )
+            srv, col = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=portal_cfg,
+                capabilities={"computeStatus": True, "computeStatusCacheTtlSec": 15.0},
+            )
+            t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+            t_srv.start()
+            base = f"http://127.0.0.1:{srv.server_address[1]}"
+            try:
+                # Config endpoint must never leak internal filePath or upstream URL
+                req_cfg = urllib.request.Request(f"{base}/api/config", headers={"X-Forwarded-User": "student-a"})
+                with urllib.request.urlopen(req_cfg, timeout=3) as r:
+                    cfg_json = json.loads(r.read().decode("utf-8"))
+                self.assertNotIn("filePath", cfg_json["config"]["providers"]["computeStatus"])
+                self.assertNotIn("url", cfg_json["config"]["providers"]["computeStatus"])
+
+                # Non-admin viewer receives masked IPs when hideIpForViewers=True, falling back cleanly to filePath
+                req_viewer = urllib.request.Request(
+                    f"{base}/ops-portal/api/compute-status",
+                    headers={"X-Forwarded-User": "student-a"},
+                )
+                with urllib.request.urlopen(req_viewer, timeout=3) as r:
+                    viewer_cs = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(viewer_cs["ok"])
+                self.assertTrue(viewer_cs["available"])
+                self.assertEqual(viewer_cs["source"], "file")
+                self.assertFalse(viewer_cs["is_stale"])
+                self.assertEqual(viewer_cs["snapshot"]["pveHosts"][0]["ip"], "已隐藏")
+                self.assertNotIn("sshCommand", viewer_cs["snapshot"]["pveHosts"][0])
+                self.assertEqual(
+                    viewer_cs["snapshot"]["nodeSlurm"]["gpu-node-01"],
+                    "gpu-a100 · 已分配 32/256 核",
+                )
+
+                # Admin receives unmasked IPs
+                req_admin = urllib.request.Request(
+                    f"{base}/api/compute-status",
+                    headers={"X-Forwarded-User": "pi-admin"},
+                )
+                with urllib.request.urlopen(req_admin, timeout=3) as r:
+                    admin_cs = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(admin_cs["snapshot"]["pveHosts"][0]["ip"], "198.51.100.9")
+                self.assertEqual(admin_cs["snapshot"]["foundationServices"][0]["ip"], "198.51.100.86")
+
+                # HEAD supported
+                head_req = urllib.request.Request(f"{base}/api/compute-status", method="HEAD")
+                with urllib.request.urlopen(head_req, timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                col.close()
+
 
 if __name__ == "__main__":
     unittest.main()
