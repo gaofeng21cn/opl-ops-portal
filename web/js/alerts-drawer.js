@@ -90,6 +90,10 @@ export function createAlertsDrawer({ onJumpView }) {
   let userToggled = false;
   let lastPayload = null;
   let configuredSubtitle = "";
+  let viewerSubtitle = "";
+  let isViewer = false;
+  let collapseForViewers = false;
+  let serviceImpactSet = new Set();
   let alertNames = {};
   let labels = {
     collapse: "收起面板",
@@ -127,14 +131,30 @@ export function createAlertsDrawer({ onJumpView }) {
     return labels.severityInfo || labels.info || "提示";
   }
 
+  function hasServiceImpact(items) {
+    if (!Array.isArray(items) || serviceImpactSet.size === 0) return false;
+    return items.some(
+      (it) => it && !it.acknowledged && !it.silenced && !it.inhibited && serviceImpactSet.has(String(it.alertname || "")),
+    );
+  }
+
   function configure(alertsCfg = {}, capabilities = {}, options = {}) {
     if (!capabilities.nativeAlertDrawer) {
       root.hidden = true;
       return;
     }
+    isViewer = options.isAdmin === false;
+    collapseForViewers = Boolean(alertsCfg.collapseForViewers);
+    viewerSubtitle = typeof alertsCfg.viewerSubtitle === "string" ? alertsCfg.viewerSubtitle.trim() : "";
+    serviceImpactSet = new Set(
+      Array.isArray(alertsCfg.serviceImpactAlerts)
+        ? alertsCfg.serviceImpactAlerts.map((a) => String(a || "").trim()).filter(Boolean)
+        : [],
+    );
     if (alertsCfg.drawerTitle) titleEl.textContent = alertsCfg.drawerTitle;
     configuredSubtitle = alertsCfg.drawerSubtitle || "";
-    if (configuredSubtitle) subEl.textContent = configuredSubtitle;
+    const initialSub = isViewer && viewerSubtitle ? viewerSubtitle : configuredSubtitle;
+    if (initialSub) subEl.textContent = initialSub;
     if (alertsCfg.labels) {
       labels = { ...labels, ...alertsCfg.labels };
     }
@@ -145,6 +165,9 @@ export function createAlertsDrawer({ onJumpView }) {
     }
     if (alertsCfg.emptyText) {
       labels.empty = alertsCfg.emptyText;
+    }
+    if (!userToggled) {
+      collapsed = Boolean(isViewer && collapseForViewers);
     }
     jumpAmBtn.textContent = labels.jumpAlerts;
     jumpAmBtn.hidden = options.canJumpAlertmanager === false;
@@ -237,19 +260,24 @@ export function createAlertsDrawer({ onJumpView }) {
     }
 
     root.hidden = false;
+    const serviceImpact = hasServiceImpact(items);
     if (!userToggled) {
-      collapsed = false;
+      collapsed = Boolean(isViewer && collapseForViewers && !serviceImpact);
       syncCollapseUi();
     }
 
     const subtitleParts = [];
-    if (counts.deduped > 0) {
-      subtitleParts.push(`${labels.deduped} ${counts.deduped} 条（原始 ${counts.rawTotal} 条）`);
-    }
-    if (configuredSubtitle) {
-      subtitleParts.push(configuredSubtitle);
-    } else if (alertsPayload.source) {
-      subtitleParts.push(formatSourceText(alertsPayload.source));
+    if (isViewer && viewerSubtitle && !serviceImpact) {
+      subtitleParts.push(viewerSubtitle);
+    } else {
+      if (counts.deduped > 0) {
+        subtitleParts.push(`${labels.deduped} ${counts.deduped} 条（原始 ${counts.rawTotal} 条）`);
+      }
+      if (configuredSubtitle) {
+        subtitleParts.push(configuredSubtitle);
+      } else if (alertsPayload.source) {
+        subtitleParts.push(formatSourceText(alertsPayload.source));
+      }
     }
     if (subtitleParts.length > 0) {
       subEl.textContent = subtitleParts.join(" · ");
