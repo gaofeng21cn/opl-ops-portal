@@ -100,9 +100,9 @@ export function createKpiSection({ onJumpView }) {
       pillsWrap.className = "kpi-pills";
 
       if (card.rwSplit) {
-        const rPill = buildMetricPill("read", card.rwSplit.readLabel || "Read");
+        const rPill = buildMetricPill("read", card.rwSplit.readLabel || "读");
         rwReadValEl = rPill.valEl;
-        const wPill = buildMetricPill("write", card.rwSplit.writeLabel || "Write");
+        const wPill = buildMetricPill("write", card.rwSplit.writeLabel || "写");
         rwWriteValEl = wPill.valEl;
         pillsWrap.append(rPill.el, wPill.el);
       }
@@ -125,7 +125,7 @@ export function createKpiSection({ onJumpView }) {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn btn-primary btn-sm";
-          btn.textContent = card.primaryAction.label || "Open";
+          btn.textContent = card.primaryAction.label || "查看";
           btn.addEventListener("click", () => onJumpView && onJumpView(card.primaryAction.jumpView));
           footer.appendChild(btn);
         } else if (card.primaryAction.url) {
@@ -134,7 +134,7 @@ export function createKpiSection({ onJumpView }) {
           a.href = card.primaryAction.url;
           a.target = "_blank";
           a.rel = "noopener noreferrer";
-          a.textContent = card.primaryAction.label || "Open";
+          a.textContent = card.primaryAction.label || "查看";
           footer.appendChild(a);
         }
       }
@@ -145,7 +145,7 @@ export function createKpiSection({ onJumpView }) {
         a.target = "_blank";
         a.rel = "noopener noreferrer";
         const span = document.createElement("span");
-        span.textContent = card.secondaryAction.label || "Link";
+        span.textContent = card.secondaryAction.label || "详情";
         a.appendChild(span);
         a.insertAdjacentHTML("beforeend", renderIconSvg("extArrow"));
         footer.appendChild(a);

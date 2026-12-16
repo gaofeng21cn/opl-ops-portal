@@ -8,6 +8,7 @@ function interpolateUrl(template, theme) {
 export function createFrameRouter({ onViewChanged, onRetryProbe }) {
   const overviewEl = document.getElementById("view-overview");
   const infraEl = document.getElementById("view-infra");
+  const computeEl = document.getElementById("view-compute");
   const frameStage = document.getElementById("frame-stage");
   const frameContainers = document.getElementById("frame-containers");
   const offlineGuard = document.getElementById("frame-offline-guard");
@@ -68,6 +69,16 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
     if (kind === "infra-map") {
       overviewEl.hidden = true;
       if (infraEl) infraEl.hidden = false;
+      if (computeEl) computeEl.hidden = true;
+      frameStage.hidden = true;
+      extLink.hidden = true;
+      return;
+    }
+
+    if (kind === "compute-status") {
+      overviewEl.hidden = true;
+      if (infraEl) infraEl.hidden = true;
+      if (computeEl) computeEl.hidden = false;
       frameStage.hidden = true;
       extLink.hidden = true;
       return;
@@ -76,6 +87,7 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
     if (kind !== "iframe") {
       overviewEl.hidden = false;
       if (infraEl) infraEl.hidden = true;
+      if (computeEl) computeEl.hidden = true;
       frameStage.hidden = true;
       extLink.hidden = true;
       return;
@@ -83,6 +95,7 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
 
     overviewEl.hidden = true;
     if (infraEl) infraEl.hidden = true;
+    if (computeEl) computeEl.hidden = true;
     frameStage.hidden = false;
     extLink.hidden = false;
     extLink.href = resolveUrl(v, true);
@@ -159,7 +172,7 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
   function isNativePolledView() {
     const v = viewMap.get(currentView);
     const kind = v?.kind || "native";
-    return kind === "native" || kind === "infra-map";
+    return kind === "native" || kind === "infra-map" || kind === "compute-status";
   }
 
   function getCurrentViewKind() {

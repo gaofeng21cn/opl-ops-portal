@@ -84,6 +84,11 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             viewer = {"authenticated": bool(raw_user), "isAdmin": is_admin}
             client_cfg = copy.deepcopy(raw_cfg)
             client_cfg.pop("adminUsers", None)
+            if isinstance(client_cfg.get("providers"), dict):
+                cs_p = client_cfg["providers"].get("computeStatus")
+                if isinstance(cs_p, dict):
+                    cs_p.pop("filePath", None)
+                    cs_p.pop("url", None)
             if not is_admin:
                 if isinstance(client_cfg.get("views"), list):
                     client_cfg["views"] = [v for v in client_cfg["views"] if not v.get("adminOnly")]
@@ -100,6 +105,24 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                         it for it in client_cfg["switcher"]["items"] if not it.get("adminOnly")
                     ]
             return viewer, client_cfg
+
+        def _build_viewer_compute_status(self) -> Dict[str, Any]:
+            viewer, _ = self._resolve_viewer_and_config()
+            base_payload = collector.get_compute_status()
+            cs_ui = collector.portal_config.get("computeStatus") or {}
+            hide_ip = bool(isinstance(cs_ui, dict) and cs_ui.get("hideIpForViewers", False))
+            if not hide_ip or viewer.get("isAdmin", True) or not base_payload.get("snapshot"):
+                return base_payload
+            redacted = copy.deepcopy(base_payload)
+            snap = redacted.get("snapshot") or {}
+            for host in snap.get("pveHosts") or []:
+                if isinstance(host, dict):
+                    host["ip"] = "已隐藏"
+                    host.pop("sshCommand", None)
+            for svc in snap.get("foundationServices") or []:
+                if isinstance(svc, dict):
+                    svc["ip"] = "已隐藏"
+            return redacted
 
         def _serve_static(self, rel_path: str) -> None:
             if "\x00" in rel_path:
@@ -161,8 +184,10 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 html = html.replace("</head>", head_inject, 1)
             p_title = str(brand_cfg.get("pageTitle") or "")
             if p_title:
+                import re as re_mod
+
                 safe_title = html_mod.escape(p_title)
-                html = html.replace("<title>OPL · Ops Console</title>", f"<title>{safe_title}</title>", 1)
+                html = re_mod.sub(r"<title>[^<]*</title>", f"<title>{safe_title}</title>", html, count=1)
             self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"), cache_control="no-store", send_body=send_body)
 
         def do_HEAD(self) -> None:
@@ -189,6 +214,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
                     return
                 self._send_json(200, collector.get_infra_telemetry(), send_body=False)
+                return
+
+            if raw_path == "/api/compute-status" or raw_path.endswith("/api/compute-status"):
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                self._send_json(200, self._build_viewer_compute_status(), send_body=False)
                 return
 
             self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
@@ -238,6 +270,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
                     return
                 self._send_json(200, collector.get_infra_telemetry())
+                return
+
+            if raw_path == "/api/compute-status" or raw_path.endswith("/api/compute-status"):
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                self._send_json(200, self._build_viewer_compute_status())
                 return
 
             idx_web = raw_path.find("/web/")
@@ -327,6 +366,12 @@ def run_self_test(
                 infra = json.loads(r.read().decode("utf-8"))
                 assert infra["ok"] is True
                 assert "nodes" in infra and "totals" in infra
+
+        if collector.compute_status_enabled:
+            with urllib.request.urlopen(f"{base}/api/compute-status", timeout=5) as r:
+                assert r.status == 200
+                cs = json.loads(r.read().decode("utf-8"))
+                assert cs["ok"] is True
     finally:
         srv.shutdown()
         srv.server_close()
