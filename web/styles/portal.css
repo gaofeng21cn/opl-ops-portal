@@ -3292,6 +3292,187 @@ a:focus-visible {
   padding: 0 0 24px;
 }
 
+.compute-ledger-controls .alert-filter-btn,
+.compute-export-btn {
+  min-block-size: 28px;
+}
+.compute-export-btn {
+  margin-inline-start: auto;
+}
+.compute-ledger-controls :focus-visible,
+.compute-tier-chip:focus-visible {
+  outline: 2px solid var(--opl-accent);
+  outline-offset: 2px;
+}
+
+.compute-my-card {
+  margin-bottom: 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--opl-accent-border);
+  background: color-mix(in srgb, var(--opl-accent-soft) 55%, var(--opl-bg-surface));
+  display: grid;
+  gap: 6px;
+}
+.compute-my-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.compute-my-who {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.86rem;
+  color: var(--opl-ink-primary);
+}
+.compute-my-advice {
+  font-size: 0.76rem;
+  color: var(--opl-ink-secondary);
+}
+.compute-my-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-family: var(--opl-font-mono);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--opl-ink-secondary);
+}
+
+.compute-tier-strip {
+  margin-bottom: 10px;
+  display: grid;
+  gap: 7px;
+}
+.compute-tier-bar {
+  display: flex;
+  block-size: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--opl-bg-subtle);
+  border: 1px solid var(--opl-border);
+}
+.compute-tier-seg {
+  display: block;
+  block-size: 100%;
+}
+.compute-tier-seg.is-internal,
+.compute-tier-chip.is-internal .compute-tier-dot {
+  background: var(--opl-accent);
+}
+.compute-tier-seg.is-trusted,
+.compute-tier-chip.is-trusted .compute-tier-dot {
+  background: var(--opl-ok);
+}
+.compute-tier-seg.is-ext,
+.compute-tier-chip.is-ext .compute-tier-dot {
+  background: var(--opl-warn);
+}
+.compute-tier-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.compute-tier-chip {
+  appearance: none;
+  min-block-size: 28px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-app);
+  color: var(--opl-ink-secondary);
+  font-size: 0.73rem;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  cursor: pointer;
+}
+.compute-tier-chip strong {
+  color: var(--opl-ink-primary);
+  font-weight: 640;
+}
+.compute-tier-chip.is-active {
+  border-color: var(--opl-accent-border);
+  background: color-mix(in srgb, var(--opl-accent-soft) 65%, var(--opl-bg-surface));
+}
+.compute-tier-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+.compute-tier-meta {
+  font-family: var(--opl-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.71rem;
+  color: var(--opl-ink-muted);
+}
+
+.compute-coldstart-note {
+  margin-bottom: 10px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px dashed var(--opl-border);
+  background: var(--opl-bg-subtle);
+  font-size: 0.73rem;
+  color: var(--opl-ink-secondary);
+}
+
+.compute-table tbody tr.is-self-row > th,
+.compute-table tbody tr.is-self-row > td {
+  background: color-mix(in srgb, var(--opl-accent-soft) 45%, var(--opl-bg-surface));
+}
+
+.compute-quota-row {
+  margin-top: 5px;
+  display: grid;
+  gap: 3px;
+  max-inline-size: 195px;
+}
+.compute-quota-meta {
+  font-family: var(--opl-font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--opl-ink-secondary);
+}
+
+progress.compute-quota-meter {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  inline-size: 100%;
+  block-size: 6px;
+  --progress-bar-radius: 999px;
+  --progress-bar-fill: var(--opl-accent);
+  border-radius: var(--progress-bar-radius);
+  background: var(--opl-bg-subtle);
+}
+progress.compute-quota-meter.is-warn {
+  --progress-bar-fill: var(--opl-warn);
+}
+progress.compute-quota-meter.is-crit {
+  --progress-bar-fill: var(--opl-bad);
+}
+progress.compute-quota-meter::-webkit-progress-bar {
+  background: transparent;
+}
+progress.compute-quota-meter::-webkit-progress-value {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.3s;
+}
+progress.compute-quota-meter::-moz-progress-bar {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.3s;
+}
+
 @media (forced-colors: active) {
   .opl-wb-seg-btn[aria-current="page"],
   .opl-switcher__item[aria-current="page"] {

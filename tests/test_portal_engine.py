@@ -1063,6 +1063,20 @@ class PortalEngineTests(unittest.TestCase):
                 )
                 with urllib.request.urlopen(req_viewer, timeout=3) as r:
                     viewer_cs = json.loads(r.read().decode("utf-8"))
+
+                req_viewer_cfg = urllib.request.Request(
+                    f"{base}/cost/api/config",
+                    headers={"X-Remote-User": "student-a"},
+                )
+                with urllib.request.urlopen(req_viewer_cfg, timeout=3) as r:
+                    viewer_cfg_res = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(viewer_cfg_res["viewer"]["username"], "student-a")
+                self.assertTrue(viewer_cfg_res["viewer"]["authenticated"])
+
+                with urllib.request.urlopen(f"{base}/cost/api/config", timeout=3) as r:
+                    anon_cfg_res = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(anon_cfg_res["viewer"]["username"], "")
+                self.assertFalse(anon_cfg_res["viewer"]["authenticated"])
                 self.assertTrue(viewer_cs["ok"])
                 self.assertTrue(viewer_cs["available"])
                 self.assertEqual(viewer_cs["source"], "file")
