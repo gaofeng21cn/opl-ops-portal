@@ -65,6 +65,10 @@ function applyBrandConfig(cfg) {
   document.title = brand.pageTitle || `${brand.parentName || "OPL"} · ${brand.productName || "运维总控台"}`;
   document.getElementById("brand-parent").textContent = brand.parentName || "OPL";
   document.getElementById("brand-product").textContent = brand.productName || "运维总控台";
+  const brandHomeBtn = document.getElementById("brand-home-btn");
+  if (brandHomeBtn && brand.homeTitle) {
+    brandHomeBtn.title = brand.homeTitle;
+  }
   const brandMarkEl = document.querySelector("#brand-home-btn .opl-wb-mark");
   const rawLogoUrl = typeof brand.logoUrl === "string" ? brand.logoUrl.trim() : "";
   if (brandMarkEl && rawLogoUrl.startsWith("/") && !rawLogoUrl.startsWith("//")) {
@@ -105,13 +109,25 @@ function applyBrandConfig(cfg) {
   }
 
   const topExtBtn = document.getElementById("top-external-btn");
-  if (brand.externalAction?.url) {
-    topExtBtn.hidden = false;
-    topExtBtn.href = brand.externalAction.url;
-    topExtBtn.title = brand.externalAction.title || brand.externalAction.label || "";
-    document.getElementById("top-external-label").textContent = brand.externalAction.label || "状态大屏";
-  } else {
-    topExtBtn.hidden = true;
+  if (topExtBtn) {
+    if (brand.externalAction?.url) {
+      topExtBtn.hidden = false;
+      topExtBtn.href = brand.externalAction.url;
+      topExtBtn.title = brand.externalAction.title || brand.externalAction.label || "";
+      const extIcon = topExtBtn.querySelector("svg");
+      if (brand.externalAction.newTab === false) {
+        topExtBtn.removeAttribute("target");
+        topExtBtn.removeAttribute("rel");
+        if (extIcon) extIcon.hidden = true;
+      } else {
+        topExtBtn.target = "_blank";
+        topExtBtn.rel = "noopener noreferrer";
+        if (extIcon) extIcon.hidden = false;
+      }
+      document.getElementById("top-external-label").textContent = brand.externalAction.label || "状态大屏";
+    } else {
+      topExtBtn.hidden = true;
+    }
   }
 
   const footer = document.getElementById("portal-footer");
@@ -358,7 +374,13 @@ async function boot() {
   nav.buildServiceCards(filteredServiceSection, capabilities.serviceMatrix !== false);
   kpiSection.build(portalConfig.kpiSection, capabilities.kpiSection !== false);
   alertsDrawer.configure(portalConfig.alerts || {}, capabilities, { canJumpAlertmanager: hasAlertsView, isAdmin });
-  router.configure(activeViews, homeView, capabilities, portalConfig.offlineGuardCopy || {});
+  router.configure(
+    activeViews,
+    homeView,
+    capabilities,
+    portalConfig.offlineGuardCopy || {},
+    portalConfig.viewRedirects || {},
+  );
 
   document.getElementById("brand-home-btn").addEventListener("click", () => router.setView(homeView));
   syncThemeButtonCopy(document.documentElement.dataset.theme || "light");

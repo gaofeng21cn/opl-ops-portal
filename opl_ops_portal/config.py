@@ -159,6 +159,25 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 f"View '{vid}' has unsupported kind '{v['kind']}' (expected one of {sorted(VALID_VIEW_KINDS)})."
             )
 
+    view_redirects = out.get("viewRedirects")
+    if view_redirects is not None:
+        if not isinstance(view_redirects, dict):
+            raise ConfigValidationError("'viewRedirects' must be an object mapping view IDs to redirect URLs.")
+        norm_redirects: Dict[str, str] = {}
+        for k, target_url in view_redirects.items():
+            key_s = str(k or "").strip()
+            val_s = str(target_url or "").strip() if isinstance(target_url, str) else ""
+            if not key_s or not val_s:
+                raise ConfigValidationError("Each 'viewRedirects' entry requires a non-empty view ID and target URL.")
+            if not (val_s.startswith("/") and not val_s.startswith("//")) and not val_s.startswith(
+                ("http://", "https://")
+            ):
+                raise ConfigValidationError(
+                    f"'viewRedirects[{key_s}]' must be a root-relative path or http(s) URL."
+                )
+            norm_redirects[key_s] = val_s
+        out["viewRedirects"] = norm_redirects
+
     admin_users = out.get("adminUsers")
     if admin_users is not None:
         if not isinstance(admin_users, list) or not all(isinstance(u, str) and u.strip() for u in admin_users):

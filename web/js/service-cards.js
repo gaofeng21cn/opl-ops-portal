@@ -94,6 +94,9 @@ export function createServiceNavigation({ onJumpView }) {
       if (isJump) {
         el.type = "button";
         el.dataset.jumpView = item.jumpView;
+        if (Array.isArray(item.activeViews) && item.activeViews.length > 0) {
+          el.dataset.activeViews = item.activeViews.map((v) => String(v || "").trim()).filter(Boolean).join(",");
+        }
         el.addEventListener("click", () => {
           closeSwitcher();
           if (onJumpView) onJumpView(item.jumpView);
@@ -266,7 +269,10 @@ export function createServiceNavigation({ onJumpView }) {
       }
     }
     for (const item of switcherJumpItems) {
-      item.classList.toggle("is-current", item.dataset.jumpView === viewId);
+      const matchSet = item.dataset.activeViews
+        ? item.dataset.activeViews.split(",").filter(Boolean)
+        : [item.dataset.jumpView];
+      item.classList.toggle("is-current", matchSet.includes(viewId));
     }
   }
 
