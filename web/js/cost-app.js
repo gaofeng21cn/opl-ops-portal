@@ -18,6 +18,7 @@ const costNavEl = document.getElementById("cost-topbar-nav");
 const ledger = createCostLedgerRenderer();
 let portalConfig = {};
 let viewerIsAdmin = false;
+let viewerUsername = "";
 let payload = null;
 let pollTimer = null;
 let inFlight = null;
@@ -303,6 +304,7 @@ function render() {
       rootEl,
       onRerender: render,
       showHeading: false,
+      viewerUsername,
     }),
   );
 
@@ -358,6 +360,7 @@ async function boot() {
   portalConfig = bootPayload.config || {};
   const capabilities = bootPayload.capabilities || {};
   viewerIsAdmin = bootPayload.viewer?.isAdmin !== false;
+  viewerUsername = String(bootPayload.viewer?.username || "").trim();
 
   applyChrome(portalConfig, capabilities);
 

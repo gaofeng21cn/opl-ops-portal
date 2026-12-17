@@ -102,6 +102,82 @@ export function getUserDisplayParts(u) {
   return { userId, displayName, tier, roleTag, isDormant, pairedLabel };
 }
 
+function csvEscapeCell(val, protectFormula = false) {
+  let s = String(val ?? "");
+  if (protectFormula && /^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replaceAll('"', '""')}"`;
+  }
+  return s;
+}
+
+function downloadLedgerCsv(rows, activeWinKey, getBilling, sym) {
+  const winLbl = fmtWindowLabel(activeWinKey);
+  const headers = [
+    "成员姓名",
+    "账号ID",
+    "身份分类",
+    "统计周期",
+    `周期总成本(${sym})`,
+    `算力成本(${sym})`,
+    `加速卡成本(${sym})`,
+    `CPU成本(${sym})`,
+    `存储成本(${sym})`,
+    "当前占盘(GiB)",
+    `当前占盘月折算(${sym}/月)`,
+    "共享池配额上限(GiB)",
+    "共享池配额使用率(%)",
+    `低算力空占折算(${sym})`,
+    "低算力空占卡时",
+    "加速卡总卡时",
+    "非调度直占卡时",
+    "CPU核时",
+    "作业笔数",
+  ];
+  const lines = [headers.map((h) => csvEscapeCell(h)).join(",")];
+  for (const u of rows) {
+    const p = getUserDisplayParts(u);
+    const ub = getBilling(u) || {};
+    const compY = (Number(ub.cpuYuan) || 0) + (Number(ub.gpuYuan) || 0);
+    const sq = u?.storageQuota && typeof u.storageQuota === "object" ? u.storageQuota : null;
+    const vals = [
+      csvEscapeCell(p.displayName, true),
+      csvEscapeCell(p.userId, true),
+      csvEscapeCell(p.roleTag || "组内成员", true),
+      csvEscapeCell(winLbl, true),
+      (Number(ub.totalYuan) || 0).toFixed(2),
+      compY.toFixed(2),
+      (Number(ub.gpuYuan) || 0).toFixed(2),
+      (Number(ub.cpuYuan) || 0).toFixed(2),
+      (Number(ub.storageYuan) || 0).toFixed(2),
+      u.storageUsedGib ?? 0,
+      (Number(ub.storageMonthlyYuan) || 0).toFixed(2),
+      sq?.quotaGib ?? "",
+      sq?.usedPct ?? "",
+      (Number(ub.idleGpuWasteYuan) || 0).toFixed(2),
+      (Number(ub.idleGpuHours) || 0).toFixed(2),
+      (Number(ub.gpuHoursTotal) || 0).toFixed(2),
+      (Number(ub.nonSlurmGpuHours) || 0).toFixed(2),
+      (Number(ub.cpuCoreHours) || 0).toFixed(2),
+      Number(ub.jobsCount) || 0,
+    ];
+    lines.push(vals.join(","));
+  }
+  const csvContent = `\uFEFF${lines.join("\r\n")}\r\n`;
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `resource-cost-ledger-${activeWinKey}-${stamp}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /**
  * Create stateful controller for the full-member resource & cloud-cost ledger table.
  * Preserves keyboard focus across search/sort re-renders.
@@ -112,11 +188,11 @@ export function createCostLedgerRenderer() {
   let userSortDir = "desc"; // "desc" | "asc"
   let sortAnnouncement = "";
   let pendingSortFocusCol = "";
-  let userFilter = "all"; // "all" | "active" | "collab_trusted" | "collab_ext" | "dormant"
+  let userFilter = "all"; // "all" | "active" | "internal" | "collab_trusted" | "collab_ext" | "dormant"
   let userSearch = "";
   let showAllUsers = false;
 
-  function renderSection({ users, cloudCost, rootEl, onRerender, showHeading = true }) {
+  function renderSection({ users, cloudCost, rootEl, onRerender, showHeading = true, viewerUsername = "" }) {
     const sec = el("section", "compute-card");
     const head = el("div", "compute-sec-head");
     const titleWrap = el("div", "");
@@ -162,16 +238,26 @@ export function createCostLedgerRenderer() {
     };
 
     const effectiveSortBy = !hasCost && userSortBy === "cost" ? "ai" : userSortBy;
+    const classifyTierBucket = (u) => {
+      const p = getUserDisplayParts(u);
+      if (p.tier === "collab_trusted" || p.roleTag === "联合课题") return "collab_trusted";
+      if (p.tier === "collab_ext" || p.roleTag === "非本组课题") return "collab_ext";
+      return "internal";
+    };
     const activeCount = users.filter(
       (u) => (u.aiCardCount || 0) > 0 || (u.aiVramUsedGib || 0) > 0 || (u.cpuCoresUsed || 0) >= 0.05,
     ).length;
+    const internalCount = users.filter((u) => {
+      const p = getUserDisplayParts(u);
+      return !p.isDormant && classifyTierBucket(u) === "internal";
+    }).length;
     const collabTrustedCount = users.filter((u) => {
       const p = getUserDisplayParts(u);
-      return !p.isDormant && (p.tier === "collab_trusted" || p.roleTag === "联合课题");
+      return !p.isDormant && classifyTierBucket(u) === "collab_trusted";
     }).length;
     const collabExtCount = users.filter((u) => {
       const p = getUserDisplayParts(u);
-      return !p.isDormant && (p.tier === "collab_ext" || p.roleTag === "非本组课题");
+      return !p.isDormant && classifyTierBucket(u) === "collab_ext";
     }).length;
     const dormantCount = users.filter((u) => getUserDisplayParts(u).isDormant).length;
 
@@ -183,8 +269,10 @@ export function createCostLedgerRenderer() {
       winBar.setAttribute("aria-label", "云计算成本统计周期");
       for (const wk of ["7d", "month", "30d", "all"]) {
         if (!windowsObj[wk]) continue;
-        const b = el("button", `alert-filter-btn ${activeWinKey === wk ? "is-active" : ""}`, fmtWindowLabel(wk));
+        const isOn = activeWinKey === wk;
+        const b = el("button", `alert-filter-btn ${isOn ? "is-active" : ""}`, fmtWindowLabel(wk));
         b.type = "button";
+        b.setAttribute("aria-pressed", isOn ? "true" : "false");
         b.addEventListener("click", () => {
           costWindow = wk;
           if (onRerender) onRerender();
@@ -200,6 +288,7 @@ export function createCostLedgerRenderer() {
     const filterDefs = [
       { id: "all", label: `全员 (${users.length})` },
       { id: "active", label: `在跑算力 (${activeCount})` },
+      ...(internalCount > 0 ? [{ id: "internal", label: `课题组成员 (${internalCount})` }] : []),
       ...(collabTrustedCount > 0 ? [{ id: "collab_trusted", label: `联合课题 (${collabTrustedCount})` }] : []),
       ...(collabExtCount > 0 ? [{ id: "collab_ext", label: `非本组课题 (${collabExtCount})` }] : []),
       ...(dormantCount > 0 ? [{ id: "dormant", label: `休眠待归档 (${dormantCount})` }] : []),
@@ -208,8 +297,10 @@ export function createCostLedgerRenderer() {
       userFilter = "all";
     }
     for (const f of filterDefs) {
-      const b = el("button", `alert-filter-btn ${userFilter === f.id ? "is-active" : ""}`, f.label);
+      const isOn = userFilter === f.id;
+      const b = el("button", `alert-filter-btn ${isOn ? "is-active" : ""}`, f.label);
       b.type = "button";
+      b.setAttribute("aria-pressed", isOn ? "true" : "false");
       b.addEventListener("click", () => {
         userFilter = f.id;
         if (onRerender) onRerender();
@@ -240,8 +331,87 @@ export function createCostLedgerRenderer() {
     searchWrap.appendChild(searchInput);
     controls.appendChild(searchWrap);
 
+    let exportTargetRows = [];
+    if (hasCost) {
+      const exportBtn = el("button", "btn btn-sm compute-export-btn", "导出 CSV");
+      exportBtn.type = "button";
+      exportBtn.title = "导出当前统计周期与筛选条件的账单明细（CSV）";
+      exportBtn.addEventListener("click", () => {
+        downloadLedgerCsv(exportTargetRows, activeWinKey, getBilling, sym);
+        sortAnnouncement = `已导出 ${exportTargetRows.length} 位成员的${fmtWindowLabel(activeWinKey)}账单 CSV`;
+        const liveEl = sec.querySelector("[data-ledger-live-status]");
+        if (liveEl) liveEl.textContent = sortAnnouncement;
+      });
+      controls.appendChild(exportBtn);
+    }
+
     head.appendChild(controls);
     sec.appendChild(head);
+
+    const viewerKey = String(viewerUsername || "").trim().toLowerCase();
+    if (hasCost && viewerKey) {
+      const rankedAll = [...users].sort((a, b) => {
+        const ba = getBilling(a);
+        const bb = getBilling(b);
+        return (
+          (Number(bb?.totalYuan) || 0) - (Number(ba?.totalYuan) || 0) ||
+          (Number(bb?.storageMonthlyYuan) || 0) - (Number(ba?.storageMonthlyYuan) || 0)
+        );
+      });
+      const myIdx = rankedAll.findIndex((u) => {
+        const p = getUserDisplayParts(u);
+        return p.userId.toLowerCase() === viewerKey || String(u?.user || "").trim().toLowerCase() === viewerKey;
+      });
+      if (myIdx >= 0) {
+        const me = rankedAll[myIdx];
+        const mp = getUserDisplayParts(me);
+        const mb = getBilling(me) || {};
+        const myTot = Number(mb.totalYuan) || 0;
+        const myComp = (Number(mb.cpuYuan) || 0) + (Number(mb.gpuYuan) || 0);
+        const myStor = Number(mb.storageYuan) || 0;
+        const myStorMo = Number(mb.storageMonthlyYuan) || 0;
+        const myWaste = Number(mb.idleGpuWasteYuan) || 0;
+        const myWasteH = Number(mb.idleGpuHours) || 0;
+        const sq = me.storageQuota && typeof me.storageQuota === "object" ? me.storageQuota : null;
+        const sqPct = Number(sq?.usedPct) || 0;
+
+        let advice = "当前算力与存储使用节奏良好，继续保持按需用机与及时归档习惯。";
+        if (sq && sqPct >= 80) {
+          advice = `共享池配额已用 ${sqPct.toFixed(1)}%，建议优先清理临时中间文件或申请转入冷归档。`;
+        } else if (myWaste >= 50) {
+          advice = `本周期检测到 ${myWasteH.toFixed(1)} 卡时低算力占显存（折算 ${fmtYuan(myWaste, sym)}），建议任务结束后及时释放 GPU/PPU 占卡。`;
+        } else if (myStorMo >= 2000) {
+          advice = `当前热池占盘月折算约 ${fmtYuan(myStorMo, sym)}/月，不再频繁读写的冷数据可申请转入只读冷归档（成本约降 90%）。`;
+        }
+
+        const myCard = el("div", "compute-my-card");
+        const myTop = el("div", "compute-my-top");
+        const myWho = el("div", "compute-my-who");
+        myWho.appendChild(el("span", "badge badge-accent", "我的账单"));
+        myWho.appendChild(el("strong", "", `${mp.displayName} (${mp.userId})`));
+        myWho.appendChild(el("span", "badge badge-neutral", `${fmtWindowLabel(activeWinKey)}第 #${myIdx + 1} / ${rankedAll.length}`));
+        myTop.appendChild(myWho);
+        myTop.appendChild(el("div", "compute-my-advice", advice));
+        myCard.appendChild(myTop);
+
+        const myStats = el("div", "compute-my-stats");
+        myStats.appendChild(
+          el("span", "", `本期总成本 ${fmtYuan(myTot, sym)}（算力 ${fmtYuan(myComp, sym)} · 存储 ${fmtYuan(myStor, sym)}）`),
+        );
+        const storCapStr =
+          sq && Number(sq.quotaGib) > 0
+            ? ` · 配额 ${fmtStorageGib(sq.usedGib)} / ${fmtStorageGib(sq.quotaGib)} (${sqPct.toFixed(1)}%)`
+            : "";
+        myStats.appendChild(
+          el("span", "", `当前占盘 ${fmtStorageGib(me.storageUsedGib ?? 0)} · 月折算 ${fmtYuan(myStorMo, sym)}/月${storCapStr}`),
+        );
+        if (myWaste >= 10) {
+          myStats.appendChild(el("span", "compute-waste-pill", `低算占卡 ${myWasteH.toFixed(1)}h · ${fmtYuan(myWaste, sym)}`));
+        }
+        myCard.appendChild(myStats);
+        sec.appendChild(myCard);
+      }
+    }
 
     if (hasCost && activeWin?.summary) {
       const sum = activeWin.summary;
@@ -303,6 +473,69 @@ export function createCostLedgerRenderer() {
       strip.appendChild(k4);
       sec.appendChild(strip);
 
+      // Tier cost proportion bar
+      const tierStats = {
+        internal: { id: "internal", label: "课题组成员", users: 0, total: 0, storMo: 0, cls: "is-internal" },
+        collab_trusted: { id: "collab_trusted", label: "联合课题合作者", users: 0, total: 0, storMo: 0, cls: "is-trusted" },
+        collab_ext: { id: "collab_ext", label: "非本组课题成员", users: 0, total: 0, storMo: 0, cls: "is-ext" },
+      };
+      for (const u of users) {
+        const bk = classifyTierBucket(u);
+        const ub = getBilling(u);
+        tierStats[bk].users += 1;
+        tierStats[bk].total += Number(ub?.totalYuan) || 0;
+        tierStats[bk].storMo += Number(ub?.storageMonthlyYuan) || 0;
+      }
+      const tierGrand = tierStats.internal.total + tierStats.collab_trusted.total + tierStats.collab_ext.total;
+      if (tierGrand > 0) {
+        const tierStrip = el("div", "compute-tier-strip");
+        const barTrack = el("div", "compute-tier-bar");
+        barTrack.setAttribute("aria-hidden", "true");
+        const chipsWrap = el("div", "compute-tier-chips");
+        for (const tk of ["internal", "collab_trusted", "collab_ext"]) {
+          const ts = tierStats[tk];
+          const pct = (ts.total / tierGrand) * 100;
+          if (pct > 0) {
+            const seg = el("span", `compute-tier-seg ${ts.cls}`);
+            seg.style.width = `${Math.max(1.5, pct).toFixed(2)}%`;
+            barTrack.appendChild(seg);
+          }
+          const isSelected = userFilter === ts.id;
+          const chip = el("button", `compute-tier-chip ${ts.cls} ${isSelected ? "is-active" : ""}`);
+          chip.type = "button";
+          chip.setAttribute("aria-pressed", isSelected ? "true" : "false");
+          chip.addEventListener("click", () => {
+            userFilter = isSelected ? "all" : ts.id;
+            if (onRerender) onRerender();
+          });
+          chip.appendChild(el("span", "compute-tier-dot"));
+          chip.appendChild(el("strong", "", ts.label));
+          chip.appendChild(
+            el(
+              "span",
+              "compute-tier-meta",
+              `${ts.users} 人 · ${fmtYuan(ts.total, sym)} (${pct.toFixed(1)}%) · 占盘 ${fmtYuan(ts.storMo, sym)}/月`,
+            ),
+          );
+          chipsWrap.appendChild(chip);
+        }
+        tierStrip.appendChild(barTrack);
+        tierStrip.appendChild(chipsWrap);
+        sec.appendChild(tierStrip);
+      }
+
+      const estWinDays = Number(activeWin.storageEstimatedDays) || 0;
+      const trkWinDays = Number(activeWin.storageTrackedDays) || 0;
+      if (estWinDays > 0.05) {
+        sec.appendChild(
+          el(
+            "div",
+            "compute-coldstart-note",
+            `账本冷启动期说明：存储时间积分已连续实测 ${trkWinDays.toFixed(1)} 天（启用前按实存快照回溯估算 ${estWinDays.toFixed(1)} 天）；实测满 7 天与 30 天后，各统计周期数据将自然分化。`,
+          ),
+        );
+      }
+
       const pub = cloudCost?.publicPools;
       if (pub && (Number(pub.totalMonthlyYuan) || 0) > 0) {
         const det = document.createElement("details");
@@ -338,10 +571,13 @@ export function createCostLedgerRenderer() {
       const parts = getUserDisplayParts(u);
       const hasCompute = (u.aiCardCount || 0) > 0 || (u.aiVramUsedGib || 0) > 0 || (u.cpuCoresUsed || 0) >= 0.05;
       if (userFilter === "active" && !hasCompute) return false;
-      if (userFilter === "collab_trusted" && !(!parts.isDormant && (parts.tier === "collab_trusted" || parts.roleTag === "联合课题"))) {
+      if (userFilter === "internal" && !(!parts.isDormant && classifyTierBucket(u) === "internal")) {
         return false;
       }
-      if (userFilter === "collab_ext" && !(!parts.isDormant && (parts.tier === "collab_ext" || parts.roleTag === "非本组课题"))) {
+      if (userFilter === "collab_trusted" && !(!parts.isDormant && classifyTierBucket(u) === "collab_trusted")) {
+        return false;
+      }
+      if (userFilter === "collab_ext" && !(!parts.isDormant && classifyTierBucket(u) === "collab_ext")) {
         return false;
       }
       if (userFilter === "dormant" && !parts.isDormant) return false;
@@ -404,10 +640,12 @@ export function createCostLedgerRenderer() {
     const LIMIT = 40;
     const canCollapse = !q && userFilter === "all" && filtered.length > 48;
     const visible = canCollapse && !showAllUsers ? filtered.slice(0, LIMIT) : filtered;
+    exportTargetRows = filtered;
 
     const statusLive = el("p", "compute-sr-only", sortAnnouncement);
     statusLive.setAttribute("role", "status");
     statusLive.setAttribute("aria-live", "polite");
+    statusLive.dataset.ledgerLiveStatus = "1";
     sec.appendChild(statusLive);
 
     const tableWrap = el("div", "compute-table-scroll");
@@ -496,18 +734,25 @@ export function createCostLedgerRenderer() {
       for (const u of visible) {
         const parts = getUserDisplayParts(u);
         const ub = getBilling(u);
-        const trEl = el("tr", "");
+        const isSelfRow = Boolean(
+          viewerKey && (parts.userId.toLowerCase() === viewerKey || String(u?.user || "").trim().toLowerCase() === viewerKey),
+        );
+        const trEl = el("tr", isSelfRow ? "is-self-row" : "");
         const hasAi = (u.aiCardCount || 0) > 0 || (u.aiVramUsedGib || 0) > 0;
         const hasCpu = (u.cpuCoresUsed || 0) >= 0.05 || (u.memUsedGib || 0) >= 0.2;
         const hasStor = typeof u.storageUsedGib === "number" && u.storageUsedGib > 0;
 
-        // Col 1: Chinese Display Name + Paired ID + Role Badge
-        const td1 = el("td", "compute-td-node");
+        // Col 1: Chinese Display Name + Paired ID + Role Badge (semantic row header)
+        const td1 = el("th", "compute-td-node");
+        td1.setAttribute("scope", "row");
         const top = el("div", "compute-node-top");
         top.appendChild(el("span", `dot ${hasAi || hasCpu ? "up" : ""}`.trim()));
         top.appendChild(el("strong", "compute-user-zh", parts.displayName));
         if (parts.userId && parts.userId !== parts.displayName) {
           top.appendChild(el("span", "compute-user-id", parts.userId));
+        }
+        if (isSelfRow) {
+          top.appendChild(el("span", "badge badge-accent", "我"));
         }
         const showRoleBadge =
           parts.roleTag &&
@@ -620,11 +865,32 @@ export function createCostLedgerRenderer() {
             }
             td4.appendChild(pills);
           }
-          const b = el("div", "cap-bar compute-mini-bar");
-          const f = el("div", "cap-fill");
-          f.style.width = `${Math.max(4, Math.min(100, Math.round((u.storageUsedGib / maxStor) * 100)))}%`;
-          b.appendChild(f);
-          td4.appendChild(b);
+          const sq = u?.storageQuota && typeof u.storageQuota === "object" ? u.storageQuota : null;
+          if (sq && Number(sq.quotaGib) > 0) {
+            const qPct = Math.max(0, Number(sq.usedPct) || 0);
+            const qTone = qPct >= 95 ? "is-crit" : qPct >= 80 ? "is-warn" : "is-ok";
+            const qRow = el("div", "compute-quota-row");
+            qRow.appendChild(
+              el(
+                "div",
+                "compute-quota-meta",
+                `配额 ${fmtStorageGib(sq.usedGib)} / ${fmtStorageGib(sq.quotaGib)} (${qPct.toFixed(1)}%)`,
+              ),
+            );
+            const prog = document.createElement("progress");
+            prog.className = `compute-quota-meter ${qTone}`;
+            prog.max = 100;
+            prog.value = Math.min(100, qPct);
+            prog.setAttribute("aria-label", `存储配额使用率 ${qPct.toFixed(1)}%`);
+            qRow.appendChild(prog);
+            td4.appendChild(qRow);
+          } else {
+            const b = el("div", "cap-bar compute-mini-bar");
+            const f = el("div", "cap-fill");
+            f.style.width = `${Math.max(4, Math.min(100, Math.round((u.storageUsedGib / maxStor) * 100)))}%`;
+            b.appendChild(f);
+            td4.appendChild(b);
+          }
         } else if (u.storageUsedGib === 0) {
           td4.appendChild(el("span", "compute-muted compute-mono", "小于 0.1 GiB"));
         } else {

@@ -81,7 +81,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             else:
                 is_admin = True
 
-            viewer = {"authenticated": bool(raw_user), "isAdmin": is_admin}
+            viewer = {"authenticated": bool(raw_user), "isAdmin": is_admin, "username": raw_user}
             client_cfg = copy.deepcopy(raw_cfg)
             client_cfg.pop("adminUsers", None)
             if isinstance(client_cfg.get("providers"), dict):
