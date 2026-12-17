@@ -20,6 +20,7 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
 
   const viewMap = new Map();
   const frameEls = new Map();
+  let redirectMap = {};
   let homeView = "overview";
   let currentView = "overview";
   let offlineGuardEnabled = true;
@@ -31,9 +32,10 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
     back: "返回概览",
   };
 
-  function configure(views = [], defaultHome = "overview", capabilities = {}, copyOverrides = {}) {
+  function configure(views = [], defaultHome = "overview", capabilities = {}, copyOverrides = {}, redirects = {}) {
     viewMap.clear();
     frameEls.clear();
+    redirectMap = redirects && typeof redirects === "object" ? redirects : {};
     frameContainers.textContent = "";
     homeView = defaultHome || "overview";
     offlineGuardEnabled = capabilities.offlineFrameGuard !== false;
@@ -125,6 +127,10 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
   }
 
   function setView(viewId, updateHash = true) {
+    if (viewId && !viewMap.has(viewId) && typeof redirectMap[viewId] === "string" && redirectMap[viewId]) {
+      window.location.assign(redirectMap[viewId]);
+      return;
+    }
     const target = viewMap.has(viewId) ? viewId : homeView;
     currentView = target;
     syncActiveFrameVisibility();
@@ -189,7 +195,12 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
 
   window.addEventListener("hashchange", () => {
     const hashView = window.location.hash.replace(/^#/, "");
-    if (hashView && viewMap.has(hashView) && hashView !== currentView) {
+    if (!hashView) return;
+    if (!viewMap.has(hashView) && typeof redirectMap[hashView] === "string" && redirectMap[hashView]) {
+      window.location.assign(redirectMap[hashView]);
+      return;
+    }
+    if (viewMap.has(hashView) && hashView !== currentView) {
       setView(hashView, false);
     }
   });

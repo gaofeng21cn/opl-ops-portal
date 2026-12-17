@@ -1231,5 +1231,28 @@ class PortalEngineTests(unittest.TestCase):
             )
 
 
+    def test_view_redirects_config_validation(self) -> None:
+        cfg = validate_portal_config(
+            {
+                "viewRedirects": {
+                    " archive-search ": " /archive-search/ ",
+                    "archive-files": "/pun/sys/dashboard/files/fs/pool/archive",
+                },
+                "views": [{"id": "compute", "navLabel": "实时算力", "kind": "compute-status"}],
+            }
+        )
+        self.assertEqual(
+            cfg["viewRedirects"],
+            {
+                "archive-search": "/archive-search/",
+                "archive-files": "/pun/sys/dashboard/files/fs/pool/archive",
+            },
+        )
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config({"viewRedirects": {"bad": "javascript:alert(1)"}})
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config({"viewRedirects": {"bad": "//evil.example/path"}})
+
+
 if __name__ == "__main__":
     unittest.main()
