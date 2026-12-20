@@ -17,9 +17,9 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="web/styles/opl-brand-tokens.css">
-  <link rel="stylesheet" href="web/styles/opl-workbench.css">
-  <link rel="stylesheet" href="web/styles/portal.css">
+  <link rel="stylesheet" href="web/styles/opl-brand-tokens.css?v=20261220v2">
+  <link rel="stylesheet" href="web/styles/opl-workbench.css?v=20261220v2">
+  <link rel="stylesheet" href="web/styles/portal.css?v=20261220v2">
 </head>
 <body>
   <header class="opl-wb-topbar">
@@ -84,20 +84,20 @@
     </div>
   </header>
 
-  <main class="opl-wb-stage">
-    <section id="view-cost" class="compute-pane" aria-label="全员资源占用与云计算成本台账"></section>
+  <main class="opl-wb-stage cost-stage">
+    <section id="view-cost" class="compute-pane cost-pane" aria-label="全员资源占用与云计算成本台账"></section>
+
+    <footer id="cost-footer" class="hint-note cost-footer" hidden>
+      <span id="cost-footer-note"></span>
+      <a id="cost-footer-link" class="hint-link" href="#" hidden>
+        <span id="cost-footer-link-label"></span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 17 17 7M9 7h8v8" />
+        </svg>
+      </a>
+    </footer>
   </main>
 
-  <footer id="cost-footer" class="hint-note cost-footer" hidden>
-    <span id="cost-footer-note"></span>
-    <a id="cost-footer-link" class="hint-link" href="#" hidden>
-      <span id="cost-footer-link-label"></span>
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M7 17 17 7M9 7h8v8" />
-      </svg>
-    </a>
-  </footer>
-
-  <script type="module" src="web/js/cost-app.js"></script>
+  <script type="module" src="web/js/cost-app.js?v=20261220v2"></script>
 </body>
 </html>

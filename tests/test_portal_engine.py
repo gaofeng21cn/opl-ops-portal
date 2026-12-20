@@ -1307,6 +1307,239 @@ class PortalEngineTests(unittest.TestCase):
         with self.assertRaises(ConfigValidationError):
             validate_portal_config({"viewRedirects": {"bad": "//evil.example/path"}})
 
+    def test_cost_ledger_slim_endpoint_etag_gzip_and_ssr_injection(self) -> None:
+        import datetime
+        import gzip
+        import http.client
+        import tempfile
+        from pathlib import Path
+
+        now_iso = (
+            datetime.datetime.now(datetime.timezone.utc)
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+        sample_snapshot = {
+            "collectorHost": "ctrl-mgt-01",
+            "collectedAt": now_iso,
+            "pveHosts": [
+                {
+                    "id": "gpu-node-01",
+                    "nodeId": "gpu-node-01",
+                    "hostName": "gpu-node-01",
+                    "nodeMode": "interactive",
+                    "ip": "198.51.100.9",
+                    "ok": True,
+                    "state": "operational",
+                    "gpus": [
+                        {
+                            "index": 0,
+                            "name": "A100-40GB",
+                            "vendor": "nvidia",
+                            "utilPct": 1.5,
+                            "vramUsedMib": 24576,
+                            "vramTotalMib": 40960,
+                            "owners": ["爱丽丝·alice (24.0G)"],
+                        },
+                        {
+                            "index": 1,
+                            "name": "A100-40GB",
+                            "vendor": "nvidia",
+                            "utilPct": 0.0,
+                            "vramUsedMib": 128,
+                            "vramTotalMib": 40960,
+                            "owners": [],
+                        },
+                    ],
+                }
+            ],
+            "storageVolumes": [
+                {"id": "vol-fast", "mount": "/pool/fast", "label": "Fast Pool", "usedGib": 2048.0, "totalGib": 8192.0}
+            ],
+            "userResources": [
+                {
+                    "user": "爱丽丝",
+                    "userId": "alice",
+                    "displayName": "爱丽丝",
+                    "aiCardCount": 1,
+                    "aiVramUsedGib": 24.0,
+                    "storageUsedGib": 2048.0,
+                    "activeHosts": ["gpu-node-01"],
+                    "storageBreakdown": [{"label": "Fast Pool", "usedGib": 2048.0}],
+                    "billing": {
+                        "7d": {
+                            "totalYuan": 612.0,
+                            "dailyAvgYuan": 87.43,
+                            "vs30dPct": -18.5,
+                            "cpuYuan": 12.0,
+                            "gpuYuan": 500.0,
+                            "storageYuan": 64.0,
+                            "tokenYuan": 36.0,
+                        }
+                    },
+                }
+            ],
+            "cloudCost": {
+                "currency": "CNY",
+                "currencySymbol": "¥",
+                "defaultWindow": "7d",
+                "dailyTrend": [
+                    {"day": "2026-12-19", "totalYuan": 310.0, "computeYuan": 250.0, "storageYuan": 32.0, "tokenYuan": 28.0},
+                    {"day": "2026-12-20", "totalYuan": 302.0, "computeYuan": 262.0, "storageYuan": 32.0, "tokenYuan": 8.0, "isPartial": True},
+                ],
+                "windows": {
+                    "7d": {
+                        "label": "近 7 天",
+                        "effectiveDays": 7.0,
+                        "activeSpanDays": 7.0,
+                        "storageTrackedDays": 7.0,
+                        "summary": {"personalTotalYuan": 612.0, "dailyAvgYuan": 87.43, "vs30dPct": -18.5},
+                        "byUser": {
+                            "alice": {"totalYuan": 612.0},
+                            "orphan-token-user": {"totalYuan": 18.0},
+                        },
+                    }
+                },
+            },
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            snap_file = Path(td) / "compute-status.json"
+            snap_file.write_text(json.dumps(sample_snapshot), encoding="utf-8")
+
+            portal_cfg = validate_portal_config(
+                {
+                    "brand": {"parentName": "OPL", "productName": "Ops Console"},
+                    "providers": {
+                        "prometheus": {"enabled": False},
+                        "alertmanager": {"enabled": False},
+                        "computeStatus": {"enabled": True, "filePath": str(snap_file)},
+                    },
+                    "infraMap": {
+                        "racks": [{"id": "R-01", "name": "R-01", "totalU": 42}],
+                        "nodes": [
+                            {"id": "n-01", "name": "n-01", "rackId": "R-01", "uStart": 1, "uEnd": 2}
+                        ],
+                    },
+                    "serviceSection": {"cards": [{"id": "c-1", "title": "Heavy Card"}]},
+                    "views": [
+                        {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                        {"id": "infra", "navLabel": "Infra", "kind": "infra-map"},
+                        {"id": "compute", "navLabel": "Compute", "kind": "compute-status"},
+                    ],
+                }
+            )
+            srv, col = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=portal_cfg,
+                capabilities={"computeStatus": True, "infraMap": True},
+            )
+            t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+            t_srv.start()
+            port = srv.server_address[1]
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                try:
+                    # 1. Slim /cost/ SSR HTML with gzip + slim boot config + initial ledger injection
+                    conn.request(
+                        "GET",
+                        "/cost/",
+                        headers={"Accept-Encoding": "gzip, deflate", "X-Forwarded-User": "alice"},
+                    )
+                    r_html = conn.getresponse()
+                    raw_html_body = r_html.read()
+                    self.assertEqual(r_html.status, 200)
+                    self.assertEqual(r_html.getheader("Content-Encoding"), "gzip")
+                    cost_html = gzip.decompress(raw_html_body).decode("utf-8")
+                    self.assertIn("window.__OPL_COST_INITIAL__=", cost_html)
+                    self.assertIn("window.__OPL_COST_ETAG__=", cost_html)
+                    self.assertNotIn('"racks"', cost_html)
+                    self.assertNotIn('"serviceSection"', cost_html)
+                    self.assertNotIn('"Heavy Card"', cost_html)
+
+                    # Full /api/config still retains infraMap & serviceSection
+                    conn.request("GET", "/api/config")
+                    r_full_cfg = conn.getresponse()
+                    full_cfg = json.loads(r_full_cfg.read().decode("utf-8"))
+                    self.assertIn("infraMap", full_cfg["config"])
+                    self.assertIn("serviceSection", full_cfg["config"])
+
+                    # Slim /cost/api/config strips infraMap & serviceSection
+                    conn.request("GET", "/cost/api/config")
+                    r_slim_cfg = conn.getresponse()
+                    slim_cfg = json.loads(r_slim_cfg.read().decode("utf-8"))
+                    self.assertNotIn("infraMap", slim_cfg["config"])
+                    self.assertNotIn("serviceSection", slim_cfg["config"])
+
+                    # 2. /cost/api/cost-ledger returns gzipped slim snapshot + ETag
+                    conn.request(
+                        "GET",
+                        "/cost/api/cost-ledger",
+                        headers={"Accept-Encoding": "gzip"},
+                    )
+                    r_cl = conn.getresponse()
+                    cl_gz = r_cl.read()
+                    self.assertEqual(r_cl.status, 200)
+                    self.assertEqual(r_cl.getheader("Content-Encoding"), "gzip")
+                    etag = r_cl.getheader("ETag")
+                    self.assertTrue(etag and etag.startswith('"'))
+                    cl_payload = json.loads(gzip.decompress(cl_gz).decode("utf-8"))
+                    snap = cl_payload["snapshot"]
+                    self.assertNotIn("pveHosts", snap)
+                    self.assertNotIn("storageVolumes", snap)
+                    self.assertEqual(snap["clusterSummary"]["freeTrainingGpus"], 1)
+                    self.assertEqual(snap["clusterSummary"]["totalTrainingGpus"], 2)
+                    self.assertEqual(snap["clusterSummary"]["liveHoldGpus"], 1)
+                    u_alice = snap["userResources"][0]
+                    self.assertEqual(u_alice["liveHoldCards"], 1)
+                    self.assertTrue(u_alice["liveGpuSlots"][0]["isHold"])
+                    # Duplicate alice entry removed from windows.7d.byUser, orphan preserved
+                    self.assertNotIn("alice", snap["cloudCost"]["windows"]["7d"]["byUser"])
+                    self.assertIn("orphan-token-user", snap["cloudCost"]["windows"]["7d"]["byUser"])
+
+                    # 3. Conditional If-None-Match (exact and weak W/) returns 304 Not Modified with 0-byte body
+                    conn.request("GET", "/cost/api/cost-ledger", headers={"If-None-Match": etag})
+                    r_304 = conn.getresponse()
+                    body_304 = r_304.read()
+                    self.assertEqual(r_304.status, 304)
+                    self.assertEqual(body_304, b"")
+
+                    conn.request("GET", "/cost/api/cost-ledger", headers={"If-None-Match": f"W/{etag}"})
+                    r_304_w = conn.getresponse()
+                    r_304_w.read()
+                    self.assertEqual(r_304_w.status, 304)
+
+                    # 4. Static asset ETag + gzip + 304
+                    conn.request(
+                        "GET",
+                        "/cost/web/js/cost-ledger.js?v=20261220v2",
+                        headers={"Accept-Encoding": "gzip"},
+                    )
+                    r_js = conn.getresponse()
+                    js_gz = r_js.read()
+                    self.assertEqual(r_js.status, 200)
+                    self.assertEqual(r_js.getheader("Content-Encoding"), "gzip")
+                    js_etag = r_js.getheader("ETag")
+                    self.assertTrue(js_etag)
+                    self.assertIn("createCostLedgerRenderer", gzip.decompress(js_gz).decode("utf-8"))
+
+                    conn.request(
+                        "GET",
+                        "/cost/web/js/cost-ledger.js?v=20261220v2",
+                        headers={"If-None-Match": js_etag},
+                    )
+                    r_js_304 = conn.getresponse()
+                    self.assertEqual(r_js_304.read(), b"")
+                    self.assertEqual(r_js_304.status, 304)
+                finally:
+                    conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                col.close()
+
 
 if __name__ == "__main__":
     unittest.main()

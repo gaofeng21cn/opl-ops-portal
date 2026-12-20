@@ -1,16 +1,58 @@
 from __future__ import annotations
 
 import concurrent.futures
+import copy
 import datetime
+import gzip
+import hashlib
 import json
+import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .cache import SnapshotCache
 from .http_pool import BoundedHttpJsonPool
 from .providers.alertmanager import AlertmanagerProvider, correlate_alerts
 from .providers.prometheus import PrometheusProvider
 from .providers.tcp_probe import probe_upstreams
+
+_COST_STRIP_CONFIG_KEYS = (
+    "infraMap",
+    "infraMapPath",
+    "kpiSection",
+    "serviceSection",
+    "publicOverview",
+    "alerts",
+    "banner",
+    "upstreams",
+    "views",
+    "viewRedirects",
+)
+
+
+def _parse_owner_token(raw: Any) -> Tuple[str, float]:
+    s = str(raw or "").strip()
+    if not s:
+        return "", 0.0
+    gib = 0.0
+    token = s
+    lp = s.find("(")
+    if lp > 0:
+        token = s[:lp].strip()
+        rp = s.find("G)", lp)
+        if rp > lp:
+            try:
+                gib = max(0.0, float(s[lp + 1 : rp].strip()))
+            except ValueError:
+                gib = 0.0
+    else:
+        parts = s.split()
+        if parts:
+            token = parts[0].strip()
+    if "·" in token:
+        uid = token.split("·", 1)[1].strip()
+        return (uid or token), gib
+    return token, gib
 
 
 class PortalCollector:
@@ -24,6 +66,7 @@ class PortalCollector:
     ) -> None:
         self._config = portal_config
         self._capabilities = capabilities
+        self._client_configs = self._compile_client_configs(portal_config)
         self._http_pool = http_pool or BoundedHttpJsonPool()
         self._prom = PrometheusProvider(self._http_pool)
         self._am = AlertmanagerProvider(self._http_pool)
@@ -37,8 +80,49 @@ class PortalCollector:
         )
         self._compute_cache = SnapshotCache(
             ttl_sec=float(capabilities.get("computeStatusCacheTtlSec", 15.0)),
-            max_entries=4,
+            max_entries=12,
         )
+        self._bundle_lock = threading.Lock()
+        self._cost_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
+        self._compute_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
+
+    @staticmethod
+    def _compile_client_configs(raw_cfg: Dict[str, Any]) -> Dict[Tuple[bool, bool], Dict[str, Any]]:
+        out: Dict[Tuple[bool, bool], Dict[str, Any]] = {}
+        for is_admin in (True, False):
+            full = copy.deepcopy(raw_cfg)
+            full.pop("adminUsers", None)
+            if isinstance(full.get("providers"), dict):
+                cs_p = full["providers"].get("computeStatus")
+                if isinstance(cs_p, dict):
+                    cs_p.pop("filePath", None)
+                    cs_p.pop("url", None)
+            if not is_admin:
+                if isinstance(full.get("views"), list):
+                    full["views"] = [v for v in full["views"] if not (isinstance(v, dict) and v.get("adminOnly"))]
+                if isinstance(full.get("serviceSection"), dict) and isinstance(
+                    full["serviceSection"].get("cards"), list
+                ):
+                    full["serviceSection"]["cards"] = [
+                        c for c in full["serviceSection"]["cards"] if not (isinstance(c, dict) and c.get("adminOnly"))
+                    ]
+                if isinstance(full.get("switcher"), dict) and isinstance(full["switcher"].get("items"), list):
+                    full["switcher"]["items"] = [
+                        it for it in full["switcher"]["items"] if not (isinstance(it, dict) and it.get("adminOnly"))
+                    ]
+            out[(is_admin, False)] = full
+
+            slim = copy.deepcopy(full)
+            for k in _COST_STRIP_CONFIG_KEYS:
+                slim.pop(k, None)
+            if isinstance(slim.get("computeStatus"), dict):
+                slim["computeStatus"].pop("nodePartitions", None)
+                slim["computeStatus"].pop("quickLaunch", None)
+            out[(is_admin, True)] = slim
+        return out
+
+    def get_client_config(self, is_admin: bool = True, slim_cost: bool = False) -> Dict[str, Any]:
+        return self._client_configs[(bool(is_admin), bool(slim_cost))]
 
     @property
     def public_overview_enabled(self) -> bool:
@@ -91,6 +175,253 @@ class PortalCollector:
 
     def get_compute_status(self) -> Dict[str, Any]:
         return self._compute_cache.get_or_compute("compute_status", self._collect_compute_status)
+
+    @staticmethod
+    def _encode_http_bundle(payload: Dict[str, Any], etag_basis: Dict[str, Any]) -> Dict[str, Any]:
+        basis_bytes = json.dumps(etag_basis, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        digest = hashlib.sha256(basis_bytes).hexdigest()[:20]
+        etag = f'"{digest}"'
+        json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        raw_bytes = json_str.encode("utf-8")
+        gzip_bytes = gzip.compress(raw_bytes, compresslevel=6)
+        return {
+            "payload": payload,
+            "json_str": json_str,
+            "raw_bytes": raw_bytes,
+            "gzip_bytes": gzip_bytes,
+            "etag": etag,
+        }
+
+    def get_compute_status_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
+        base_payload = self.get_compute_status()
+        admin_flag = bool(is_admin)
+        cs_ui = self._config.get("computeStatus") or {}
+        hide_ip = bool(isinstance(cs_ui, dict) and cs_ui.get("hideIpForViewers", False))
+        eff_admin = True if not hide_ip else admin_flag
+
+        cache_sig = (
+            id(base_payload.get("snapshot")),
+            base_payload.get("available"),
+            base_payload.get("collected_at"),
+            base_payload.get("is_stale"),
+            base_payload.get("error"),
+        )
+        with self._bundle_lock:
+            cached = self._compute_bundles.get(eff_admin)
+            if cached is not None and cached[0] == cache_sig:
+                return cached[1]
+
+        if eff_admin or not base_payload.get("snapshot"):
+            target_payload = base_payload
+        else:
+            target_payload = copy.deepcopy(base_payload)
+            snap = target_payload.get("snapshot") or {}
+            for host in snap.get("pveHosts") or []:
+                if isinstance(host, dict):
+                    host["ip"] = "已隐藏"
+                    host.pop("sshCommand", None)
+            for svc in snap.get("foundationServices") or []:
+                if isinstance(svc, dict):
+                    svc["ip"] = "已隐藏"
+
+        etag_basis = {
+            "role": "a" if eff_admin else "v",
+            "available": target_payload.get("available"),
+            "collected_at": target_payload.get("collected_at"),
+            "is_stale": target_payload.get("is_stale"),
+            "error": target_payload.get("error"),
+            "snapshot": target_payload.get("snapshot"),
+        }
+        bundle = self._encode_http_bundle(target_payload, etag_basis)
+        with self._bundle_lock:
+            self._compute_bundles[eff_admin] = (cache_sig, bundle)
+        return bundle
+
+    def get_cost_ledger_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
+        base_payload = self.get_compute_status()
+        admin_flag = bool(is_admin)
+        cache_sig = (
+            id(base_payload.get("snapshot")),
+            base_payload.get("available"),
+            base_payload.get("collected_at"),
+            base_payload.get("is_stale"),
+            base_payload.get("error"),
+        )
+        with self._bundle_lock:
+            cached = self._cost_bundles.get(admin_flag)
+            if cached is not None and cached[0] == cache_sig:
+                return cached[1]
+
+        slim_payload = self._project_cost_ledger_payload(base_payload)
+        etag_basis = {
+            "available": slim_payload.get("available"),
+            "collected_at": slim_payload.get("collected_at"),
+            "is_stale": slim_payload.get("is_stale"),
+            "error": slim_payload.get("error"),
+            "snapshot": slim_payload.get("snapshot"),
+        }
+        bundle = self._encode_http_bundle(slim_payload, etag_basis)
+        with self._bundle_lock:
+            self._cost_bundles[admin_flag] = (cache_sig, bundle)
+        return bundle
+
+    def get_cost_ledger(self, is_admin: bool = True) -> Dict[str, Any]:
+        return self.get_cost_ledger_bundle(is_admin=is_admin)["payload"]
+
+    @staticmethod
+    def _project_cost_ledger_payload(base_payload: Dict[str, Any]) -> Dict[str, Any]:
+        snap = base_payload.get("snapshot")
+        if not base_payload.get("available") or not isinstance(snap, dict):
+            return {
+                "ok": bool(base_payload.get("ok", True)),
+                "available": False,
+                "source": base_payload.get("source", "none"),
+                "updated_at": base_payload.get("updated_at"),
+                "collected_at": base_payload.get("collected_at"),
+                "collector_host": base_payload.get("collector_host", ""),
+                "age_sec": base_payload.get("age_sec"),
+                "stale_threshold_sec": base_payload.get("stale_threshold_sec"),
+                "is_stale": bool(base_payload.get("is_stale", False)),
+                "error": base_payload.get("error", ""),
+                "snapshot": None,
+            }
+
+        pve_hosts = snap.get("pveHosts") if isinstance(snap.get("pveHosts"), list) else []
+        raw_users = snap.get("userResources") if isinstance(snap.get("userResources"), list) else []
+        raw_cc = snap.get("cloudCost") if isinstance(snap.get("cloudCost"), dict) else None
+
+        # Extract live GPU slot & low-utilization hold hints per user before stripping pveHosts
+        slots_by_uid: Dict[str, List[Dict[str, Any]]] = {}
+        hold_cards_by_uid: Dict[str, int] = {}
+        online_hosts = 0
+        total_hosts = 0
+        free_training_gpus = 0
+        total_training_gpus = 0
+        live_hold_gpus = 0
+
+        for h in pve_hosts:
+            if not isinstance(h, dict):
+                continue
+            total_hosts += 1
+            if not h.get("ok"):
+                continue
+            online_hosts += 1
+            if h.get("nodeMode") == "inference_service":
+                continue
+            host_label = str(h.get("nodeId") or h.get("id") or h.get("hostName") or "").strip()
+            for g in h.get("gpus") or []:
+                if not isinstance(g, dict) or g.get("vendor") == "apple":
+                    continue
+                total_training_gpus += 1
+                util = float(g.get("utilPct") or 0.0)
+                vu = float(g.get("vramUsedMib") or 0.0)
+                vt = float(g.get("vramTotalMib") or 0.0)
+                vpct = (vu / vt * 100.0) if vt > 0 else 0.0
+                is_free = util < 15.0 and vpct < 15.0
+                is_hold = (not is_free) and util <= 5.0 and (vpct >= 15.0 or vu >= 2048.0)
+                if is_free:
+                    free_training_gpus += 1
+                    continue
+                if is_hold:
+                    live_hold_gpus += 1
+                vendor = str(g.get("vendor") or "").lower()
+                prefix = "PPU" if vendor == "ppu" else "NPU" if vendor == "ascend" else "GPU"
+                slot_id = f"{prefix} #{g.get('index', 0)}"
+                model_name = str(g.get("name") or prefix).strip()
+                owners = g.get("owners") if isinstance(g.get("owners"), list) else []
+                seen_owners_on_card = set()
+                for raw_ow in owners:
+                    uid_ow, ow_gib = _parse_owner_token(raw_ow)
+                    uid_norm = uid_ow.lower()
+                    if not uid_norm or uid_norm in seen_owners_on_card:
+                        continue
+                    seen_owners_on_card.add(uid_norm)
+                    if is_hold:
+                        hold_cards_by_uid[uid_norm] = hold_cards_by_uid.get(uid_norm, 0) + 1
+                    slot_list = slots_by_uid.setdefault(uid_norm, [])
+                    if len(slot_list) < 16:
+                        slot_list.append(
+                            {
+                                "host": host_label,
+                                "slot": slot_id,
+                                "model": model_name,
+                                "utilPct": round(util, 1),
+                                "vramGib": round(ow_gib if ow_gib > 0 else (vu / 1024.0), 1),
+                                "isHold": is_hold,
+                            }
+                        )
+
+        windows_raw = (raw_cc.get("windows") if isinstance(raw_cc, dict) else None) or {}
+        present_uids_lower = set()
+        slim_users: List[Dict[str, Any]] = []
+        for u in raw_users:
+            if not isinstance(u, dict):
+                continue
+            u_copy = dict(u)
+            uid_str = str(u.get("userId") or u.get("user") or "").strip()
+            uid_low = uid_str.lower()
+            if uid_low:
+                present_uids_lower.add(uid_low)
+            raw_billing = u.get("billing") if isinstance(u.get("billing"), dict) else {}
+            merged_billing: Dict[str, Any] = dict(raw_billing)
+            if uid_str and isinstance(windows_raw, dict):
+                for wk, wobj in windows_raw.items():
+                    if wk not in merged_billing and isinstance(wobj, dict):
+                        by_u = wobj.get("byUser")
+                        if isinstance(by_u, dict) and uid_str in by_u:
+                            merged_billing[wk] = by_u[uid_str]
+            if merged_billing:
+                u_copy["billing"] = merged_billing
+            if uid_low in slots_by_uid:
+                u_copy["liveGpuSlots"] = slots_by_uid[uid_low]
+            if uid_low in hold_cards_by_uid:
+                u_copy["liveHoldCards"] = hold_cards_by_uid[uid_low]
+            slim_users.append(u_copy)
+
+        slim_cc: Optional[Dict[str, Any]] = None
+        if isinstance(raw_cc, dict):
+            slim_cc = dict(raw_cc)
+            if isinstance(windows_raw, dict):
+                slim_windows: Dict[str, Any] = {}
+                for wk, wobj in windows_raw.items():
+                    if not isinstance(wobj, dict):
+                        continue
+                    w_copy = dict(wobj)
+                    by_u = wobj.get("byUser")
+                    if isinstance(by_u, dict):
+                        # Retain only orphan billing records not already embedded in userResources[*].billing
+                        orphans = {
+                            k: v for k, v in by_u.items() if str(k).strip().lower() not in present_uids_lower
+                        }
+                        if orphans:
+                            w_copy["byUser"] = orphans
+                        else:
+                            w_copy.pop("byUser", None)
+                    slim_windows[wk] = w_copy
+                slim_cc["windows"] = slim_windows
+
+        return {
+            "ok": True,
+            "available": True,
+            "source": base_payload.get("source", "none"),
+            "updated_at": base_payload.get("updated_at"),
+            "collected_at": base_payload.get("collected_at"),
+            "collector_host": base_payload.get("collector_host", ""),
+            "age_sec": base_payload.get("age_sec"),
+            "stale_threshold_sec": base_payload.get("stale_threshold_sec"),
+            "is_stale": bool(base_payload.get("is_stale", False)),
+            "snapshot": {
+                "clusterSummary": {
+                    "onlineHosts": online_hosts,
+                    "totalHosts": total_hosts,
+                    "freeTrainingGpus": free_training_gpus,
+                    "totalTrainingGpus": total_training_gpus,
+                    "liveHoldGpus": live_hold_gpus,
+                },
+                "userResources": slim_users,
+                "cloudCost": slim_cc,
+            },
+        }
 
     def _collect_compute_status(self) -> Dict[str, Any]:
         providers_cfg = self._config.get("providers") or {}
