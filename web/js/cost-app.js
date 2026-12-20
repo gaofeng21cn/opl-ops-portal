@@ -247,7 +247,7 @@ function renderHeaderBar() {
       "p",
       "compute-head-sub",
       costCfg.subtitle ||
-        "面向全组公开透明：按统一云计算按量单价折算每位成员的 CPU、加速卡（GPU/PPU）与分层存储（容量 × 时长）成本，引导按需用机、及时释放空占卡位并规范清理/归档历史占盘。",
+        "面向全组公开透明：按统一云计算按量单价折算每位成员的 CPU、加速卡（GPU/PPU）、分层存储（容量 × 时长）与大模型 API Token 成本，引导按需用机、及时释放空占卡位并规范清理/归档历史占盘。",
     ),
   );
   bar.appendChild(left);

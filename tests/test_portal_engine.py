@@ -947,10 +947,14 @@ class PortalEngineTests(unittest.TestCase):
                     "storageBreakdown": [{"label": "Fast AI Pool", "usedGib": 512.0}],
                     "billing": {
                         "7d": {
-                            "totalYuan": 480.5,
+                            "totalYuan": 552.5,
                             "cpuYuan": 32.0,
                             "gpuYuan": 400.0,
                             "storageYuan": 48.5,
+                            "tokenYuan": 72.0,
+                            "tokenUsd": 10.0,
+                            "tokenRequests": 42,
+                            "tokenLinked": True,
                             "storageMonthlyYuan": 179.2,
                             "idleGpuWasteYuan": 25.0,
                             "idleGpuHours": 1.0,
@@ -968,10 +972,14 @@ class PortalEngineTests(unittest.TestCase):
                     "7d": {
                         "label": "近 7 天",
                         "summary": {
-                            "personalTotalYuan": 480.5,
+                            "personalTotalYuan": 552.5,
                             "cpuYuan": 32.0,
                             "gpuYuan": 400.0,
                             "storageYuan": 48.5,
+                            "tokenYuan": 72.0,
+                            "tokenUsd": 10.0,
+                            "tokenRequests": 42,
+                            "tokenBilledUsers": 1,
                             "idleGpuWasteYuan": 25.0,
                             "idleGpuHours": 1.0,
                             "storageMonthlyYuan": 179.2,
@@ -980,10 +988,14 @@ class PortalEngineTests(unittest.TestCase):
                         },
                         "byUser": {
                             "alice": {
-                                "totalYuan": 480.5,
+                                "totalYuan": 552.5,
                                 "cpuYuan": 32.0,
                                 "gpuYuan": 400.0,
                                 "storageYuan": 48.5,
+                                "tokenYuan": 72.0,
+                                "tokenUsd": 10.0,
+                                "tokenRequests": 42,
+                                "tokenLinked": True,
                                 "storageMonthlyYuan": 179.2,
                                 "idleGpuWasteYuan": 25.0,
                                 "idleGpuHours": 1.0,
@@ -1090,7 +1102,18 @@ class PortalEngineTests(unittest.TestCase):
                 self.assertEqual(viewer_cs["snapshot"]["cloudCost"]["defaultWindow"], "7d")
                 self.assertEqual(
                     viewer_cs["snapshot"]["cloudCost"]["windows"]["7d"]["summary"]["personalTotalYuan"],
-                    480.5,
+                    552.5,
+                )
+                self.assertEqual(
+                    viewer_cs["snapshot"]["cloudCost"]["windows"]["7d"]["summary"]["tokenYuan"],
+                    72.0,
+                )
+                self.assertEqual(
+                    viewer_cs["snapshot"]["userResources"][0]["billing"]["7d"]["tokenRequests"],
+                    42,
+                )
+                self.assertTrue(
+                    viewer_cs["snapshot"]["userResources"][0]["billing"]["7d"]["tokenLinked"]
                 )
                 self.assertEqual(viewer_cs["snapshot"]["userResources"][0]["displayName"], "爱丽丝")
 
