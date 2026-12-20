@@ -55,6 +55,25 @@ def _parse_owner_token(raw: Any) -> Tuple[str, float]:
     return token, gib
 
 
+_LIVE_COMPUTE_USER_KEYS = (
+    "user",
+    "userId",
+    "displayName",
+    "tier",
+    "isDormant",
+    "roleTag",
+    "cpuCoresUsed",
+    "cpuPct",
+    "memUsedGib",
+    "aiCardCount",
+    "aiVramUsedGib",
+    "storageUsedGib",
+    "procCount",
+    "activeHosts",
+    "topCommand",
+)
+
+
 class PortalCollector:
     """Three-axis decoupled telemetry & alert state-machine aggregator (SM-R1)."""
 
@@ -85,10 +104,15 @@ class PortalCollector:
         self._bundle_lock = threading.Lock()
         self._cost_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._compute_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
+        self._compute_live_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
+        self._summary_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
+        self._alerts_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
+        self._infra_telemetry_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
+        self._infra_map_bundle: Optional[Dict[str, Any]] = None
 
     @staticmethod
-    def _compile_client_configs(raw_cfg: Dict[str, Any]) -> Dict[Tuple[bool, bool], Dict[str, Any]]:
-        out: Dict[Tuple[bool, bool], Dict[str, Any]] = {}
+    def _compile_client_configs(raw_cfg: Dict[str, Any]) -> Dict[Tuple[bool, str], Dict[str, Any]]:
+        out: Dict[Tuple[bool, str], Dict[str, Any]] = {}
         for is_admin in (True, False):
             full = copy.deepcopy(raw_cfg)
             full.pop("adminUsers", None)
@@ -110,7 +134,35 @@ class PortalCollector:
                     full["switcher"]["items"] = [
                         it for it in full["switcher"]["items"] if not (isinstance(it, dict) and it.get("adminOnly"))
                     ]
-            out[(is_admin, False)] = full
+                has_public_infra_view = any(
+                    isinstance(v, dict) and v.get("kind") == "infra-map"
+                    for v in (full.get("views") or [])
+                )
+                if not has_public_infra_view:
+                    full.pop("infraMap", None)
+                    full.pop("infraMapPath", None)
+            out[(is_admin, "full")] = full
+
+            index_cfg = copy.deepcopy(full)
+            im = index_cfg.get("infraMap")
+            if isinstance(im, dict) and (im.get("racks") or im.get("switches") or im.get("nodes")):
+                entity_ids: List[str] = []
+                seen_ids = set()
+                for group_key in ("switches", "nodes"):
+                    for item in im.get(group_key) or []:
+                        if not isinstance(item, dict):
+                            continue
+                        eid = str(item.get("id") or "").strip()
+                        if eid and eid not in seen_ids:
+                            seen_ids.add(eid)
+                            entity_ids.append(eid)
+                index_cfg.pop("infraMap", None)
+                index_cfg.pop("infraMapPath", None)
+                index_cfg["infraMapMeta"] = {
+                    "enabled": True,
+                    "entityIds": entity_ids,
+                }
+            out[(is_admin, "index")] = index_cfg
 
             slim = copy.deepcopy(full)
             for k in _COST_STRIP_CONFIG_KEYS:
@@ -118,11 +170,17 @@ class PortalCollector:
             if isinstance(slim.get("computeStatus"), dict):
                 slim["computeStatus"].pop("nodePartitions", None)
                 slim["computeStatus"].pop("quickLaunch", None)
-            out[(is_admin, True)] = slim
+            out[(is_admin, "cost")] = slim
         return out
 
-    def get_client_config(self, is_admin: bool = True, slim_cost: bool = False) -> Dict[str, Any]:
-        return self._client_configs[(bool(is_admin), bool(slim_cost))]
+    def get_client_config(
+        self,
+        is_admin: bool = True,
+        slim_cost: bool = False,
+        slim_index: bool = False,
+    ) -> Dict[str, Any]:
+        mode = "cost" if slim_cost else ("index" if slim_index else "full")
+        return self._client_configs[(bool(is_admin), mode)]
 
     @property
     def public_overview_enabled(self) -> bool:
@@ -159,16 +217,79 @@ class PortalCollector:
     def close(self) -> None:
         self._http_pool.close_all()
 
+    def can_access_infra_map(self, is_admin: bool = True) -> bool:
+        if not self.infra_map_enabled:
+            return False
+        if is_admin:
+            return True
+        views = self._config.get("views")
+        if not isinstance(views, list):
+            return True
+        infra_views = [v for v in views if isinstance(v, dict) and v.get("kind") == "infra-map"]
+        if not infra_views:
+            return True
+        return any(not v.get("adminOnly") for v in infra_views)
+
+    def get_infra_map_bundle(self) -> Dict[str, Any]:
+        with self._bundle_lock:
+            if self._infra_map_bundle is not None:
+                return self._infra_map_bundle
+        im = self._config.get("infraMap") if isinstance(self._config.get("infraMap"), dict) else {}
+        payload = {"ok": True, "infraMap": im}
+        bundle = self._encode_http_bundle(payload, im)
+        with self._bundle_lock:
+            self._infra_map_bundle = bundle
+        return bundle
+
     def get_summary(self) -> Dict[str, Any]:
         snap = self._cache.get_or_compute("snapshot", self._collect_snapshot)
         return snap["summary"]
+
+    def get_summary_bundle(self) -> Dict[str, Any]:
+        summary = self.get_summary()
+        obj_id = id(summary)
+        with self._bundle_lock:
+            cached = self._summary_bundle
+            if cached is not None and cached[0] == obj_id:
+                return cached[1]
+        etag_basis = {k: v for k, v in summary.items() if k != "updated_at"}
+        bundle = self._encode_http_bundle(summary, etag_basis)
+        with self._bundle_lock:
+            self._summary_bundle = (obj_id, bundle)
+        return bundle
 
     def get_alerts(self) -> Dict[str, Any]:
         snap = self._cache.get_or_compute("snapshot", self._collect_snapshot)
         return snap["alerts"]
 
+    def get_alerts_bundle(self) -> Dict[str, Any]:
+        alerts = self.get_alerts()
+        obj_id = id(alerts)
+        with self._bundle_lock:
+            cached = self._alerts_bundle
+            if cached is not None and cached[0] == obj_id:
+                return cached[1]
+        etag_basis = {k: v for k, v in alerts.items() if k != "updated_at"}
+        bundle = self._encode_http_bundle(alerts, etag_basis)
+        with self._bundle_lock:
+            self._alerts_bundle = (obj_id, bundle)
+        return bundle
+
     def get_infra_telemetry(self) -> Dict[str, Any]:
         return self._cache.get_or_compute("infra_telemetry", self._collect_infra_telemetry)
+
+    def get_infra_telemetry_bundle(self) -> Dict[str, Any]:
+        infra = self.get_infra_telemetry()
+        obj_id = id(infra)
+        with self._bundle_lock:
+            cached = self._infra_telemetry_bundle
+            if cached is not None and cached[0] == obj_id:
+                return cached[1]
+        etag_basis = {k: v for k, v in infra.items() if k != "updated_at"}
+        bundle = self._encode_http_bundle(infra, etag_basis)
+        with self._bundle_lock:
+            self._infra_telemetry_bundle = (obj_id, bundle)
+        return bundle
 
     def get_public_overview(self) -> Dict[str, Any]:
         return self._public_cache.get_or_compute("public_overview", self._collect_public_overview)
@@ -235,6 +356,86 @@ class PortalCollector:
         bundle = self._encode_http_bundle(target_payload, etag_basis)
         with self._bundle_lock:
             self._compute_bundles[eff_admin] = (cache_sig, bundle)
+        return bundle
+
+    @staticmethod
+    def _project_compute_live_payload(redacted_payload: Dict[str, Any]) -> Dict[str, Any]:
+        snap = redacted_payload.get("snapshot")
+        if not redacted_payload.get("available") or not isinstance(snap, dict):
+            return {
+                "ok": bool(redacted_payload.get("ok", True)),
+                "available": False,
+                "source": redacted_payload.get("source", "none"),
+                "updated_at": redacted_payload.get("updated_at"),
+                "collected_at": redacted_payload.get("collected_at"),
+                "collector_host": redacted_payload.get("collector_host", ""),
+                "age_sec": redacted_payload.get("age_sec"),
+                "stale_threshold_sec": redacted_payload.get("stale_threshold_sec"),
+                "is_stale": bool(redacted_payload.get("is_stale", False)),
+                "error": redacted_payload.get("error", ""),
+                "snapshot": None,
+            }
+
+        raw_users = snap.get("userResources") if isinstance(snap.get("userResources"), list) else []
+        slim_users: List[Dict[str, Any]] = []
+        for u in raw_users:
+            if not isinstance(u, dict):
+                continue
+            slim_users.append({k: u[k] for k in _LIVE_COMPUTE_USER_KEYS if k in u})
+
+        return {
+            "ok": bool(redacted_payload.get("ok", True)),
+            "available": True,
+            "source": redacted_payload.get("source", "none"),
+            "updated_at": redacted_payload.get("updated_at"),
+            "collected_at": redacted_payload.get("collected_at"),
+            "collector_host": redacted_payload.get("collector_host", ""),
+            "age_sec": redacted_payload.get("age_sec"),
+            "stale_threshold_sec": redacted_payload.get("stale_threshold_sec"),
+            "is_stale": bool(redacted_payload.get("is_stale", False)),
+            "snapshot": {
+                "pveHosts": snap.get("pveHosts") if isinstance(snap.get("pveHosts"), list) else [],
+                "storageVolumes": snap.get("storageVolumes") if isinstance(snap.get("storageVolumes"), list) else [],
+                "userResources": slim_users,
+                "foundationServices": (
+                    snap.get("foundationServices") if isinstance(snap.get("foundationServices"), list) else []
+                ),
+                "nodeSlurm": snap.get("nodeSlurm") if isinstance(snap.get("nodeSlurm"), dict) else {},
+            },
+        }
+
+    def get_compute_live_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
+        base_payload = self.get_compute_status()
+        admin_flag = bool(is_admin)
+        cs_ui = self._config.get("computeStatus") or {}
+        hide_ip = bool(isinstance(cs_ui, dict) and cs_ui.get("hideIpForViewers", False))
+        eff_admin = True if not hide_ip else admin_flag
+
+        cache_sig = (
+            id(base_payload.get("snapshot")),
+            base_payload.get("available"),
+            base_payload.get("collected_at"),
+            base_payload.get("is_stale"),
+            base_payload.get("error"),
+        )
+        with self._bundle_lock:
+            cached = self._compute_live_bundles.get(eff_admin)
+            if cached is not None and cached[0] == cache_sig:
+                return cached[1]
+
+        redacted_full = self.get_compute_status_bundle(is_admin=admin_flag)["payload"]
+        slim_payload = self._project_compute_live_payload(redacted_full)
+        etag_basis = {
+            "role": "a" if eff_admin else "v",
+            "available": slim_payload.get("available"),
+            "collected_at": slim_payload.get("collected_at"),
+            "is_stale": slim_payload.get("is_stale"),
+            "error": slim_payload.get("error"),
+            "snapshot": slim_payload.get("snapshot"),
+        }
+        bundle = self._encode_http_bundle(slim_payload, etag_basis)
+        with self._bundle_lock:
+            self._compute_live_bundles[eff_admin] = (cache_sig, bundle)
         return bundle
 
     def get_cost_ledger_bundle(self, is_admin: bool = True) -> Dict[str, Any]:

@@ -12,8 +12,28 @@ let capabilities = {};
 let viewerIsAdmin = true;
 let pollTimer = null;
 let inFlightRefresh = null;
+let inFlightInfraMap = null;
 let consecutiveFailures = 0;
 let infraViewId = "infra";
+let isBooting = false;
+let hasRenderedSummaryOnce = false;
+let hasRenderedAlertsOnce = false;
+
+const etags = {
+  summary: "",
+  alerts: "",
+  infra: "",
+  compute: "",
+  infraMap: "",
+};
+
+const cached = {
+  summary: null,
+  alerts: null,
+  infra: null,
+  compute: null,
+  infraMap: null,
+};
 
 const nav = createServiceNavigation({
   onJumpView: (viewId) => router.setView(viewId),
@@ -29,12 +49,55 @@ const kpiSection = createKpiSection({
 
 const infraView = createInfraMapView();
 
+async function fetchConditionalJson(url, key, { force = false } = {}) {
+  const headers = {};
+  if (!force && etags[key] && cached[key]) {
+    headers["If-None-Match"] = etags[key];
+  }
+  const res = await fetch(url, { cache: "no-cache", headers });
+  if (res.status === 304 && cached[key]) {
+    return { ok: true, status: 304, notModified: true, data: cached[key] };
+  }
+  if (!res.ok) {
+    return { ok: false, status: res.status, notModified: false, data: null };
+  }
+  const nextEtag = res.headers.get("ETag") || "";
+  const data = await res.json();
+  cached[key] = data;
+  if (nextEtag) {
+    etags[key] = nextEtag;
+  }
+  return { ok: true, status: res.status, notModified: false, data };
+}
+
+async function ensureInfraMapLoaded() {
+  if (!infraView.isEnabled() || !infraView.needsMapLoad()) return true;
+  if (inFlightInfraMap) return inFlightInfraMap;
+  inFlightInfraMap = (async () => {
+    try {
+      const res = await fetchConditionalJson("api/infra-map", "infraMap");
+      if (res.ok && res.data?.infraMap) {
+        return infraView.hydrateMapData(res.data.infraMap);
+      }
+      return false;
+    } catch (_err) {
+      return false;
+    } finally {
+      inFlightInfraMap = null;
+    }
+  })();
+  return inFlightInfraMap;
+}
+
 const computeView = createComputeStatusView({
   canLocateInfra: (nodeId) => infraView.isEnabled() && infraView.hasEntity(nodeId),
   onLocateInfra: (nodeId) => {
     if (!infraView.isEnabled()) return;
     router.setView(infraViewId);
     infraView.focusEntity(nodeId, "racks");
+    if (infraView.needsMapLoad()) {
+      ensureInfraMapLoaded();
+    }
   },
 });
 
@@ -42,9 +105,18 @@ const router = createFrameRouter({
   onViewChanged: (viewId) => {
     nav.setActiveView(viewId);
     const curKind = router.getCurrentViewKind();
+    if (curKind === "infra-map" && infraView.isEnabled()) {
+      if (infraView.needsMapLoad()) {
+        ensureInfraMapLoaded();
+      }
+      infraView.notifyShown();
+    } else if (curKind === "compute-status" && computeView.isEnabled()) {
+      computeView.notifyShown();
+    }
     if (
-      (curKind === "infra-map" && infraView.isEnabled()) ||
-      (curKind === "compute-status" && computeView.isEnabled())
+      !isBooting &&
+      ((curKind === "infra-map" && infraView.isEnabled()) ||
+        (curKind === "compute-status" && computeView.isEnabled()))
     ) {
       refreshAll();
     }
@@ -257,6 +329,16 @@ function updateBanner(summary, alertsData) {
   stUpdated.textContent = updatedRaw.replace("T", " ").slice(11, 19) || "--";
 }
 
+function touchBannerTimestamp() {
+  const stUpdated = document.getElementById("st-updated");
+  if (!stUpdated) return;
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const ss = String(now.getSeconds()).padStart(2, "0");
+  stUpdated.textContent = `${hh}:${mm}:${ss}`;
+}
+
 function renderDisconnectedBanner() {
   const bCfg = portalConfig?.banner || {};
   const bLabels = bCfg.labels || {};
@@ -267,41 +349,72 @@ function renderDisconnectedBanner() {
   document.getElementById("pill-alerts").className = "banner-stat-pill";
 }
 
-async function refreshAll() {
+async function refreshAll({ force = false, skipCompute = false } = {}) {
   if (inFlightRefresh) return inFlightRefresh;
   inFlightRefresh = (async () => {
     try {
       const fetchAlerts = capabilities.nativeAlertDrawer !== false;
       const curKind = router.getCurrentViewKind();
       const fetchInfra = infraView.isEnabled() && curKind === "infra-map";
-      const fetchCompute = computeView.isEnabled() && curKind === "compute-status";
+      const fetchCompute = computeView.isEnabled() && curKind === "compute-status" && !skipCompute;
+
+      if (fetchInfra && infraView.needsMapLoad()) {
+        ensureInfraMapLoaded();
+      }
+
       const reqs = [
-        fetch("api/summary", { cache: "no-store" }),
-        fetchAlerts ? fetch("api/alerts", { cache: "no-store" }) : Promise.resolve(null),
-        fetchInfra ? fetch("api/infra", { cache: "no-store" }).catch(() => null) : Promise.resolve(null),
-        fetchCompute ? fetch("api/compute-status", { cache: "no-store" }).catch(() => null) : Promise.resolve(null),
+        fetchConditionalJson("api/summary", "summary", { force }),
+        fetchAlerts ? fetchConditionalJson("api/alerts", "alerts", { force }) : Promise.resolve(null),
+        fetchInfra ? fetchConditionalJson("api/infra", "infra", { force }).catch(() => null) : Promise.resolve(null),
+        fetchCompute
+          ? fetchConditionalJson("api/compute-status?slim=1", "compute", { force }).catch(() => null)
+          : Promise.resolve(null),
       ];
       const [sumRes, alertsRes, infraRes, computeRes] = await Promise.all(reqs);
-      if (!sumRes.ok) throw new Error(`HTTP ${sumRes.status}`);
-      const summary = await sumRes.json();
-      const alertsData = alertsRes && alertsRes.ok ? await alertsRes.json() : null;
-      const infraData = infraRes && infraRes.ok ? await infraRes.json() : null;
-      const computeData = computeRes && computeRes.ok ? await computeRes.json() : null;
+      if (!sumRes || !sumRes.ok) throw new Error(`HTTP ${sumRes?.status || 0}`);
+
+      const summary = sumRes.data;
+      const alertsData = alertsRes && alertsRes.ok ? alertsRes.data : cached.alerts;
+      const infraData = infraRes && infraRes.ok ? infraRes.data : cached.infra;
 
       consecutiveFailures = 0;
-      updateBanner(summary, alertsData);
-      kpiSection.update(summary.kpis || {});
-      nav.updateServicesStatus(summary.services || {});
-      router.updateServices(summary.services || {});
-      alertsDrawer.render(alertsData, capabilities.nativeAlertDrawer !== false);
-      if (infraView.isEnabled()) {
+
+      const summaryUnchanged = hasRenderedSummaryOnce && sumRes.notModified && (!alertsRes || alertsRes.notModified);
+      if (summaryUnchanged) {
+        touchBannerTimestamp();
+      } else {
+        updateBanner(summary, alertsData);
+        if (sumRes.notModified) {
+          touchBannerTimestamp();
+        }
+        kpiSection.update(summary.kpis || {});
+        nav.updateServicesStatus(summary.services || {});
+        router.updateServices(summary.services || {});
+        hasRenderedSummaryOnce = true;
+      }
+
+      if (!hasRenderedAlertsOnce || (alertsRes && alertsRes.ok && !alertsRes.notModified)) {
+        alertsDrawer.render(alertsData, capabilities.nativeAlertDrawer !== false);
+        hasRenderedAlertsOnce = true;
+      }
+
+      if (
+        infraView.isEnabled() &&
+        ((infraRes && infraRes.ok && !infraRes.notModified) || (alertsRes && alertsRes.ok && !alertsRes.notModified))
+      ) {
         infraView.updateTelemetry(infraData, alertsData);
       }
-      if (computeView.isEnabled() && computeData) {
-        computeView.updateData(computeData);
+
+      if (computeView.isEnabled() && computeRes && computeRes.ok) {
+        if (computeRes.notModified && !force) {
+          computeView.touchSyncAge();
+        } else if (computeRes.data) {
+          computeView.updateData(computeRes.data, { force });
+        }
       }
     } catch (_err) {
       consecutiveFailures += 1;
+      hasRenderedSummaryOnce = false;
       renderDisconnectedBanner();
     } finally {
       inFlightRefresh = null;
@@ -330,6 +443,7 @@ function schedulePoll() {
 }
 
 async function boot() {
+  isBooting = true;
   let payload = window.__OPL_PORTAL_BOOT__ || null;
   if (!payload) {
     const cfgRes = await fetch("api/config", { cache: "no-store" });
@@ -346,7 +460,9 @@ async function boot() {
   const activeViews = (portalConfig.views || []).filter(
     (v) =>
       (isAdmin || !v.adminOnly) &&
-      (v.kind !== "infra-map" || (capabilities.infraMap !== false && infraView.hasData(portalConfig.infraMap))) &&
+      (v.kind !== "infra-map" ||
+        (capabilities.infraMap !== false &&
+          infraView.hasData(portalConfig.infraMap, portalConfig.infraMapMeta))) &&
       (v.kind !== "compute-status" || capabilities.computeStatus !== false),
   );
   const foundInfraView = activeViews.find((v) => v.kind === "infra-map");
@@ -367,8 +483,28 @@ async function boot() {
       }
     : null;
 
-  infraView.configure(portalConfig.infraMap || {}, capabilities.infraMap !== false, portalConfig.alerts?.alertNames || {});
+  infraView.configure(
+    portalConfig.infraMap || {},
+    capabilities.infraMap !== false,
+    portalConfig.alerts?.alertNames || {},
+    portalConfig.infraMapMeta || null,
+  );
   computeView.configure(portalConfig.computeStatus || {}, capabilities.computeStatus !== false, hasComputeView);
+
+  const initialCompute =
+    window.__OPL_COMPUTE_INITIAL__ && typeof window.__OPL_COMPUTE_INITIAL__ === "object"
+      ? window.__OPL_COMPUTE_INITIAL__
+      : null;
+  if (initialCompute) {
+    cached.compute = initialCompute;
+    if (typeof window.__OPL_COMPUTE_ETAG__ === "string" && window.__OPL_COMPUTE_ETAG__) {
+      etags.compute = window.__OPL_COMPUTE_ETAG__;
+    }
+    if (computeView.isEnabled()) {
+      computeView.updateData(initialCompute);
+    }
+  }
+
   nav.buildNav(activeViews);
   nav.buildSwitcher(filteredSwitcher, capabilities.appSwitcher !== false);
   nav.buildServiceCards(filteredServiceSection, capabilities.serviceMatrix !== false);
@@ -425,10 +561,12 @@ async function boot() {
 
   const initialHash = window.location.hash.replace(/^#/, "");
   router.setView(initialHash || homeView, false);
-  await refreshAll();
+  isBooting = false;
+  await refreshAll({ skipCompute: Boolean(initialCompute) });
   schedulePoll();
 }
 
 boot().catch((_err) => {
+  isBooting = false;
   renderDisconnectedBanner();
 });

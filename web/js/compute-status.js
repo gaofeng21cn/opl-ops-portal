@@ -3,6 +3,7 @@ import {
   fmtStorageGib,
   getUserDisplayParts,
   parseOwnerToken,
+  parseStorageVolumeDisplay,
 } from "./cost-ledger.js";
 import { formatDurationSince } from "./format.js";
 
@@ -18,11 +19,16 @@ function fmtUptime(seconds) {
   return days > 0 ? `${days}天 ${hrs}小时` : `${hrs}小时`;
 }
 
-function stripRedundantHostPrefix(rawLabel, hostName) {
-  const s = String(rawLabel || "").trim();
-  if (!hostName) return s;
-  if (s.startsWith(`${hostName}:`)) return s.slice(hostName.length + 1).trim() || s;
-  if (s.startsWith(`${hostName} `)) return s.slice(hostName.length + 1).trim() || s;
+function stripRedundantHostPrefix(rawLabel, ...hostNames) {
+  let s = String(rawLabel || "").trim();
+  for (const hostName of hostNames) {
+    if (!hostName) continue;
+    if (s.startsWith(`${hostName}:`)) {
+      s = s.slice(hostName.length + 1).trim() || s;
+    } else if (s.startsWith(`${hostName} `)) {
+      s = s.slice(hostName.length + 1).trim() || s;
+    }
+  }
   return s;
 }
 
@@ -47,27 +53,142 @@ function stateDotTone(state) {
   return "";
 }
 
+function computePayloadSig(p) {
+  if (!p) return "null";
+  if (!p.available || !p.snapshot) {
+    return `0|${Boolean(p.available)}|${Boolean(p.is_stale)}|${p.error || ""}`;
+  }
+  const s = p.snapshot;
+  const hosts = Array.isArray(s.pveHosts) ? s.pveHosts : [];
+  const vols = Array.isArray(s.storageVolumes) ? s.storageVolumes : [];
+  const svcs = Array.isArray(s.foundationServices) ? s.foundationServices : [];
+  const users = Array.isArray(s.userResources) ? s.userResources : [];
+  const hSig = hosts
+    .map(
+      (h) =>
+        `${h.id || h.nodeId}:${h.ok ? 1 : 0}:${h.cpuPct ?? ""}:${h.memAvailMib ?? ""}:${(h.gpus || [])
+          .map((g) => `${g.utilPct ?? ""}/${g.vramUsedMib ?? ""}`)
+          .join(",")}`,
+    )
+    .join(";");
+  const vSig = vols.map((v) => `${v.id || v.mount}:${v.usedGib ?? ""}`).join(";");
+  const sSig = svcs.map((sv) => `${sv.id}:${sv.state || ""}:${sv.summary || ""}`).join(";");
+  return `1|${p.collected_at || ""}|${p.is_stale ? 1 : 0}|${users.length}|${hSig}|${vSig}|${sSig}`;
+}
+
 export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) {
   const rootEl = document.getElementById("view-compute");
   let cfg = {};
   let enabled = false;
   let payload = null;
+  let lastRenderedSig = "";
+  let dirtyWhileHidden = false;
+  let ageTickTimer = null;
+
+  function computeLiveStaleState() {
+    if (!payload || !payload.available) return { isStale: false, ageSec: null };
+    const threshold = Number(payload.stale_threshold_sec) || 600;
+    if (payload.collected_at) {
+      const ts = Date.parse(payload.collected_at);
+      if (Number.isFinite(ts)) {
+        const liveAgeSec = Math.max(0, (Date.now() - ts) / 1000);
+        return { isStale: liveAgeSec > threshold, ageSec: liveAgeSec };
+      }
+    }
+    return {
+      isStale: Boolean(payload.is_stale),
+      ageSec: typeof payload.age_sec === "number" ? payload.age_sec : null,
+    };
+  }
+
+  function getSyncBadgeSpec() {
+    if (!payload) {
+      return { cls: "badge badge-neutral cost-sync-badge", text: "正在读取快照…", dot: "" };
+    }
+    if (!payload.available) {
+      return { cls: "badge badge-warn cost-sync-badge", text: "采集快照暂未就绪", dot: "warn" };
+    }
+    const { isStale, ageSec } = computeLiveStaleState();
+    if (isStale) {
+      const mins = typeof ageSec === "number" ? Math.round(ageSec / 60) : "--";
+      return { cls: "badge badge-bad cost-sync-badge", text: `快照延迟 ${mins} 分钟`, dot: "down" };
+    }
+    const ageText = payload.collected_at ? formatDurationSince(payload.collected_at) : "";
+    return {
+      cls: "badge badge-ok cost-sync-badge",
+      text: ageText ? `实时同步 · ${ageText}前` : "实时同步",
+      dot: "up",
+    };
+  }
+
+  function updateSyncBadgeInPlace() {
+    const badgeEl = rootEl?.querySelector("[data-compute-sync-badge]");
+    if (!badgeEl) return;
+    const spec = getSyncBadgeSpec();
+    badgeEl.className = spec.cls;
+    const children = [];
+    if (spec.dot) {
+      children.push(el("span", `dot ${spec.dot}`));
+    }
+    children.push(el("span", "", spec.text));
+    badgeEl.replaceChildren(...children);
+  }
+
+  function ensureAgeTicker() {
+    if (ageTickTimer) return;
+    ageTickTimer = setInterval(() => {
+      if (!document.hidden && enabled && rootEl && !rootEl.hidden && payload?.available) {
+        updateSyncBadgeInPlace();
+      }
+    }, 15000);
+  }
 
   function configure(computeCfg = {}, isCapEnabled = true, hasViewEntry = false) {
     cfg = computeCfg && typeof computeCfg === "object" ? { ...computeCfg } : {};
     enabled = Boolean(isCapEnabled && hasViewEntry);
+    lastRenderedSig = "";
+    dirtyWhileHidden = false;
     if (!enabled) {
+      if (ageTickTimer) {
+        clearInterval(ageTickTimer);
+        ageTickTimer = null;
+      }
       if (rootEl) rootEl.textContent = "";
+      return;
+    }
+    ensureAgeTicker();
+    render();
+  }
+
+  function updateData(nextPayload, { force = false } = {}) {
+    if (!enabled) return;
+    if (nextPayload) payload = nextPayload;
+    const nextSig = computePayloadSig(payload);
+    if (rootEl && rootEl.hidden) {
+      if (nextSig !== lastRenderedSig || force) {
+        dirtyWhileHidden = true;
+      }
+      return;
+    }
+    if (!force && lastRenderedSig && nextSig === lastRenderedSig) {
+      updateSyncBadgeInPlace();
       return;
     }
     render();
   }
 
-  function updateData(nextPayload) {
-    if (!enabled) return;
-    if (nextPayload) payload = nextPayload;
-    if (rootEl && !rootEl.hidden) {
+  function touchSyncAge() {
+    if (!enabled || !rootEl || rootEl.hidden) return;
+    updateSyncBadgeInPlace();
+  }
+
+  function notifyShown() {
+    if (!enabled || !rootEl || rootEl.hidden) return;
+    const curSig = computePayloadSig(payload);
+    if (dirtyWhileHidden || !lastRenderedSig || curSig !== lastRenderedSig) {
       render();
+    } else {
+      updateSyncBadgeInPlace();
     }
   }
 
@@ -96,19 +217,14 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       el("h2", "compute-head-title", cfg.title || "实时算力空闲协调、分层存储准入与节点负载"),
     );
 
-    if (!payload) {
-      titleRow.appendChild(el("span", "badge badge-neutral", "正在读取快照…"));
-    } else if (!payload.available) {
-      titleRow.appendChild(el("span", "badge badge-warn", "采集快照暂未就绪"));
-    } else if (payload.is_stale) {
-      const mins = typeof payload.age_sec === "number" ? Math.round(payload.age_sec / 60) : "--";
-      titleRow.appendChild(el("span", "badge badge-bad", `快照延迟 ${mins} 分钟`));
-    } else {
-      const ageText = payload.collected_at ? formatDurationSince(payload.collected_at) : "";
-      titleRow.appendChild(
-        el("span", "badge badge-ok", ageText ? `实时同步 · ${ageText}前` : "实时同步"),
-      );
+    const spec = getSyncBadgeSpec();
+    const syncBadge = el("span", spec.cls);
+    syncBadge.dataset.computeSyncBadge = "1";
+    if (spec.dot) {
+      syncBadge.appendChild(el("span", `dot ${spec.dot}`));
     }
+    syncBadge.appendChild(el("span", "", spec.text));
+    titleRow.appendChild(syncBadge);
     left.appendChild(titleRow);
 
     left.appendChild(
@@ -116,7 +232,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         "p",
         "compute-head-sub",
         cfg.subtitle ||
-          "单源汇聚集群加速卡槽位归属、低算力占显存协调线索、三大存储池写盘红绿灯与 14 台计算节点实时负载；全员云计算成本台账已独立至资源账单专页。",
+          "单源汇聚集群加速卡槽位归属、低算力占显存协调线索、分层存储池写盘红绿灯与 14 台计算节点实时负载；全员云计算成本台账已独立至资源账单专页。",
       ),
     );
     bar.appendChild(left);
@@ -397,7 +513,13 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     const roleRank = (v) => {
       if (v.poolRole === "ai_primary") return 1;
       if (v.poolRole === "bio_active") return 2;
-      if (v.poolRole === "cold_archive" || v.readOnly) return 4;
+      if (v.poolRole === "cold_archive" || v.readOnly) {
+        const d = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
+        if (d.shortTitle.startsWith("ZFS #1")) return 4;
+        if (d.shortTitle.startsWith("ZFS #2")) return 5;
+        if (d.shortTitle.startsWith("RAID6")) return 6;
+        return 7;
+      }
       return 3;
     };
     poolVols.sort((a, b) => roleRank(a) - roleRank(b) || (b.totalGib || 0) - (a.totalGib || 0));
@@ -858,7 +980,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     const titleWrap = el("div", "");
     titleWrap.appendChild(el("h3", "section-title", "分层存储池写盘准入指引与暂存盘水位"));
     titleWrap.appendChild(
-      el("p", "compute-sec-sub", "直观标识各共享存储池当前可写余量与数据落位红绿灯，并对高水位本地暂存盘提前预警"),
+      el("p", "compute-sec-sub", "统一按「架构代号 #序号 业务分区」标准标识各分层存储池可写余量与挂载路径，并对高水位本地盘提前预警"),
     );
     head.appendChild(titleWrap);
 
@@ -882,10 +1004,8 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         const isReadOnly = Boolean(v.readOnly || v.poolRole === "cold_archive");
         const isHighActive = !isReadOnly && (v.poolRole === "bio_active" || usedPct >= 85);
 
-        const rawLabel = String(v.label || v.id || "");
-        const bracketMatch = /^(.*?)\s*\[([^\]]+)\]\s*$/.exec(rawLabel);
-        const cleanTitle = bracketMatch ? bracketMatch[1].trim() : rawLabel;
-        const healthTag = bracketMatch ? bracketMatch[2].trim() : "";
+        const disp = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
+        const displayMount = disp.mountPath || v.mount || "";
 
         const card = el(
           "article",
@@ -900,10 +1020,11 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
 
         const pHead = el("div", "compute-pool-head");
         const pLeft = el("div", "compute-pool-title-wrap");
-        pLeft.appendChild(el("strong", "compute-pool-title", cleanTitle));
+        pLeft.appendChild(el("strong", "compute-pool-title", disp.fullLabel));
         const pMountRow = el("div", "compute-pool-mount");
-        if (v.mount) pMountRow.appendChild(el("span", "compute-mono-sub", v.mount));
-        if (healthTag) pMountRow.appendChild(el("span", "badge badge-warn", healthTag));
+        if (displayMount) pMountRow.appendChild(el("span", "compute-mono-sub", displayMount));
+        if (disp.onlineTag) pMountRow.appendChild(el("span", "badge badge-neutral", disp.onlineTag));
+        if (disp.healthTag) pMountRow.appendChild(el("span", "badge badge-warn", disp.healthTag));
         pLeft.appendChild(pMountRow);
         pHead.appendChild(pLeft);
 
@@ -929,7 +1050,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
 
         const bar = el("div", "cap-bar");
         const isDanger = (!isReadOnly && usedPct >= 92) || usedPct >= 96;
-        const isWarn = (!isReadOnly && usedPct >= 85) || Boolean(healthTag);
+        const isWarn = (!isReadOnly && usedPct >= 85) || Boolean(disp.healthTag);
         const fill = el("div", `cap-fill ${isDanger ? "is-danger" : isWarn ? "is-warn" : ""}`.trim());
         fill.style.width = `${Math.max(0, Math.min(100, usedPct)).toFixed(1)}%`;
         bar.appendChild(fill);
@@ -953,9 +1074,14 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       for (const v of volInfo.highScratch) {
         const freeGib = Math.max(0, (Number(v.totalGib) || 0) - (Number(v.usedGib) || 0));
         const inner = stripRedundantHostPrefix(v.label, v.hostName);
-        const tag = v.hostName ? `${v.hostName}:${inner}` : inner;
+        const rawTag = v.hostName && inner.startsWith("/") ? `${v.hostName}:${inner}` : v.hostName ? `${v.hostName}:${v.mount || inner}` : inner;
+        const disp = parseStorageVolumeDisplay(rawTag, v.mount || "");
         strip.appendChild(
-          el("span", "badge badge-neutral", `${tag} · ${Number(v.usedPct).toFixed(0)}% (余 ${fmtStorageGib(freeGib)})`),
+          el(
+            "span",
+            "badge badge-neutral",
+            `${disp.fullLabel} · ${Number(v.usedPct).toFixed(0)}% (余 ${fmtStorageGib(freeGib)})`,
+          ),
         );
       }
       strip.appendChild(
@@ -1143,10 +1269,11 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     }
     for (const v of h.storageVolumes || []) {
       if (v.mount === "/" || v.label === ROOT_VOLUME_LABEL) continue;
-      const cleanName = stripRedundantHostPrefix(v.label, h.hostName);
+      const cleanName = stripRedundantHostPrefix(v.label, h.hostName, nodeId, h.id);
+      const mountLabel = v.mount && String(v.mount).startsWith("/") ? String(v.mount) : cleanName;
       const vPct = Number(v.usedPct) || 0;
       addMeter(
-        `本地卷 ${cleanName}`,
+        `本地盘 ${mountLabel}`,
         `${fmtStorageGib(v.usedGib)} / ${fmtStorageGib(v.totalGib)} (${vPct.toFixed(0)}%)`,
         vPct,
         85,
@@ -1208,7 +1335,9 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
 
   function render() {
     if (!rootEl || !enabled) return;
-    rootEl.textContent = "";
+    const prevScrollLefts = Array.from(rootEl.querySelectorAll(".compute-table-scroll")).map(
+      (n) => n.scrollLeft,
+    );
 
     const container = el("div", "container compute-container");
     container.appendChild(renderHeaderBar());
@@ -1221,11 +1350,13 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
           "alert-empty",
           payload && payload.error
             ? `正在等待控制面采集器快照同步（${payload.error}）`
-            : "正在加载算力协调与成员存储账单快照…",
+            : "正在加载算力协调与分层存储准入快照…",
         ),
       );
       container.appendChild(emptyCard);
-      rootEl.appendChild(container);
+      rootEl.replaceChildren(container);
+      lastRenderedSig = computePayloadSig(payload);
+      dirtyWhileHidden = false;
       return;
     }
 
@@ -1247,12 +1378,22 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     const vitalsEl = renderHostVitalsSection(stats);
     if (vitalsEl) container.appendChild(vitalsEl);
 
-    rootEl.appendChild(container);
+    rootEl.replaceChildren(container);
+    const nextScrollEls = rootEl.querySelectorAll(".compute-table-scroll");
+    nextScrollEls.forEach((n, idx) => {
+      if (prevScrollLefts[idx] > 0) {
+        n.scrollLeft = prevScrollLefts[idx];
+      }
+    });
+    lastRenderedSig = computePayloadSig(payload);
+    dirtyWhileHidden = false;
   }
 
   return {
     configure,
     updateData,
+    touchSyncAge,
+    notifyShown,
     isEnabled: () => enabled,
   };
 }
