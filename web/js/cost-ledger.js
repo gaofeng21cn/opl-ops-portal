@@ -143,19 +143,149 @@ export function parseOwnerToken(raw) {
   return { user: rawToken, userId: rawToken, displayName: rawToken, label: rawToken, gib };
 }
 
-export function compactVolumeLabel(rawLabel) {
-  const s = String(rawLabel || "").trim();
+function extractStandardCapacity(text) {
+  const parens = String(text || "").match(/\([^)]*\)/g) || [];
+  for (const grp of parens) {
+    const m = /(\d+(?:[×xX]\d+)?(?:\.\d+)?)\s*(PiB|TiB|GiB|P|T|G)(?![a-zA-Z])/i.exec(grp);
+    if (m) {
+      const numStr = m[1].replace(/[xX]/g, "×");
+      const uUp = m[2].toUpperCase();
+      const unitStr =
+        uUp === "P" || uUp === "PIB"
+          ? "PiB"
+          : uUp === "T" || uUp === "TIB"
+            ? "TiB"
+            : "GiB";
+      return `${numStr} ${unitStr}`;
+    }
+  }
+  return "";
+}
+
+export function parseStorageVolumeDisplay(rawLabel, rawMount = "") {
+  let s = String(rawLabel || "").trim();
+  const cleanMount = String(rawMount || "").trim();
+
+  let healthTag = "";
+  const bracketMatch = /^(.*?)\s*\[([^\]]+)\]\s*$/.exec(s);
+  if (bracketMatch) {
+    s = bracketMatch[1].trim();
+    const rawHealth = bracketMatch[2].trim();
+    const degMatch = /^([a-z0-9_-]+)\s*:\s*DEGRADED$/i.exec(rawHealth);
+    if (degMatch) {
+      healthTag = `${degMatch[1]} 降级维保`;
+    } else if (/^DEGRADED$/i.test(rawHealth)) {
+      healthTag = "阵列降级维保";
+    } else {
+      healthTag = rawHealth;
+    }
+  }
+
+  let onlineTag = "";
+  const onlineMatch = /\((\d+\/\d+)\s*台在线\)/.exec(s);
+  if (onlineMatch) {
+    onlineTag = `${onlineMatch[1]} 台在线`;
+    s = s.replace(/\s*\(\d+\/\d+\s*台在线\)/g, "").trim();
+  }
+
+  const capText = extractStandardCapacity(s);
+
+  if (cleanMount === "/pool/icfs1p" || /\bicfs1p\b/i.test(s) || /^ICFS\s*#1\b/i.test(s)) {
+    const shortTitle = "ICFS #1 AI区";
+    const mountPath = cleanMount.startsWith("/") ? cleanMount : "/pool/icfs1p";
+    const fullLabel = capText ? `${shortTitle} (${capText})` : shortTitle;
+    return { title: fullLabel, fullLabel, shortTitle, capacity: capText, mountPath, healthTag, onlineTag };
+  }
+
+  if (cleanMount === "/pool/icfs2p" || /\bicfs2p\b/i.test(s) || /^ICFS\s*#2\b/i.test(s)) {
+    const shortTitle = "ICFS #2 基因区";
+    const mountPath = cleanMount.startsWith("/") ? cleanMount : "/pool/icfs2p";
+    const fullLabel = capText ? `${shortTitle} (${capText})` : shortTitle;
+    return { title: fullLabel, fullLabel, shortTitle, capacity: capText, mountPath, healthTag, onlineTag };
+  }
+
+  const zfsIdxMatch =
+    /archive-z0?(\d+)/i.exec(cleanMount) ||
+    /stor-arch-z0?(\d+)/i.exec(cleanMount) ||
+    /stor-arch-z0?(\d+)/i.exec(s) ||
+    /ZFS\s*(?:冷归档[库区]?\s*)?#(\d+)/i.exec(s) ||
+    /^ZFS\s*#(\d+)/i.exec(s);
+  if (zfsIdxMatch) {
+    const num = Math.max(1, Number(zfsIdxMatch[1]) || 1);
+    const pad = String(num).padStart(2, "0");
+    const shortTitle = `ZFS #${num} 冷归档区`;
+    const mountPath = cleanMount.startsWith("/") ? cleanMount : `/pool/archive-z${pad}`;
+    const fullLabel = capText ? `${shortTitle} (${capText})` : shortTitle;
+    return { title: fullLabel, fullLabel, shortTitle, capacity: capText, mountPath, healthTag, onlineTag };
+  }
+
+  if (
+    cleanMount === "/pool/archive" ||
+    /R740XD\s*冷归档组/i.test(s) ||
+    /^RAID6\s*历史归档组/i.test(s) ||
+    /stor-arch-d\d+/i.test(cleanMount)
+  ) {
+    const shortTitle = "RAID6 历史归档组";
+    const mountPath = cleanMount.startsWith("/") && cleanMount !== "/data" ? cleanMount : "/pool/archive";
+    const fullLabel = capText ? `${shortTitle} (${capText})` : shortTitle;
+    return { title: fullLabel, fullLabel, shortTitle, capacity: capText, mountPath, healthTag, onlineTag };
+  }
+
+  const hostMountMatch = /^([a-zA-Z0-9][\w.-]*):(\/[\w./-]*)$/.exec(s);
+  if (hostMountMatch) {
+    const host = hostMountMatch[1];
+    const mountPath = hostMountMatch[2];
+    const shortTitle = `本地盘 · ${host}`;
+    const fullLabel = `${shortTitle} (${mountPath})`;
+    return { title: fullLabel, fullLabel, shortTitle, capacity: "", mountPath, healthTag, onlineTag };
+  }
+
+  const normLocalMatch = /^本地盘\s*·\s*([a-zA-Z0-9][\w.-]*)(?:\s*\((\/[^)]*)\))?$/.exec(s);
+  if (normLocalMatch) {
+    const host = normLocalMatch[1];
+    const mountPath = normLocalMatch[2] || (cleanMount.startsWith("/") ? cleanMount : "");
+    const shortTitle = `本地盘 · ${host}`;
+    const fullLabel = mountPath ? `${shortTitle} (${mountPath})` : shortTitle;
+    return { title: fullLabel, fullLabel, shortTitle, capacity: "", mountPath, healthTag, onlineTag };
+  }
+
   const parenIdx = s.indexOf("(");
-  return (parenIdx > 0 ? s.slice(0, parenIdx).trim() : s) || "存储卷";
+  const baseTitle = (parenIdx > 0 ? s.slice(0, parenIdx).trim() : s) || "存储卷";
+  const mountPath = cleanMount.startsWith("/") ? cleanMount : "";
+  const fullLabel = capText ? `${baseTitle} (${capText})` : s || "存储卷";
+  return {
+    title: fullLabel,
+    fullLabel,
+    shortTitle: baseTitle,
+    capacity: capText,
+    mountPath,
+    healthTag,
+    onlineTag,
+  };
+}
+
+export function compactVolumeLabel(rawLabel, rawMount = "") {
+  return parseStorageVolumeDisplay(rawLabel, rawMount).shortTitle || "存储卷";
 }
 
 function cleanPublicItemLabel(rawLabel) {
-  return String(rawLabel || "")
+  const cleaned = String(rawLabel || "")
     .replace(/\s*\[[^\]]*\]/g, "")
-    .replace(/\s*\(\d+\/\d+台在线\)/g, "")
+    .replace(/\s*\(\d+\/\d+\s*台在线\)/g, "")
     .replace(/\s*\(公共项目\)/g, "")
-    .replace(/^icfs\d+p:/i, (m) => `${m.slice(0, -1)} · `)
     .trim();
+  const icfs1Sub = /^(?:icfs1p|ICFS\s*#1(?:\s*AI区)?)\s*[:·]\s*(.+)$/i.exec(cleaned);
+  if (icfs1Sub) {
+    return `ICFS #1 AI区 · ${icfs1Sub[1].trim()}`;
+  }
+  const icfs2Sub = /^(?:icfs2p|ICFS\s*#2(?:\s*基因区)?)\s*[:·]\s*(.+)$/i.exec(cleaned);
+  if (icfs2Sub) {
+    return `ICFS #2 基因区 · ${icfs2Sub[1].trim()}`;
+  }
+  if (/\b(?:icfs[12]p|ICFS\s*#\d+|ZFS|RAID6|R740XD)\b|冷归档/i.test(cleaned)) {
+    return parseStorageVolumeDisplay(cleaned).fullLabel;
+  }
+  return cleaned;
 }
 
 function formatGpuModelMix(byModel) {
@@ -943,9 +1073,10 @@ export function createCostLedgerRenderer() {
       for (const item of storItems) {
         const gib = Number(item.usedGib) || 0;
         const sharePct = Math.min(100, Math.round((gib / totalGib) * 100));
+        const volDisp = parseStorageVolumeDisplay(item.label, item.mount);
         const vRow = el("div", "cost-detail-vol-item");
         const vTop = el("div", "cost-detail-vol-top");
-        vTop.appendChild(el("span", "cost-detail-vol-name", item.label || "存储目录"));
+        vTop.appendChild(el("span", "cost-detail-vol-name", volDisp.fullLabel || "存储目录"));
         vTop.appendChild(el("strong", "compute-mono", `${fmtStorageGib(gib)} (${sharePct}%)`));
         vRow.appendChild(vTop);
         const vBar = el("div", "cap-bar");
@@ -1711,7 +1842,10 @@ export function createCostLedgerRenderer() {
         u.topCommand || "",
         ...(u.activeHosts || []),
         ...gpuModels,
-        ...((u.storageBreakdown || []).map((b) => b.label || "")),
+        ...((u.storageBreakdown || []).flatMap((b) => {
+          const d = parseStorageVolumeDisplay(b.label, b.mount);
+          return [b.label || "", d.fullLabel, d.shortTitle, d.mountPath];
+        })),
       ];
       return hay.some((item) => String(item).toLowerCase().includes(q));
     });
@@ -2088,16 +2222,19 @@ export function createCostLedgerRenderer() {
           if (items.length > 0) {
             const pills = el("div", "compute-vol-pills");
             for (const item of items.slice(0, 3)) {
+              const disp = parseStorageVolumeDisplay(item.label, item.mount);
               const p = el("span", "compute-vol-pill");
-              p.title = `${item.label} · ${fmtStorageGib(item.usedGib)}`;
-              p.appendChild(el("span", "", compactVolumeLabel(item.label)));
+              const mountHint =
+                disp.mountPath && !disp.fullLabel.includes(disp.mountPath) ? ` (${disp.mountPath})` : "";
+              p.title = `${disp.fullLabel}${mountHint} · ${fmtStorageGib(item.usedGib)}`;
+              p.appendChild(el("span", "", disp.shortTitle));
               p.appendChild(el("strong", "", fmtStorageGib(item.usedGib)));
               pills.appendChild(p);
             }
             if (items.length > 3) {
               const rest = items.slice(3);
               const more = el("span", "compute-vol-pill is-more", `+${rest.length}`);
-              more.title = `点击展开查看其余 ${rest.length} 个目录：${rest.map((r) => `${compactVolumeLabel(r.label)} ${fmtStorageGib(r.usedGib)}`).join(" · ")}`;
+              more.title = `点击展开查看其余 ${rest.length} 个目录：${rest.map((r) => `${compactVolumeLabel(r.label, r.mount)} ${fmtStorageGib(r.usedGib)}`).join(" · ")}`;
               pills.appendChild(more);
             }
             tdStor.appendChild(pills);

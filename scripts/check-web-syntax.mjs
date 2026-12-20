@@ -133,6 +133,31 @@ assert.ok(costHtml.includes("opl-wb-topbar"), "web/cost.html must mount 48px .op
 assert.ok(tokensCss.includes("#0369a1") && tokensCss.includes("#38bdf8"), "Brand tokens must keep OPL Sky-Cobalt #0369a1/#38bdf8");
 assert.ok(wbCss.includes("--opl-topbar-workbench-h"), "Workbench CSS must preserve 48px workbench height token");
 
+const { compactVolumeLabel, parseStorageVolumeDisplay } = await import("../web/js/cost-ledger.js");
+
+const s1 = parseStorageVolumeDisplay("icfs1p AI 主工作池 (698.5 TiB · vendor-a)", "/pool/icfs1p");
+assert.equal(s1.fullLabel, "ICFS #1 AI区 (698.5 TiB)");
+assert.equal(s1.shortTitle, "ICFS #1 AI区");
+assert.equal(s1.mountPath, "/pool/icfs1p");
+
+const s2 = parseStorageVolumeDisplay("icfs2p 基因/ARGO 活跃池 (1.79 PiB)", "/pool/icfs2p");
+assert.equal(s2.fullLabel, "ICFS #2 基因区 (1.79 PiB)");
+assert.equal(compactVolumeLabel("icfs2p 基因/ARGO 活跃池 (1.79 PiB)"), "ICFS #2 基因区");
+
+const z1 = parseStorageVolumeDisplay("ZFS 冷归档库 #1 (node84 · 666T) [dg6:DEGRADED]", "stor-arch-z01");
+assert.equal(z1.fullLabel, "ZFS #1 冷归档区 (666 TiB)");
+assert.equal(z1.mountPath, "/pool/archive-z01");
+assert.equal(z1.healthTag, "dg6 降级维保");
+
+const r6 = parseStorageVolumeDisplay("Dell R740XD 冷归档组 (6×230T) (6/6台在线)", "/data");
+assert.equal(r6.fullLabel, "RAID6 历史归档组 (6×230 TiB)");
+assert.equal(r6.mountPath, "/pool/archive");
+assert.equal(r6.onlineTag, "6/6 台在线");
+
+const lv = parseStorageVolumeDisplay("ai-ppu-01:/bmcp_lvm_fs");
+assert.equal(lv.fullLabel, "本地盘 · ai-ppu-01 (/bmcp_lvm_fs)");
+assert.equal(lv.shortTitle, "本地盘 · ai-ppu-01");
+
 console.log(
   JSON.stringify({
     ok: true,

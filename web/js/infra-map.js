@@ -90,6 +90,7 @@ export function createInfraMapView() {
   const rootEl = document.getElementById("view-infra");
   let cfg = {};
   let enabled = false;
+  let mapLoaded = false;
   let mode = "racks"; // "racks" | "wiring"
   let rackScale = "proportional"; // "proportional" | "compact"
   let activePlane = "all";
@@ -99,17 +100,44 @@ export function createInfraMapView() {
   let telemetry = null;
   let alertsPayload = null;
   let alertNames = {};
+  let pendingFocus = null;
+  let dirtyWhileHidden = false;
+  let lastTelemSig = "";
 
+  const metaEntityIds = new Set();
   const entityMap = new Map(); // id -> { kind: "node" | "switch", item }
   const alertsByNode = new Map();
 
-  function hasData(infraCfg) {
+  function hasFullMapData(infraCfg) {
     if (!infraCfg || typeof infraCfg !== "object") return false;
     return Boolean(
       (Array.isArray(infraCfg.racks) && infraCfg.racks.length > 0) ||
         (Array.isArray(infraCfg.nodes) && infraCfg.nodes.length > 0) ||
         (Array.isArray(infraCfg.switches) && infraCfg.switches.length > 0),
     );
+  }
+
+  function hasData(infraCfg, infraMeta = null) {
+    return hasFullMapData(infraCfg) || Boolean(infraMeta && infraMeta.enabled);
+  }
+
+  function computeTelemetrySig(t, a) {
+    const tNodes = t?.nodes ? Object.entries(t.nodes) : [];
+    const nSig = tNodes
+      .map(([nid, rec]) => {
+        const ifSig = rec?.interfaces
+          ? Object.entries(rec.interfaces)
+              .map(([ifn, ir]) => `${ifn}:${ir.rx_bps ?? ""}:${ir.tx_bps ?? ""}:${ir.degraded ? 1 : 0}`)
+              .join(",")
+          : "";
+        return `${nid}:${rec?.up ?? ""}:${rec?.bmc_reachable ?? ""}:${rec?.bmc_health ?? ""}:${ifSig}`;
+      })
+      .join(";");
+    const aList = Array.isArray(a?.alerts) ? a.alerts : [];
+    const aSig = aList
+      .map((it) => `${it.alertname || ""}:${it.node || ""}:${it.acknowledged ? 1 : 0}:${it.silenced ? 1 : 0}`)
+      .join(",");
+    return `${t?.telemetry_ok ? 1 : 0}|${nSig}||${aSig}`;
   }
 
   function indexEntities() {
@@ -1594,9 +1622,17 @@ export function createInfraMapView() {
 
   function render() {
     if (!rootEl || !enabled) return;
-    rootEl.textContent = "";
-
     const container = el("div", "container infra-container");
+    if (!mapLoaded) {
+      const loadingCard = el("section", "compute-card");
+      loadingCard.appendChild(
+        el("div", "alert-empty", "正在按需加载五机柜物理立面与光纤接线拓扑…"),
+      );
+      container.appendChild(loadingCard);
+      rootEl.replaceChildren(container);
+      return;
+    }
+
     container.appendChild(renderSummaryStrip());
     container.appendChild(renderToolbar());
 
@@ -1611,13 +1647,25 @@ export function createInfraMapView() {
     workspace.appendChild(renderInspector());
 
     container.appendChild(workspace);
-    rootEl.appendChild(container);
+    rootEl.replaceChildren(container);
+    dirtyWhileHidden = false;
+    lastTelemSig = computeTelemetrySig(telemetry, alertsPayload);
   }
 
-  function configure(infraCfg = {}, isCapEnabled = true, customAlertNames = {}) {
+  function configure(infraCfg = {}, isCapEnabled = true, customAlertNames = {}, infraMeta = null) {
     cfg = infraCfg || {};
     alertNames = customAlertNames && typeof customAlertNames === "object" ? { ...customAlertNames } : {};
-    enabled = Boolean(isCapEnabled && hasData(cfg));
+    metaEntityIds.clear();
+    if (Array.isArray(infraMeta?.entityIds)) {
+      for (const id of infraMeta.entityIds) {
+        if (id) metaEntityIds.add(String(id));
+      }
+    }
+    mapLoaded = hasFullMapData(cfg);
+    enabled = Boolean(isCapEnabled && (mapLoaded || (infraMeta && infraMeta.enabled)));
+    pendingFocus = null;
+    dirtyWhileHidden = false;
+    lastTelemSig = "";
     if (!enabled) {
       if (rootEl) rootEl.textContent = "";
       return;
@@ -1625,8 +1673,31 @@ export function createInfraMapView() {
     if (cfg.defaultMode === "wiring" || cfg.defaultMode === "racks") {
       mode = cfg.defaultMode;
     }
+    if (mapLoaded) {
+      indexEntities();
+      render();
+    }
+  }
+
+  function hydrateMapData(fullInfraCfg) {
+    if (!enabled) return false;
+    cfg = fullInfraCfg && typeof fullInfraCfg === "object" ? fullInfraCfg : {};
+    mapLoaded = hasFullMapData(cfg);
+    if (!mapLoaded) return false;
+    if (!pendingFocus && (cfg.defaultMode === "wiring" || cfg.defaultMode === "racks")) {
+      mode = cfg.defaultMode;
+    }
     indexEntities();
-    render();
+    if (pendingFocus) {
+      const pf = pendingFocus;
+      pendingFocus = null;
+      selectEntity(pf.id, pf.targetMode);
+    } else if (rootEl && !rootEl.hidden) {
+      render();
+    } else {
+      dirtyWhileHidden = true;
+    }
+    return true;
   }
 
   function updateTelemetry(nextTelemetry, nextAlerts) {
@@ -1636,16 +1707,50 @@ export function createInfraMapView() {
       alertsPayload = nextAlerts;
       rebuildAlertsIndex();
     }
-    if (rootEl && !rootEl.hidden) {
+    if (!mapLoaded) return;
+    const nextSig = computeTelemetrySig(telemetry, alertsPayload);
+    if (rootEl && rootEl.hidden) {
+      if (nextSig !== lastTelemSig) {
+        dirtyWhileHidden = true;
+      }
+      return;
+    }
+    if (lastTelemSig && nextSig === lastTelemSig) {
+      return;
+    }
+    render();
+  }
+
+  function notifyShown() {
+    if (!enabled || !rootEl || rootEl.hidden) return;
+    if (!mapLoaded) {
+      render();
+      return;
+    }
+    const curSig = computeTelemetrySig(telemetry, alertsPayload);
+    if (dirtyWhileHidden || !lastTelemSig || curSig !== lastTelemSig || !rootEl.querySelector(".infra-workspace")) {
       render();
     }
   }
 
   return {
     configure,
+    hydrateMapData,
     updateTelemetry,
-    focusEntity: (id, targetMode = "racks") => selectEntity(id, targetMode),
-    hasEntity: (id) => entityMap.has(id),
+    notifyShown,
+    needsMapLoad: () => Boolean(enabled && !mapLoaded),
+    focusEntity: (id, targetMode = "racks") => {
+      if (!mapLoaded) {
+        pendingFocus = { id, targetMode };
+        if (targetMode === "racks" || targetMode === "wiring") {
+          mode = targetMode;
+        }
+        render();
+        return;
+      }
+      selectEntity(id, targetMode);
+    },
+    hasEntity: (id) => (mapLoaded ? entityMap.has(id) : metaEntityIds.has(id)),
     hasData,
     isEnabled: () => enabled,
   };

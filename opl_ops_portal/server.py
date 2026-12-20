@@ -189,9 +189,17 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 is_admin = True
             return {"authenticated": bool(raw_user), "isAdmin": is_admin, "username": raw_user}
 
-        def _resolve_viewer_and_config(self, slim_cost: bool = False) -> tuple[Dict[str, Any], Dict[str, Any]]:
+        def _resolve_viewer_and_config(
+            self,
+            slim_cost: bool = False,
+            slim_index: bool = False,
+        ) -> tuple[Dict[str, Any], Dict[str, Any]]:
             viewer = self._resolve_viewer()
-            client_cfg = collector.get_client_config(is_admin=viewer["isAdmin"], slim_cost=slim_cost)
+            client_cfg = collector.get_client_config(
+                is_admin=viewer["isAdmin"],
+                slim_cost=slim_cost,
+                slim_index=slim_index,
+            )
             return viewer, client_cfg
 
         def _serve_static(self, rel_path: str, send_body: bool = True) -> None:
@@ -274,7 +282,9 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             page_title: Optional[str] = None,
             send_body: bool = True,
             slim_cost: bool = False,
+            slim_index: bool = False,
             extra_boot_js: str = "",
+            viewer_override: Optional[Dict[str, Any]] = None,
         ) -> None:
             html_file = (resolved_web_root / filename).resolve()
             try:
@@ -286,7 +296,18 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=send_body)
                 return
             html = self._read_html_template(html_file)
-            viewer, client_cfg = self._resolve_viewer_and_config(slim_cost=slim_cost)
+            if viewer_override is not None:
+                viewer = viewer_override
+                client_cfg = collector.get_client_config(
+                    is_admin=viewer["isAdmin"],
+                    slim_cost=slim_cost,
+                    slim_index=slim_index,
+                )
+            else:
+                viewer, client_cfg = self._resolve_viewer_and_config(
+                    slim_cost=slim_cost,
+                    slim_index=slim_index,
+                )
             brand_cfg = client_cfg.get("brand") or {}
             icon_tags = []
 
@@ -334,7 +355,20 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             )
 
         def _serve_index(self, send_body: bool = True) -> None:
-            self._serve_html_page("index.html", send_body=send_body)
+            viewer = self._resolve_viewer()
+            extra_js = ""
+            if collector.compute_status_enabled:
+                comp_bundle = collector.get_compute_live_bundle(is_admin=viewer["isAdmin"])
+                safe_initial = comp_bundle["json_str"].replace("</", "<\\/")
+                safe_etag = json.dumps(comp_bundle["etag"])
+                extra_js = f"window.__OPL_COMPUTE_INITIAL__={safe_initial};window.__OPL_COMPUTE_ETAG__={safe_etag};"
+            self._serve_html_page(
+                "index.html",
+                send_body=send_body,
+                slim_index=True,
+                extra_boot_js=extra_js,
+                viewer_override=viewer,
+            )
 
         def _serve_cost(self, send_body: bool = True) -> None:
             cost_cfg = collector.portal_config.get("costLedger") or {}
@@ -350,7 +384,16 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 send_body=send_body,
                 slim_cost=True,
                 extra_boot_js=extra_js,
+                viewer_override=viewer,
             )
+
+        @staticmethod
+        def _is_slim_query(query_str: str) -> bool:
+            if not query_str:
+                return False
+            qs = urllib.parse.parse_qs(query_str)
+            val = (qs.get("slim") or [""])[0].strip().lower()
+            return val in ("1", "true", "yes")
 
         def do_HEAD(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
@@ -385,11 +428,30 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_json(200, collector.get_public_overview(), send_body=False)
                 return
 
+            if raw_path == "/api/summary" or raw_path.endswith("/api/summary"):
+                self._send_bundle(collector.get_summary_bundle(), send_body=False)
+                return
+
+            if raw_path == "/api/alerts" or raw_path.endswith("/api/alerts"):
+                self._send_bundle(collector.get_alerts_bundle(), send_body=False)
+                return
+
+            if raw_path == "/api/infra-map" or raw_path.endswith("/api/infra-map"):
+                if not collector.infra_map_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                viewer = self._resolve_viewer()
+                if not collector.can_access_infra_map(is_admin=viewer["isAdmin"]):
+                    self._send_bytes(403, "text/plain; charset=utf-8", b"Forbidden\n", send_body=False)
+                    return
+                self._send_bundle(collector.get_infra_map_bundle(), send_body=False)
+                return
+
             if raw_path == "/api/infra" or raw_path.endswith("/api/infra"):
                 if not collector.infra_map_enabled:
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
                     return
-                self._send_json(200, collector.get_infra_telemetry(), send_body=False)
+                self._send_bundle(collector.get_infra_telemetry_bundle(), send_body=False)
                 return
 
             if raw_path == "/api/cost-ledger" or raw_path.endswith("/api/cost-ledger"):
@@ -405,7 +467,12 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
                     return
                 viewer = self._resolve_viewer()
-                self._send_bundle(collector.get_compute_status_bundle(is_admin=viewer["isAdmin"]), send_body=False)
+                bundle = (
+                    collector.get_compute_live_bundle(is_admin=viewer["isAdmin"])
+                    if self._is_slim_query(parsed.query)
+                    else collector.get_compute_status_bundle(is_admin=viewer["isAdmin"])
+                )
+                self._send_bundle(bundle, send_body=False)
                 return
 
             idx_web = raw_path.find("/web/")
@@ -464,18 +531,29 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 return
 
             if raw_path == "/api/summary" or raw_path.endswith("/api/summary"):
-                self._send_json(200, collector.get_summary())
+                self._send_bundle(collector.get_summary_bundle())
                 return
 
             if raw_path == "/api/alerts" or raw_path.endswith("/api/alerts"):
-                self._send_json(200, collector.get_alerts())
+                self._send_bundle(collector.get_alerts_bundle())
+                return
+
+            if raw_path == "/api/infra-map" or raw_path.endswith("/api/infra-map"):
+                if not collector.infra_map_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                viewer = self._resolve_viewer()
+                if not collector.can_access_infra_map(is_admin=viewer["isAdmin"]):
+                    self._send_bytes(403, "text/plain; charset=utf-8", b"Forbidden\n")
+                    return
+                self._send_bundle(collector.get_infra_map_bundle())
                 return
 
             if raw_path == "/api/infra" or raw_path.endswith("/api/infra"):
                 if not collector.infra_map_enabled:
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
                     return
-                self._send_json(200, collector.get_infra_telemetry())
+                self._send_bundle(collector.get_infra_telemetry_bundle())
                 return
 
             if raw_path == "/api/cost-ledger" or raw_path.endswith("/api/cost-ledger"):
@@ -491,7 +569,12 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
                     return
                 viewer = self._resolve_viewer()
-                self._send_bundle(collector.get_compute_status_bundle(is_admin=viewer["isAdmin"]))
+                bundle = (
+                    collector.get_compute_live_bundle(is_admin=viewer["isAdmin"])
+                    if self._is_slim_query(parsed.query)
+                    else collector.get_compute_status_bundle(is_admin=viewer["isAdmin"])
+                )
+                self._send_bundle(bundle)
                 return
 
             idx_web = raw_path.find("/web/")

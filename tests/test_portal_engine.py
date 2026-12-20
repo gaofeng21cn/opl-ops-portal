@@ -1540,6 +1540,254 @@ class PortalEngineTests(unittest.TestCase):
                 srv.server_close()
                 col.close()
 
+    def test_index_ssr_compute_slim_infra_map_and_conditional_etags(self) -> None:
+        import datetime
+        import gzip
+        import http.client
+        import tempfile
+        from pathlib import Path
+
+        now_iso = (
+            datetime.datetime.now(datetime.timezone.utc)
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+        sample_snapshot = {
+            "collectorHost": "ctrl-mgt-01",
+            "collectedAt": now_iso,
+            "localNodes": [
+                {
+                    "id": "svc-slurm-ha",
+                    "name": "Slurm Scheduler HA",
+                    "category": "service",
+                    "ip": "198.51.100.86",
+                    "ok": True,
+                    "state": "operational",
+                    "summary": "Idle 1280/1824 cores",
+                    "metrics": {"角色": "统一作业调度"},
+                }
+            ],
+            "pveHosts": [
+                {
+                    "id": "gpu-node-01",
+                    "nodeId": "gpu-node-01",
+                    "hostName": "gpu-node-01",
+                    "nodeMode": "interactive",
+                    "sshCommand": "ssh 198.51.100.9",
+                    "ip": "198.51.100.9",
+                    "ok": True,
+                    "state": "operational",
+                    "cpuCoresTotal": 128,
+                    "cpuPct": 15.0,
+                    "memAvailMib": 524288,
+                    "memTotalMib": 1048576,
+                    "gpus": [
+                        {
+                            "index": 0,
+                            "name": "A100-40GB",
+                            "vendor": "nvidia",
+                            "utilPct": 82.0,
+                            "vramUsedMib": 32768,
+                            "vramTotalMib": 40960,
+                            "owners": ["爱丽丝·alice (32.0G)"],
+                        }
+                    ],
+                }
+            ],
+            "storageVolumes": [
+                {
+                    "id": "vol-icfs-1",
+                    "mount": "/pool/icfs1p",
+                    "label": "ICFS #1 AI区 (698.5 TiB)",
+                    "usedGib": 172000.0,
+                    "totalGib": 715291.3,
+                    "usedPct": 24.0,
+                    "sharedKey": "icfs1p",
+                    "poolRole": "ai_primary",
+                }
+            ],
+            "userResources": [
+                {
+                    "user": "爱丽丝",
+                    "userId": "alice",
+                    "displayName": "爱丽丝",
+                    "cpuCoresUsed": 16.0,
+                    "memUsedGib": 64.0,
+                    "aiCardCount": 1,
+                    "aiVramUsedGib": 32.0,
+                    "storageUsedGib": 2048.0,
+                    "procCount": 2,
+                    "activeHosts": ["gpu-node-01"],
+                    "topCommand": "python3",
+                    "storageQuota": {"quotaGib": 5120.0, "usedGib": 2048.0, "usedPct": 40.0},
+                    "storageBreakdown": [{"label": "ICFS #1 AI区 (698.5 TiB)", "usedGib": 2048.0}],
+                    "billing": {"7d": {"totalYuan": 612.0}},
+                }
+            ],
+            "cloudCost": {
+                "currency": "CNY",
+                "currencySymbol": "¥",
+                "defaultWindow": "7d",
+                "windows": {"7d": {"summary": {"personalTotalYuan": 612.0}}},
+            },
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            snap_file = Path(td) / "compute-status.json"
+            snap_file.write_text(json.dumps(sample_snapshot), encoding="utf-8")
+
+            portal_cfg = validate_portal_config(
+                {
+                    "adminUsers": ["pi-admin"],
+                    "brand": {"parentName": "OPL", "productName": "Ops Console", "homeView": "compute"},
+                    "providers": {
+                        "prometheus": {"enabled": False},
+                        "alertmanager": {"enabled": False},
+                        "computeStatus": {"enabled": True, "filePath": str(snap_file)},
+                    },
+                    "computeStatus": {"hideIpForViewers": True},
+                    "infraMap": {
+                        "racks": [{"id": "R-01", "name": "HeavyRackDefinition", "totalU": 42}],
+                        "switches": [{"id": "sw-01", "name": "sw-01", "rackId": "R-01", "uStart": 42, "uEnd": 42}],
+                        "nodes": [
+                            {"id": "gpu-node-01", "name": "gpu-node-01", "rackId": "R-01", "uStart": 1, "uEnd": 4}
+                        ],
+                    },
+                    "views": [
+                        {"id": "compute", "navLabel": "Compute", "kind": "compute-status"},
+                        {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                        {"id": "infra", "navLabel": "Infra", "kind": "infra-map", "adminOnly": True},
+                    ],
+                }
+            )
+            srv, col = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=portal_cfg,
+                capabilities={"computeStatus": True, "infraMap": True, "snapshotCacheTtlSec": 10.0},
+            )
+            t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+            t_srv.start()
+            port = srv.server_address[1]
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                try:
+                    # 1. Admin GET / embeds __OPL_COMPUTE_INITIAL__ + infraMapMeta (without full infraMap racks)
+                    conn.request(
+                        "GET",
+                        "/",
+                        headers={"Accept-Encoding": "gzip", "X-Forwarded-User": "pi-admin"},
+                    )
+                    r_idx = conn.getresponse()
+                    idx_gz = r_idx.read()
+                    self.assertEqual(r_idx.status, 200)
+                    self.assertEqual(r_idx.getheader("Content-Encoding"), "gzip")
+                    idx_html = gzip.decompress(idx_gz).decode("utf-8")
+                    self.assertIn("window.__OPL_COMPUTE_INITIAL__=", idx_html)
+                    self.assertIn("window.__OPL_COMPUTE_ETAG__=", idx_html)
+                    self.assertIn('"infraMapMeta"', idx_html)
+                    self.assertIn('"gpu-node-01"', idx_html)
+                    self.assertNotIn("HeavyRackDefinition", idx_html)
+                    self.assertNotIn('"cloudCost"', idx_html)
+
+                    # 2. Non-admin viewer GET / redacts IPs inside __OPL_COMPUTE_INITIAL__ and omits infraMapMeta
+                    conn.request(
+                        "GET",
+                        "/",
+                        headers={"Accept-Encoding": "gzip", "X-Forwarded-User": "student-a"},
+                    )
+                    r_v_idx = conn.getresponse()
+                    v_html = gzip.decompress(r_v_idx.read()).decode("utf-8")
+                    self.assertNotIn("198.51.100.9", v_html)
+                    self.assertNotIn("198.51.100.86", v_html)
+                    self.assertNotIn('"infraMapMeta"', v_html)
+
+                    # 3. /api/infra-map enforces RBAC for adminOnly infra view and supports ETag/304
+                    conn.request("GET", "/api/infra-map", headers={"X-Forwarded-User": "student-a"})
+                    r_im_403 = conn.getresponse()
+                    r_im_403.read()
+                    self.assertEqual(r_im_403.status, 403)
+
+                    conn.request(
+                        "GET",
+                        "/api/infra-map",
+                        headers={"Accept-Encoding": "gzip", "X-Forwarded-User": "pi-admin"},
+                    )
+                    r_im = conn.getresponse()
+                    im_gz = r_im.read()
+                    self.assertEqual(r_im.status, 200)
+                    im_etag = r_im.getheader("ETag")
+                    self.assertTrue(im_etag)
+                    im_payload = json.loads(gzip.decompress(im_gz).decode("utf-8"))
+                    self.assertEqual(im_payload["infraMap"]["racks"][0]["name"], "HeavyRackDefinition")
+
+                    conn.request(
+                        "GET",
+                        "/api/infra-map",
+                        headers={"If-None-Match": im_etag, "X-Forwarded-User": "pi-admin"},
+                    )
+                    r_im_304 = conn.getresponse()
+                    self.assertEqual(r_im_304.read(), b"")
+                    self.assertEqual(r_im_304.status, 304)
+
+                    # 4. /api/compute-status?slim=1 strips cloudCost & billing and supports ETag/304
+                    conn.request(
+                        "GET",
+                        "/ops-portal/api/compute-status?slim=1",
+                        headers={"Accept-Encoding": "gzip", "X-Forwarded-User": "student-a"},
+                    )
+                    r_cs = conn.getresponse()
+                    cs_gz = r_cs.read()
+                    self.assertEqual(r_cs.status, 200)
+                    self.assertEqual(r_cs.getheader("Content-Encoding"), "gzip")
+                    cs_etag = r_cs.getheader("ETag")
+                    self.assertTrue(cs_etag)
+                    cs_payload = json.loads(gzip.decompress(cs_gz).decode("utf-8"))
+                    self.assertNotIn("cloudCost", cs_payload["snapshot"])
+                    u0 = cs_payload["snapshot"]["userResources"][0]
+                    self.assertNotIn("billing", u0)
+                    self.assertNotIn("storageBreakdown", u0)
+                    self.assertNotIn("storageQuota", u0)
+                    self.assertEqual(u0["storageUsedGib"], 2048.0)
+                    self.assertEqual(cs_payload["snapshot"]["pveHosts"][0]["ip"], "已隐藏")
+
+                    conn.request(
+                        "GET",
+                        "/ops-portal/api/compute-status?slim=1",
+                        headers={"If-None-Match": cs_etag, "X-Forwarded-User": "student-a"},
+                    )
+                    r_cs_304 = conn.getresponse()
+                    self.assertEqual(r_cs_304.read(), b"")
+                    self.assertEqual(r_cs_304.status, 304)
+
+                    # Unparameterized /api/compute-status stays backward-compatible with cloudCost intact
+                    conn.request("GET", "/api/compute-status", headers={"X-Forwarded-User": "pi-admin"})
+                    r_cs_full = conn.getresponse()
+                    cs_full = json.loads(r_cs_full.read().decode("utf-8"))
+                    self.assertIn("cloudCost", cs_full["snapshot"])
+
+                    # 5. /api/summary, /api/alerts, and /api/infra support ETag + 304 Not Modified
+                    for ep in ("/api/summary", "/api/alerts", "/api/infra"):
+                        conn.request("GET", ep, headers={"Accept-Encoding": "gzip"})
+                        r_ep = conn.getresponse()
+                        ep_body = r_ep.read()
+                        self.assertEqual(r_ep.status, 200)
+                        ep_etag = r_ep.getheader("ETag")
+                        self.assertTrue(ep_etag, f"Missing ETag on {ep}")
+                        self.assertTrue(len(ep_body) > 0)
+
+                        conn.request("GET", ep, headers={"If-None-Match": ep_etag})
+                        r_ep_304 = conn.getresponse()
+                        self.assertEqual(r_ep_304.read(), b"")
+                        self.assertEqual(r_ep_304.status, 304)
+                finally:
+                    conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                col.close()
+
 
 if __name__ == "__main__":
     unittest.main()
