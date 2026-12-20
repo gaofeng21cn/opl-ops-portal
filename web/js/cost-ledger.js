@@ -8,6 +8,7 @@ const COST_WINDOW_LABELS = {
 const SORT_COL_LABELS = {
   user: "成员姓名",
   cost: "云计算成本",
+  token: "大模型 Token",
   ai: "加速卡与显存",
   cpu: "CPU 与内存",
   storage: "存储占盘",
@@ -49,6 +50,23 @@ export function fmtYuan(val, symbol = "¥") {
   if (num >= 100) return `${symbol}${num.toFixed(0)}`;
   if (num > 0 && num < 0.01) return `${symbol}0.01`;
   return `${symbol}${num.toFixed(2)}`;
+}
+
+export function fmtUsd(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return "--";
+  if (num >= 1000) return `$${Math.round(num).toLocaleString("en-US")}`;
+  if (num >= 100) return `$${num.toFixed(0)}`;
+  if (num > 0 && num < 0.01) return "$0.01";
+  return `$${num.toFixed(2)}`;
+}
+
+export function fmtCompactCount(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return "0";
+  if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
+  if (num >= 1000) return `${(num / 1000).toFixed(num >= 10000 ? 0 : 1)}k`;
+  return Math.round(num).toLocaleString("en-US");
 }
 
 export function fmtWindowLabel(winKey) {
@@ -113,7 +131,7 @@ function csvEscapeCell(val, protectFormula = false) {
   return s;
 }
 
-function downloadLedgerCsv(rows, activeWinKey, getBilling, sym) {
+function downloadLedgerCsv(rows, activeWinKey, getBilling, sym, hasTokenCost) {
   const winLbl = fmtWindowLabel(activeWinKey);
   const headers = [
     "成员姓名",
@@ -125,6 +143,7 @@ function downloadLedgerCsv(rows, activeWinKey, getBilling, sym) {
     `加速卡成本(${sym})`,
     `CPU成本(${sym})`,
     `存储成本(${sym})`,
+    ...(hasTokenCost ? [`大模型Token成本(${sym})`, "大模型Token计费(USD)", "大模型调用次数"] : []),
     "当前占盘(GiB)",
     `当前占盘月折算(${sym}/月)`,
     "共享池配额上限(GiB)",
@@ -152,6 +171,13 @@ function downloadLedgerCsv(rows, activeWinKey, getBilling, sym) {
       (Number(ub.gpuYuan) || 0).toFixed(2),
       (Number(ub.cpuYuan) || 0).toFixed(2),
       (Number(ub.storageYuan) || 0).toFixed(2),
+      ...(hasTokenCost
+        ? [
+            (Number(ub.tokenYuan) || 0).toFixed(2),
+            (Number(ub.tokenUsd) || 0).toFixed(4),
+            Number(ub.tokenRequests) || 0,
+          ]
+        : []),
       u.storageUsedGib ?? 0,
       (Number(ub.storageMonthlyYuan) || 0).toFixed(2),
       sq?.quotaGib ?? "",
@@ -237,7 +263,27 @@ export function createCostLedgerRenderer() {
       return activeWin?.byUser?.[uid] || null;
     };
 
-    const effectiveSortBy = !hasCost && userSortBy === "cost" ? "ai" : userSortBy;
+    const hasTokenCost = Boolean(
+      hasCost &&
+        ((Number(activeWin?.summary?.tokenYuan) || 0) > 0 ||
+          (Number(activeWin?.summary?.tokenRequests) || 0) > 0 ||
+          users.some((u) => {
+            const b = getBilling(u);
+            return (
+              (Number(b?.tokenYuan) || 0) > 0 ||
+              (Number(b?.tokenRequests) || 0) > 0 ||
+              b?.tokenLinked === true
+            );
+          })),
+    );
+
+    const effectiveSortBy = !hasCost && userSortBy === "cost"
+      ? "ai"
+      : !hasTokenCost && userSortBy === "token"
+        ? hasCost
+          ? "cost"
+          : "ai"
+        : userSortBy;
     const classifyTierBucket = (u) => {
       const p = getUserDisplayParts(u);
       if (p.tier === "collab_trusted" || p.roleTag === "联合课题") return "collab_trusted";
@@ -337,7 +383,7 @@ export function createCostLedgerRenderer() {
       exportBtn.type = "button";
       exportBtn.title = "导出当前统计周期与筛选条件的账单明细（CSV）";
       exportBtn.addEventListener("click", () => {
-        downloadLedgerCsv(exportTargetRows, activeWinKey, getBilling, sym);
+        downloadLedgerCsv(exportTargetRows, activeWinKey, getBilling, sym, hasTokenCost);
         sortAnnouncement = `已导出 ${exportTargetRows.length} 位成员的${fmtWindowLabel(activeWinKey)}账单 CSV`;
         const liveEl = sec.querySelector("[data-ledger-live-status]");
         if (liveEl) liveEl.textContent = sortAnnouncement;
@@ -394,9 +440,16 @@ export function createCostLedgerRenderer() {
         myTop.appendChild(el("div", "compute-my-advice", advice));
         myCard.appendChild(myTop);
 
+        const myTok = Number(mb.tokenYuan) || 0;
         const myStats = el("div", "compute-my-stats");
         myStats.appendChild(
-          el("span", "", `本期总成本 ${fmtYuan(myTot, sym)}（算力 ${fmtYuan(myComp, sym)} · 存储 ${fmtYuan(myStor, sym)}）`),
+          el(
+            "span",
+            "",
+            hasTokenCost
+              ? `本期总成本 ${fmtYuan(myTot, sym)}（算力 ${fmtYuan(myComp, sym)} · 存储 ${fmtYuan(myStor, sym)} · Token ${fmtYuan(myTok, sym)}）`
+              : `本期总成本 ${fmtYuan(myTot, sym)}（算力 ${fmtYuan(myComp, sym)} · 存储 ${fmtYuan(myStor, sym)}）`,
+          ),
         );
         const storCapStr =
           sq && Number(sq.quotaGib) > 0
@@ -425,7 +478,9 @@ export function createCostLedgerRenderer() {
         el(
           "div",
           "compute-cost-kpi-sub",
-          `算力 ${fmtYuan(compCost, sym)}（GPU ${fmtYuan(sum.gpuYuan || 0, sym)} · CPU ${fmtYuan(sum.cpuYuan || 0, sym)}）· 存储 ${fmtYuan(sum.storageYuan || 0, sym)}`,
+          hasTokenCost
+            ? `算力 ${fmtYuan(compCost, sym)}（GPU ${fmtYuan(sum.gpuYuan || 0, sym)} · CPU ${fmtYuan(sum.cpuYuan || 0, sym)}）· 存储 ${fmtYuan(sum.storageYuan || 0, sym)} · Token ${fmtYuan(sum.tokenYuan || 0, sym)}`
+            : `算力 ${fmtYuan(compCost, sym)}（GPU ${fmtYuan(sum.gpuYuan || 0, sym)} · CPU ${fmtYuan(sum.cpuYuan || 0, sym)}）· 存储 ${fmtYuan(sum.storageYuan || 0, sym)}`,
         ),
       );
       strip.appendChild(k1);
@@ -608,6 +663,13 @@ export function createCostLedgerRenderer() {
           (Number(ba?.storageMonthlyYuan) || 0) - (Number(bb?.storageMonthlyYuan) || 0) ||
           (a.aiVramUsedGib || 0) - (b.aiVramUsedGib || 0) ||
           (a.storageUsedGib ?? 0) - (b.storageUsedGib ?? 0);
+      } else if (effectiveSortBy === "token") {
+        const ba = getBilling(a);
+        const bb = getBilling(b);
+        cmp =
+          (Number(ba?.tokenYuan) || 0) - (Number(bb?.tokenYuan) || 0) ||
+          (Number(ba?.tokenRequests) || 0) - (Number(bb?.tokenRequests) || 0) ||
+          (Number(ba?.totalYuan) || 0) - (Number(bb?.totalYuan) || 0);
       } else if (effectiveSortBy === "cpu") {
         cmp =
           (a.cpuCoresUsed || 0) - (b.cpuCoresUsed || 0) ||
@@ -632,6 +694,9 @@ export function createCostLedgerRenderer() {
 
     const maxCost = hasCost
       ? Math.max(1, ...users.map((u) => Number(getBilling(u)?.totalYuan) || 0))
+      : 1;
+    const maxToken = hasTokenCost
+      ? Math.max(1, ...users.map((u) => Number(getBilling(u)?.tokenYuan) || 0))
       : 1;
     const maxVram = Math.max(1, ...users.map((u) => Number(u.aiVramUsedGib) || 0));
     const maxCpu = Math.max(1, ...users.map((u) => Number(u.cpuCoresUsed) || 0));
@@ -663,6 +728,7 @@ export function createCostLedgerRenderer() {
     const colDefs = [
       { id: "user", label: "成员（姓名 / ID）", sortable: true },
       ...(hasCost ? [{ id: "cost", label: `${fmtWindowLabel(activeWinKey)}云计算成本`, sortable: true }] : []),
+      ...(hasTokenCost ? [{ id: "token", label: `${fmtWindowLabel(activeWinKey)}大模型 Token`, sortable: true }] : []),
       { id: "ai", label: "加速卡与显存", sortable: true },
       { id: "cpu", label: "CPU 与内存", sortable: true },
       { id: "storage", label: hasCost ? "存储占盘（与月折算）" : "存储空间占用（分卷明细）", sortable: true },
@@ -782,11 +848,18 @@ export function createCostLedgerRenderer() {
           const totY = Number(ub?.totalYuan) || 0;
           const compY = (Number(ub?.cpuYuan) || 0) + (Number(ub?.gpuYuan) || 0);
           const storY = Number(ub?.storageYuan) || 0;
+          const tokY = Number(ub?.tokenYuan) || 0;
           const wasteY = Number(ub?.idleGpuWasteYuan) || 0;
           if (totY > 0 || (Number(ub?.storageMonthlyYuan) || 0) > 0) {
             tdCost.appendChild(el("div", "compute-cost-main", fmtYuan(totY, sym)));
             tdCost.appendChild(
-              el("div", "compute-cost-split", `算 ${fmtYuan(compY, sym)} · 存 ${fmtYuan(storY, sym)}`),
+              el(
+                "div",
+                "compute-cost-split",
+                hasTokenCost
+                  ? `算 ${fmtYuan(compY, sym)} · 存 ${fmtYuan(storY, sym)} · Token ${fmtYuan(tokY, sym)}`
+                  : `算 ${fmtYuan(compY, sym)} · 存 ${fmtYuan(storY, sym)}`,
+              ),
             );
             if (wasteY >= 10) {
               const wp = el("span", "compute-waste-pill", `低算占卡 ${fmtYuan(wasteY, sym)}`);
@@ -802,6 +875,37 @@ export function createCostLedgerRenderer() {
             tdCost.appendChild(el("span", "compute-muted", `${sym}0.00`));
           }
           trEl.appendChild(tdCost);
+        }
+
+        // Col 2.5 (when hasTokenCost): LLM Token usage & billed cost
+        if (hasTokenCost) {
+          const tdTok = el("td", "compute-td-metric compute-td-token compute-mono");
+          const tokY = Number(ub?.tokenYuan) || 0;
+          const tokUsd = Number(ub?.tokenUsd) || 0;
+          const tokReqs = Number(ub?.tokenRequests) || 0;
+          const tokLinked = Boolean(ub?.tokenLinked);
+          if (tokY > 0 || tokReqs > 0) {
+            tdTok.appendChild(el("div", "compute-cost-main", fmtYuan(tokY, sym)));
+            const tokSub =
+              tokUsd > 0
+                ? `${fmtUsd(tokUsd)} · ${fmtCompactCount(tokReqs)} 次`
+                : `${fmtCompactCount(tokReqs)} 次调用`;
+            tdTok.appendChild(el("div", "compute-cost-split", tokSub));
+            const tb = el("div", "cap-bar compute-mini-bar");
+            const tf = el("div", "cap-fill");
+            tf.style.width = `${Math.max(4, Math.min(100, Math.round((tokY / maxToken) * 100)))}%`;
+            tb.appendChild(tf);
+            tdTok.appendChild(tb);
+          } else if (tokLinked) {
+            const zeroTok = el("span", "compute-muted", `${sym}0.00`);
+            zeroTok.title = "已关联大模型账号，本周期无调用";
+            tdTok.appendChild(zeroTok);
+          } else {
+            const unlinked = el("span", "compute-muted", "—");
+            unlinked.title = "未关联大模型账号";
+            tdTok.appendChild(unlinked);
+          }
+          trEl.appendChild(tdTok);
         }
 
         // Col 3: AI & VRAM
@@ -907,7 +1011,9 @@ export function createCostLedgerRenderer() {
           }
           td5.appendChild(hw);
         } else {
-          td5.appendChild(el("span", "badge badge-neutral", hasCost && jobsCnt > 0 ? "本周期跑过作业" : "算力空闲 · 仅占存储"));
+          const tokReqs = Number(ub?.tokenRequests) || 0;
+          const idleLabel = hasCost && jobsCnt > 0 ? "本周期跑过作业" : hasTokenCost && tokReqs > 0 ? "本周期使用大模型" : "算力空闲 · 仅占存储";
+          td5.appendChild(el("span", "badge badge-neutral", idleLabel));
         }
         trEl.appendChild(td5);
 

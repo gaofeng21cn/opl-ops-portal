@@ -3046,7 +3046,10 @@ a:focus-visible {
   color: var(--opl-ink-muted);
 }
 .compute-td-cost {
-  min-inline-size: 132px;
+  min-inline-size: 152px;
+}
+.compute-td-token {
+  min-inline-size: 126px;
 }
 .compute-cost-main {
   font-size: 0.88rem;
