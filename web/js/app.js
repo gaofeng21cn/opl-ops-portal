@@ -489,6 +489,7 @@ async function boot() {
     portalConfig.alerts?.alertNames || {},
     portalConfig.infraMapMeta || null,
   );
+  computeView.setViewer(payload.viewer || null);
   computeView.configure(portalConfig.computeStatus || {}, capabilities.computeStatus !== false, hasComputeView);
 
   const initialCompute =

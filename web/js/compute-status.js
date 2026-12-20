@@ -53,6 +53,48 @@ function stateDotTone(state) {
   return "";
 }
 
+function normalizeUserKey(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (!s) return "";
+  return s.split("@")[0].trim();
+}
+
+function parseNodeSlurmInfo(rawSlurm) {
+  const s = String(rawSlurm || "").trim();
+  if (!s) return { raw: "", allocCores: null, totalCores: null, state: "", isDrained: false };
+  const allocMatch = s.match(/已分配\s*(\d+)\s*\/\s*(\d+)\s*核/);
+  const stateMatch = s.match(/\(([a-zA-Z0-9_-]+)\)\s*$/);
+  const state = stateMatch ? stateMatch[1].toLowerCase() : "";
+  return {
+    raw: s,
+    allocCores: allocMatch ? Number(allocMatch[1]) : null,
+    totalCores: allocMatch ? Number(allocMatch[2]) : null,
+    state,
+    isDrained: state.includes("drain") || state.includes("down"),
+  };
+}
+
+function parseSlurmQueueOverview(services) {
+  if (!Array.isArray(services)) return null;
+  for (const svc of services) {
+    const hay = `${svc?.id || ""} ${svc?.name || ""} ${svc?.summary || ""}`;
+    if (!/slurm/i.test(hay)) continue;
+    const summary = String(svc?.summary || "");
+    const coresM = summary.match(/空闲\s*(\d+)\s*\/\s*(\d+)\s*核/);
+    const jobsM = summary.match(/运行\s*(\d+)\s*\/\s*排队\s*(\d+)/);
+    if (coresM || jobsM) {
+      return {
+        freeCores: coresM ? Number(coresM[1]) : null,
+        totalCores: coresM ? Number(coresM[2]) : null,
+        runningJobs: jobsM ? Number(jobsM[1]) : null,
+        pendingJobs: jobsM ? Number(jobsM[2]) : null,
+        state: svc?.state || "operational",
+      };
+    }
+  }
+  return null;
+}
+
 function computePayloadSig(p) {
   if (!p) return "null";
   if (!p.available || !p.snapshot) {
@@ -67,7 +109,7 @@ function computePayloadSig(p) {
     .map(
       (h) =>
         `${h.id || h.nodeId}:${h.ok ? 1 : 0}:${h.cpuPct ?? ""}:${h.memAvailMib ?? ""}:${(h.gpus || [])
-          .map((g) => `${g.utilPct ?? ""}/${g.vramUsedMib ?? ""}`)
+          .map((g) => `${g.utilPct ?? ""}/${g.vramUsedMib ?? ""}/${(g.owners || []).join("+")}`)
           .join(",")}`,
     )
     .join(";");
@@ -81,9 +123,27 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
   let cfg = {};
   let enabled = false;
   let payload = null;
+  let viewerOverride = null;
+  let filterMode = "all"; // "all" | "free" | "hold"
   let lastRenderedSig = "";
   let dirtyWhileHidden = false;
   let ageTickTimer = null;
+  const openDetailsIds = new Set();
+
+  function resolveViewerUsername() {
+    try {
+      const qsMe = new URLSearchParams(window.location.search).get("me");
+      if (qsMe && qsMe.trim()) return normalizeUserKey(qsMe);
+    } catch (_e) {}
+    if (viewerOverride && viewerOverride.username) {
+      return normalizeUserKey(viewerOverride.username);
+    }
+    const bootViewer = window.__OPL_PORTAL_BOOT__?.viewer;
+    if (bootViewer && bootViewer.username) {
+      return normalizeUserKey(bootViewer.username);
+    }
+    return "";
+  }
 
   function computeLiveStaleState() {
     if (!payload || !payload.available) return { isStale: false, ageSec: null };
@@ -160,6 +220,10 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     render();
   }
 
+  function setViewer(v) {
+    viewerOverride = v && typeof v === "object" ? v : null;
+  }
+
   function updateData(nextPayload, { force = false } = {}) {
     if (!enabled) return;
     if (nextPayload) payload = nextPayload;
@@ -192,29 +256,33 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     }
   }
 
-  function copyToClipboard(btn, text) {
-    if (!text) return;
-    const orig = btn.textContent;
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard
-        .writeText(text)
-        .then(() => {
-          btn.textContent = "已复制 ✓";
-          setTimeout(() => {
-            btn.textContent = orig;
-          }, 1500);
-        })
-        .catch(() => {});
+  function bindPersistentDetails(detailsEl, persistId, defaultOpen = false) {
+    detailsEl.dataset.persistId = persistId;
+    if (openDetailsIds.has(persistId) || defaultOpen) {
+      detailsEl.open = true;
     }
+    detailsEl.addEventListener("toggle", () => {
+      if (detailsEl.open) {
+        openDetailsIds.add(persistId);
+      } else {
+        openDetailsIds.delete(persistId);
+      }
+    });
   }
 
-  function renderHeaderBar() {
+  function setFilterMode(nextMode) {
+    if (filterMode === nextMode) return;
+    filterMode = nextMode;
+    render();
+  }
+
+  function renderHeaderBar(stats) {
     const bar = el("div", "compute-head-card");
     const left = el("div", "compute-head-left");
 
     const titleRow = el("div", "compute-head-title-row");
     titleRow.appendChild(
-      el("h2", "compute-head-title", cfg.title || "实时算力空闲协调、分层存储准入与节点负载"),
+      el("h2", "compute-head-title", cfg.title || "实时算力选卡协调与分层存储准入"),
     );
 
     const spec = getSyncBadgeSpec();
@@ -225,29 +293,67 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     }
     syncBadge.appendChild(el("span", "", spec.text));
     titleRow.appendChild(syncBadge);
+
+    if (stats?.slurmQueue && stats.slurmQueue.runningJobs !== null) {
+      const sq = stats.slurmQueue;
+      const hasPending = (sq.pendingJobs || 0) > 0;
+      const qBadge = el(
+        "span",
+        `badge ${hasPending ? "badge-accent" : "badge-ok"}`,
+        `Slurm 作业: 运行 ${sq.runningJobs} · 排队 ${sq.pendingJobs || 0}`,
+      );
+      qBadge.title = hasPending
+        ? "排队作业通常受指定单卡分区等待或单用户 QoS 并发配额上限约束；空闲分区仍可立即投递"
+        : "当前 Slurm 队列无排队积压";
+      titleRow.appendChild(qBadge);
+    }
     left.appendChild(titleRow);
 
     left.appendChild(
       el(
         "p",
         "compute-head-sub",
-        cfg.subtitle ||
-          "单源汇聚集群加速卡槽位归属、低算力占显存协调线索、分层存储池写盘红绿灯与 14 台计算节点实时负载；全员云计算成本台账已独立至资源账单专页。",
+        "按可投递空闲资源置顶：翠绿为空闲可投，主题蓝为正常满载训练，琥珀色唯一标识「显存已占但算力 ≤ 5%」的可协调挂机卡。",
       ),
     );
     bar.appendChild(left);
 
+    const right = el("div", "compute-head-controls");
+
+    if (stats) {
+      const filterGroup = el("div", "alert-filter-bar compute-filter-seg");
+      filterGroup.setAttribute("role", "tablist");
+      filterGroup.setAttribute("aria-label", "按空闲或可协调状态筛选算力池");
+      const filterDefs = [
+        { id: "all", label: "全部算力池" },
+        { id: "free", label: `立即可投 (${stats.dispatchCardsFree}卡)` },
+        { id: "hold", label: `可协调挂机 (${stats.dispatchCardsHold}卡)` },
+      ];
+      for (const fd of filterDefs) {
+        const btn = el(
+          "button",
+          `alert-filter-btn ${filterMode === fd.id ? "is-active" : ""}`.trim(),
+          fd.label,
+        );
+        btn.type = "button";
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", String(filterMode === fd.id));
+        btn.addEventListener("click", () => setFilterMode(fd.id));
+        filterGroup.appendChild(btn);
+      }
+      right.appendChild(filterGroup);
+    }
+
     const actions = el("div", "compute-head-actions");
     const actionDefs = [
-      { url: cfg.workbenchUrl, label: cfg.workbenchLabel || "进入计算工作台", primary: true },
-      { url: cfg.costLedgerUrl, label: cfg.costLedgerLabel || "资源与成本账单" },
-      { url: cfg.slurmDocUrl, label: cfg.slurmDocLabel || "Slurm 投递模板" },
-      { url: cfg.llmDocUrl, label: cfg.llmDocLabel || "内网大模型 API" },
-      { url: cfg.storageDocUrl, label: cfg.storageDocLabel || "存储目录规范" },
+      { url: cfg.costLedgerUrl, label: cfg.costLedgerLabel || "资源账单" },
+      { url: cfg.slurmDocUrl, label: cfg.slurmDocLabel || "Slurm 模板" },
+      { url: cfg.llmDocUrl, label: cfg.llmDocLabel || "大模型 API" },
+      { url: cfg.storageDocUrl, label: cfg.storageDocLabel || "存储规范" },
     ];
     for (const act of actionDefs) {
       if (!act.url) continue;
-      const a = el("a", `btn btn-sm ${act.primary ? "btn-primary" : ""}`, act.label);
+      const a = el("a", "btn btn-sm", act.label);
       a.href = act.url;
       if (String(act.url).startsWith("http://") || String(act.url).startsWith("https://")) {
         a.target = "_blank";
@@ -256,8 +362,9 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       actions.appendChild(a);
     }
     if (actions.childNodes.length > 0) {
-      bar.appendChild(actions);
+      right.appendChild(actions);
     }
+    bar.appendChild(right);
     return bar;
   }
 
@@ -265,9 +372,12 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     const hosts = Array.isArray(snap.pveHosts) ? snap.pveHosts : [];
     const users = Array.isArray(snap.userResources) ? snap.userResources : [];
     const nodeSlurm = snap.nodeSlurm && typeof snap.nodeSlurm === "object" ? snap.nodeSlurm : {};
+    const slurmQueue = parseSlurmQueueOverview(snap.foundationServices);
 
     let totalCpuCores = 0;
     let usedCpuCores = 0;
+    let slurmAllocCoresSum = 0;
+    let slurmTotalCoresSum = 0;
     let totalMemMib = 0;
     let usedMemMib = 0;
     let dispatchCardsTotal = 0;
@@ -276,15 +386,53 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     let dispatchVramUsedMib = 0;
     let dispatchVramTotalMib = 0;
     let serviceCardsTotal = 0;
+    let serviceReservedIdleCardsTotal = 0;
+
+    const viewerUid = resolveViewerUsername();
+    const mySummary = {
+      userId: viewerUid,
+      displayName: viewerUid,
+      activeCards: 0,
+      holdCards: 0,
+      cpuCores: 0,
+      memGib: 0,
+      nodes: new Set(),
+      holdSlots: [],
+      activeSlots: [],
+    };
+
+    if (viewerUid) {
+      const matchedUser = users.find(
+        (u) => normalizeUserKey(u.userId || u.user) === viewerUid,
+      );
+      if (matchedUser) {
+        mySummary.displayName = getUserDisplayParts(matchedUser).pairedLabel;
+        mySummary.cpuCores = Number(matchedUser.cpuCoresUsed) || 0;
+        mySummary.memGib = Number(matchedUser.memUsedGib) || 0;
+        for (const ah of matchedUser.activeHosts || []) {
+          if (ah) mySummary.nodes.add(ah);
+        }
+      }
+    }
 
     const hostRows = hosts.map((h) => {
-      const isInferenceService = h.nodeMode === "inference_service";
+      const nodeKey = h.nodeId || h.id || h.hostName || "";
+      const cfgPart =
+        cfg.nodePartitions && typeof cfg.nodePartitions === "object" && cfg.nodePartitions[nodeKey]
+          ? String(cfg.nodePartitions[nodeKey]).trim()
+          : "";
+      const rawSlurm = String(nodeSlurm[h.nodeId || h.id] || cfgPart || "").trim();
+      const slurmInfo = parseNodeSlurmInfo(rawSlurm);
+      const partitionId = cfgPart || (rawSlurm.split(/[\s,·|/]+/)[0] || "");
+
+      const isInferenceHost = h.nodeMode === "inference_service";
       const gpus = Array.isArray(h.gpus) ? h.gpus : [];
       const discrete = gpus.filter((g) => g.vendor !== "apple");
 
       let freeCards = 0;
       let holdCards = 0;
       let serviceCards = 0;
+      let reservedIdleCards = 0;
       let freeVramMib = 0;
       let usedVramMib = 0;
       let totalVramMib = 0;
@@ -292,6 +440,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
 
       const activeByOwner = new Map();
       const holdByOwner = new Map();
+      const liveServiceOwners = new Set();
 
       for (const g of discrete) {
         const util = typeof g.utilPct === "number" ? g.utilPct : 0;
@@ -303,8 +452,26 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         freeVramMib += Math.max(0, vt - vu);
         utilSum += util;
 
-        if (isInferenceService) {
-          serviceCards += 1;
+        const prefix =
+          g.vendor === "ppu" ? `PPU #${g.index}` : g.vendor === "ascend" ? `NPU #${g.index}` : `GPU #${g.index}`;
+
+        if (isInferenceHost) {
+          // Verify per-card live occupancy rather than blindly marking unloaded cards as active service
+          const hasLoadedEngine =
+            vpct >= 15 || vu >= 4096 || util >= 5 || (Number(g.activeProcs) || 0) > 0;
+          if (hasLoadedEngine) {
+            serviceCards += 1;
+            for (const rawOw of g.owners || []) {
+              const cleanOw = String(rawOw || "").trim();
+              if (cleanOw && !GENERIC_SERVICE_OWNERS.has(cleanOw)) {
+                liveServiceOwners.add(cleanOw);
+              }
+            }
+          } else if (slurmInfo.isDrained) {
+            reservedIdleCards += 1;
+          } else {
+            freeCards += 1;
+          }
           continue;
         }
 
@@ -320,6 +487,18 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
           for (const rawOwner of g.owners) {
             const parsed = parseOwnerToken(rawOwner);
             if (!parsed.userId) continue;
+            const ownerKey = normalizeUserKey(parsed.userId);
+            if (viewerUid && ownerKey === viewerUid) {
+              mySummary.nodes.add(nodeKey);
+              if (parsed.label) mySummary.displayName = parsed.label;
+              if (isLowUtilHold) {
+                mySummary.holdCards += 1;
+                mySummary.holdSlots.push(`${nodeKey} ${prefix} (${(vu / 1024).toFixed(0)}G · 算力${util.toFixed(0)}%)`);
+              } else {
+                mySummary.activeCards += 1;
+                mySummary.activeSlots.push(`${nodeKey} ${prefix} (算力${util.toFixed(0)}%)`);
+              }
+            }
             if (isLowUtilHold) {
               const cur = holdByOwner.get(parsed.userId) || {
                 userId: parsed.userId,
@@ -364,12 +543,21 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       if (h.ok) {
         totalCpuCores += hostCores;
         usedCpuCores += hostUsedCores;
+        if (slurmInfo.allocCores !== null && slurmInfo.totalCores !== null) {
+          slurmAllocCoresSum += slurmInfo.allocCores;
+          slurmTotalCoresSum += slurmInfo.totalCores;
+        }
         if (h.memTotalMib > 0) {
           totalMemMib += h.memTotalMib;
           usedMemMib += Math.max(0, h.memTotalMib - h.memAvailMib);
         }
-        if (isInferenceService) {
+        if (isInferenceHost) {
           serviceCardsTotal += serviceCards;
+          serviceReservedIdleCardsTotal += reservedIdleCards;
+          if (freeCards > 0) {
+            dispatchCardsTotal += freeCards;
+            dispatchCardsFree += freeCards;
+          }
         } else {
           dispatchCardsTotal += discrete.length;
           dispatchCardsFree += freeCards;
@@ -380,7 +568,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       }
 
       const hostKeys = new Set([h.nodeId, h.id, h.hostName, h.collectorHost].filter(Boolean));
-      const cpuHeavyUsers = isInferenceService
+      const cpuHeavyUsers = isInferenceHost
         ? []
         : users
             .filter((u) => {
@@ -393,51 +581,57 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
                 ((u.cpuCoresUsed || 0) >= 1 || (u.memUsedGib || 0) >= 8)
               );
             })
-            .slice(0, 3);
+            .slice(0, 4);
+
+      const liveServiceSummary =
+        liveServiceOwners.size > 0
+          ? [...liveServiceOwners].join(" + ")
+          : serviceCards > 0
+            ? h.serviceSummary || "承载内网推理服务"
+            : "当前无常驻推理模型加载";
 
       let tierRank = 5;
       let statusTone = "badge-neutral";
-      let statusText = "满载活跃运行中";
+      let statusText = "满载训练运行中";
       if (!h.ok) {
         tierRank = 6;
         statusTone = "badge-bad";
         statusText = "节点离线";
-      } else if (isInferenceService) {
-        tierRank = 4;
-        statusTone = "badge-accent";
-        statusText = "当前承载内网推理 · 调 API 免抢卡";
+      } else if (isInferenceHost) {
+        tierRank = freeCards > 0 ? 1 : 4;
+        statusTone = serviceCards > 0 ? "badge-accent" : "badge-neutral";
+        statusText =
+          serviceCards > 0 && reservedIdleCards > 0
+            ? `${serviceCards} 卡承载推理 · ${reservedIdleCards} 卡空载预留`
+            : serviceCards > 0
+              ? `承载内网推理 (${serviceCards}/${discrete.length} 卡) · 调 API 免抢卡`
+              : `当前无推理模型加载 (${discrete.length} 卡空载)`;
       } else if (discrete.length > 0 && freeCards > 0) {
         tierRank = 1;
         statusTone = "badge-ok";
-        statusText = `有空闲卡 · Slurm 可投递 (${freeCards}/${discrete.length})`;
+        statusText = `有空闲卡 · 立即可投 (${freeCards}/${discrete.length} 卡)`;
       } else if (discrete.length > 0 && holdCards > 0) {
         tierRank = 2;
         statusTone = "badge-warn";
-        statusText = `卡满 · ${holdCards} 卡低算力占显存可协调`;
+        statusText = `卡满 · ${holdCards} 卡低算力空占可协调`;
       } else if (discrete.length === 0 && (freeCores >= 8 || (hostCores > 0 && freeCores / hostCores >= 0.25))) {
         tierRank = 3;
         statusTone = "badge-ok";
-        statusText = "CPU 与大内存充裕";
+        statusText = "CPU 与内存充裕";
       }
-
-      const nodeKey = h.nodeId || h.id || h.hostName || "";
-      const cfgPart =
-        cfg.nodePartitions && typeof cfg.nodePartitions === "object" && cfg.nodePartitions[nodeKey]
-          ? String(cfg.nodePartitions[nodeKey]).trim()
-          : "";
-      const rawSlurm = String(nodeSlurm[h.nodeId || h.id] || cfgPart || "").trim();
-      const partitionId = cfgPart || (rawSlurm.split(/[\s,·|/]+/)[0] || "");
 
       return {
         host: h,
         discrete,
-        isInferenceService,
+        isInferenceService: isInferenceHost,
+        liveServiceSummary,
         tierRank,
         statusTone,
         statusText,
         freeCards,
         holdCards,
         serviceCards,
+        reservedIdleCards,
         freeVramMib,
         usedVramMib,
         totalVramMib,
@@ -450,6 +644,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         activeByOwner,
         cpuHeavyUsers,
         slurmText: rawSlurm,
+        slurmInfo,
         partitionId,
       };
     });
@@ -462,10 +657,27 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       return b.freeCores - a.freeCores;
     });
 
+    const slurmFreeCores =
+      slurmQueue && slurmQueue.freeCores !== null
+        ? slurmQueue.freeCores
+        : slurmTotalCoresSum > 0
+          ? Math.max(0, slurmTotalCoresSum - slurmAllocCoresSum)
+          : null;
+    const slurmTotalCores =
+      slurmQueue && slurmQueue.totalCores !== null
+        ? slurmQueue.totalCores
+        : slurmTotalCoresSum > 0
+          ? slurmTotalCoresSum
+          : null;
+
     return {
       hosts,
       users,
       hostRows,
+      slurmQueue,
+      slurmFreeCores,
+      slurmTotalCores,
+      mySummary,
       onlineHostsCount: hosts.filter((h) => h.ok).length,
       totalCpuCores,
       freeCpuCores: Math.max(0, Math.round(totalCpuCores - usedCpuCores)),
@@ -481,7 +693,8 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       vramPoolPct:
         dispatchVramTotalMib > 0 ? Math.round((dispatchVramUsedMib / dispatchVramTotalMib) * 100) : null,
       serviceCardsTotal,
-      allCardsTotal: dispatchCardsTotal + serviceCardsTotal,
+      serviceReservedIdleCardsTotal,
+      allCardsTotal: dispatchCardsTotal + serviceCardsTotal + serviceReservedIdleCardsTotal,
     };
   }
 
@@ -524,29 +737,94 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     };
     poolVols.sort((a, b) => roleRank(a) - roleRank(b) || (b.totalGib || 0) - (a.totalGib || 0));
 
+    const writableVols = poolVols.filter((v) => !v.readOnly && v.poolRole !== "cold_archive");
+    const archiveVols = poolVols.filter((v) => Boolean(v.readOnly || v.poolRole === "cold_archive"));
+
     const highScratch = scratchVols
       .filter((v) => Number(v.usedPct) >= 85)
       .sort((a, b) => (b.usedPct || 0) - (a.usedPct || 0));
 
-    return { poolVols, scratchVols, highScratch, allDedup: [...dedup.values()] };
+    return { poolVols, writableVols, archiveVols, scratchVols, highScratch, allDedup: [...dedup.values()] };
+  }
+
+  function renderPersonalSpotlight(stats) {
+    const me = stats.mySummary;
+    if (!me || !me.userId) return null;
+    const hasActivity = me.activeCards > 0 || me.holdCards > 0 || me.cpuCores >= 0.5;
+    if (!hasActivity) return null;
+
+    const card = el(
+      "section",
+      `compute-my-card ${me.holdCards > 0 ? "is-hold-warn" : ""}`.trim(),
+    );
+    card.setAttribute("aria-label", "我的当前算力占用与协调状态");
+
+    const top = el("div", "compute-my-top");
+    const who = el("div", "compute-my-who");
+    who.appendChild(el("span", `dot ${me.holdCards > 0 ? "warn" : "up"}`));
+    who.appendChild(el("strong", "", `我的当前在跑会话 · ${me.displayName}`));
+    if (me.holdCards > 0) {
+      who.appendChild(
+        el("span", "badge badge-warn", `${me.holdCards} 张卡处于低算力占显存 (≤5%)`),
+      );
+    } else {
+      who.appendChild(el("span", "badge badge-ok", "运行正常"));
+    }
+    top.appendChild(who);
+
+    const actions = el("div", "compute-head-actions");
+    if (cfg.workbenchUrl) {
+      const wbLink = el("a", "compute-inline-btn", "管理工作台会话 →");
+      wbLink.href = cfg.workbenchUrl;
+      actions.appendChild(wbLink);
+    }
+    if (cfg.costLedgerUrl) {
+      const costLink = el("a", "compute-inline-btn", "我的资源账单 →");
+      costLink.href = cfg.costLedgerUrl;
+      actions.appendChild(costLink);
+    }
+    top.appendChild(actions);
+    card.appendChild(top);
+
+    const statBits = [];
+    if (me.activeCards > 0) statBits.push(`训练在跑 ${me.activeCards} 卡 (${me.activeSlots.join("、")})`);
+    if (me.holdCards > 0) statBits.push(`待释放/低算力挂机 ${me.holdCards} 卡 (${me.holdSlots.join("、")})`);
+    if (me.cpuCores >= 0.5) statBits.push(`活跃 CPU ${me.cpuCores.toFixed(1)} 核 · 内存 ${me.memGib.toFixed(0)} GiB`);
+    if (me.nodes.size > 0 && me.activeCards === 0 && me.holdCards === 0) {
+      statBits.push(`节点: ${[...me.nodes].join(", ")}`);
+    }
+    card.appendChild(el("div", "compute-my-stats", statBits.join("  |  ")));
+
+    if (me.holdCards > 0) {
+      card.appendChild(
+        el(
+          "div",
+          "compute-my-advice",
+          "提示：检测到你的交互式会话或进程占用了加速卡显存但当前算力利用率 ≤ 5%；若已完成调试，建议及时结束会话释放卡位供组内投递。",
+        ),
+      );
+    }
+    return card;
   }
 
   function renderTopMetricRail(stats, volInfo) {
     const rail = el("section", "compute-kpi-rail");
-    rail.setAttribute("aria-label", "四大资源总池空闲余量与实时活跃成员");
+    rail.setAttribute("aria-label", "四大资源总池空闲余量与调度状态");
 
     // 1. General Accelerator Pool
     const c1 = el("article", "compute-rail-card");
     const h1 = el("div", "compute-rail-head");
-    h1.appendChild(el("span", "compute-rail-label", `通用加速卡总池 (${stats.allCardsTotal} 卡)`));
+    h1.appendChild(el("span", "compute-rail-label", `通用加速卡选池 (${stats.allCardsTotal} 卡)`));
     const aiBadgeTone =
       stats.dispatchCardsFree > 0 ? "badge-ok" : stats.dispatchCardsHold > 0 ? "badge-warn" : "badge-neutral";
     const aiBadgeTxt =
-      stats.vramPoolPct !== null
-        ? `可投递显存 ${stats.vramPoolPct}%`
-        : stats.serviceCardsTotal > 0
-          ? "承载推理中"
-          : "在线";
+      stats.dispatchCardsFree > 0
+        ? "立即可投"
+        : stats.dispatchCardsHold > 0
+          ? `${stats.dispatchCardsHold} 卡可协调`
+          : stats.vramPoolPct !== null
+            ? `显存已占 ${stats.vramPoolPct}%`
+            : "在线";
     h1.appendChild(el("span", `badge ${aiBadgeTone}`, aiBadgeTxt));
     c1.appendChild(h1);
 
@@ -561,91 +839,115 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     const aiSubBits = [];
     if (stats.dispatchTotalVramGib > 0) {
       aiSubBits.push(
-        `显存余 ${stats.dispatchFreeVramGib.toFixed(0)} / ${stats.dispatchTotalVramGib.toFixed(0)} GiB`,
+        `可投显存余 ${stats.dispatchFreeVramGib.toFixed(0)}/${stats.dispatchTotalVramGib.toFixed(0)} GiB`,
       );
     }
     if (stats.dispatchCardsHold > 0) {
-      aiSubBits.push(`${stats.dispatchCardsHold} 卡低算力可协调`);
+      aiSubBits.push(`${stats.dispatchCardsHold} 卡低算力挂机`);
     }
     if (stats.serviceCardsTotal > 0) {
-      aiSubBits.push(`另 ${stats.serviceCardsTotal} 卡当前承载推理 API`);
+      aiSubBits.push(`${stats.serviceCardsTotal} 卡承载推理 API`);
+    }
+    if (stats.serviceReservedIdleCardsTotal > 0) {
+      aiSubBits.push(`${stats.serviceReservedIdleCardsTotal} 卡推理空载预留`);
     }
     c1.appendChild(el("div", "compute-rail-sub", aiSubBits.join(" · ") || "统一纳入 Slurm 分区调度"));
     rail.appendChild(c1);
 
-    // 2. General CPU & High-Memory Pool
+    // 2. Dual-Caliber CPU Queue Quota vs Physical Load
     const c2 = el("article", "compute-rail-card");
     const h2 = el("div", "compute-rail-head");
-    h2.appendChild(el("span", "compute-rail-label", "通用 CPU 与大内存总池"));
+    h2.appendChild(el("span", "compute-rail-label", "CPU 队列配额与物理负载"));
+    const physPctTxt = stats.cpuPoolPct !== null ? `物理 CPU ${stats.cpuPoolPct}%` : "在线";
     h2.appendChild(
       el(
         "span",
         `badge ${stats.cpuPoolPct !== null && stats.cpuPoolPct >= 88 ? "badge-warn" : "badge-ok"}`,
-        stats.cpuPoolPct !== null ? `负载 ${stats.cpuPoolPct}%` : "在线",
+        physPctTxt,
       ),
     );
     c2.appendChild(h2);
+    if (stats.slurmFreeCores !== null && stats.slurmTotalCores !== null) {
+      c2.appendChild(
+        el(
+          "div",
+          "compute-rail-val",
+          `队列空闲 ${stats.slurmFreeCores} / ${stats.slurmTotalCores} 核`,
+        ),
+      );
+    } else {
+      c2.appendChild(
+        el(
+          "div",
+          "compute-rail-val",
+          stats.totalCpuCores > 0
+            ? `物理余 ~${stats.freeCpuCores} / ${stats.totalCpuCores} 核`
+            : `${stats.onlineHostsCount}/${stats.hosts.length} 台在线`,
+        ),
+      );
+    }
+    const cpuSubBits = [];
+    if (stats.totalCpuCores > 0 && stats.slurmFreeCores !== null) {
+      cpuSubBits.push(`宿主机物理空闲 ~${stats.freeCpuCores} 核`);
+    }
+    if (stats.totalMemMib > 0) {
+      cpuSubBits.push(
+        `余内存 ${stats.freeMemGib.toFixed(0)}/${(stats.totalMemMib / 1024).toFixed(0)} GiB (${stats.memPoolPct}%)`,
+      );
+    }
+    if (stats.slurmQueue && stats.slurmQueue.runningJobs !== null) {
+      cpuSubBits.push(`作业 ${stats.slurmQueue.runningJobs} 运行 / ${stats.slurmQueue.pendingJobs || 0} 排队`);
+    }
     c2.appendChild(
-      el(
-        "div",
-        "compute-rail-val",
-        stats.totalCpuCores > 0
-          ? `余 ~${stats.freeCpuCores} / ${stats.totalCpuCores} 核`
-          : `${stats.onlineHostsCount} / ${stats.hosts.length} 台在线`,
-      ),
-    );
-    c2.appendChild(
-      el(
-        "div",
-        "compute-rail-sub",
-        stats.totalMemMib > 0
-          ? `内存余 ${stats.freeMemGib.toFixed(0)} / ${(stats.totalMemMib / 1024).toFixed(0)} GiB (已用 ${stats.memPoolPct}%) · 在线 ${stats.onlineHostsCount}/${stats.hosts.length} 台`
-          : `在线算力节点 ${stats.onlineHostsCount}/${stats.hosts.length} 台`,
-      ),
+      el("div", "compute-rail-sub", cpuSubBits.join(" · ") || `在线节点 ${stats.onlineHostsCount}/${stats.hosts.length} 台`),
     );
     rail.appendChild(c2);
 
-    // 3. Tiered Shared & Archive Storage
-    let usedStorageGib = 0;
-    let totalStorageGib = 0;
+    // 3. Active Writable Shared Storage (excluding RO cold archive from headline %)
+    let writableUsedGib = 0;
+    let writableTotalGib = 0;
     let writableFreeGib = 0;
-    let writableCount = 0;
-    let archiveCount = 0;
-    for (const v of volInfo.poolVols) {
-      usedStorageGib += Number(v.usedGib) || 0;
-      totalStorageGib += Number(v.totalGib) || 0;
-      if (v.readOnly || v.poolRole === "cold_archive") {
-        archiveCount += 1;
-      } else {
-        writableCount += 1;
-        writableFreeGib += Math.max(0, (Number(v.totalGib) || 0) - (Number(v.usedGib) || 0));
-      }
+    const perPoolFreeBits = [];
+    for (const v of volInfo.writableVols) {
+      const u = Number(v.usedGib) || 0;
+      const t = Number(v.totalGib) || 0;
+      const f = Math.max(0, t - u);
+      writableUsedGib += u;
+      writableTotalGib += t;
+      writableFreeGib += f;
+      const disp = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
+      perPoolFreeBits.push(`${disp.shortTitle} 余 ${fmtStorageGib(f)}`);
     }
-    const storPct = totalStorageGib > 0 ? Math.round((usedStorageGib / totalStorageGib) * 100) : 0;
+    const writablePct = writableTotalGib > 0 ? Math.round((writableUsedGib / writableTotalGib) * 100) : 0;
+
     const c3 = el("article", "compute-rail-card");
     const h3 = el("div", "compute-rail-head");
-    h3.appendChild(el("span", "compute-rail-label", "分层共享与冷归档存储"));
-    h3.appendChild(el("span", `badge ${storPct >= 88 ? "badge-warn" : "badge-ok"}`, `总占 ${storPct}%`));
+    h3.appendChild(el("span", "compute-rail-label", "活跃共享存储可写余量"));
+    h3.appendChild(
+      el(
+        "span",
+        `badge ${writablePct >= 88 ? "badge-warn" : "badge-ok"}`,
+        writableTotalGib > 0 ? `活跃池已用 ${writablePct}%` : "只读挂载",
+      ),
+    );
     c3.appendChild(h3);
     c3.appendChild(
       el(
         "div",
         "compute-rail-val",
-        writableCount > 0 ? `可写余 ${fmtStorageGib(writableFreeGib)}` : `余 ${fmtStorageGib(totalStorageGib - usedStorageGib)}`,
+        volInfo.writableVols.length > 0 ? `可写余 ${fmtStorageGib(writableFreeGib)}` : "暂无可写共享池",
       ),
     );
+    const storSubBits = [...perPoolFreeBits];
+    if (volInfo.archiveVols.length > 0) {
+      storSubBits.push(`另含 ${volInfo.archiveVols.length} 组只读冷归档专库`);
+    }
     c3.appendChild(
-      el(
-        "div",
-        "compute-rail-sub",
-        totalStorageGib > 0
-          ? `总池已用 ${fmtStorageGib(usedStorageGib)} / ${fmtStorageGib(totalStorageGib)}${archiveCount > 0 ? `（含 ${archiveCount} 组只读归档池）` : ""}`
-          : "分层共享存储与只读归档池",
-      ),
+      el("div", "compute-rail-sub", storSubBits.join(" · ") || "分层共享存储与只读归档池"),
     );
     rail.appendChild(c3);
 
-    // 4. Active Members & Link to Standalone Cost Ledger
+    // 4. Active Members & Link to Cost Ledger
     const users = stats.users;
     const activeUsers = users.filter(
       (u) => (u.aiCardCount || 0) > 0 || (u.aiVramUsedGib || 0) > 0 || (u.cpuCoresUsed || 0) >= 0.1,
@@ -680,14 +982,10 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       topStor ? `最高占盘: ${topStorName} (${fmtStorageGib(topStor.storageUsedGib)})` : "",
     ].filter(Boolean);
     const subWrap = el("div", "compute-rail-sub");
-    if (uSub.length > 0) {
-      subWrap.appendChild(el("span", "", uSub.join(" · ")));
-    } else {
-      subWrap.appendChild(el("span", "", "跨节点自动反查容器属主与多池个人目录"));
-    }
+    subWrap.appendChild(el("span", "", uSub.join(" · ") || "跨节点自动反查容器属主与多池个人目录"));
     if (cfg.costLedgerUrl) {
       subWrap.appendChild(el("span", "", " · "));
-      const ledgerLink = el("a", "compute-inline-link", "资源与成本账单 →");
+      const ledgerLink = el("a", "compute-inline-link", "资源账单 →");
       ledgerLink.href = cfg.costLedgerUrl;
       subWrap.appendChild(ledgerLink);
     }
@@ -697,66 +995,12 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     return rail;
   }
 
-  function renderFoundationServicesStrip(services) {
-    if (!Array.isArray(services) || services.length === 0) return null;
-    const sec = el("section", "compute-card");
-    const head = el("div", "compute-sec-head");
-    const titleWrap = el("div", "");
-    titleWrap.appendChild(el("h3", "section-title", "集群统一调度、身份认证与公共推理底座"));
-    titleWrap.appendChild(
-      el("p", "compute-sec-sub", "Slurm 作业调度与 QoS 抢占、FreeIPA 双主统一身份、边界代理及内网大模型逻辑入口实时状态"),
-    );
-    head.appendChild(titleWrap);
-    const okCnt = services.filter((s) => s.ok).length;
-    head.appendChild(
-      el("span", `badge ${okCnt === services.length ? "badge-ok" : "badge-warn"}`, `${okCnt}/${services.length} 在线`),
-    );
-    sec.appendChild(head);
-
-    const grid = el("div", "compute-services-grid");
-    for (const svc of services) {
-      const card = el("article", "compute-svc-item");
-      const top = el("div", "compute-svc-top");
-      const left = el("div", "compute-svc-name-wrap");
-      left.appendChild(el("span", `dot ${stateDotTone(svc.state)}`.trim()));
-      left.appendChild(el("strong", "compute-svc-name", svc.name || svc.id));
-      top.appendChild(left);
-      top.appendChild(el("span", `badge ${stateBadgeTone(svc.state)}`, stateLabelZh(svc.state)));
-      card.appendChild(top);
-
-      const metrics = svc.metrics && typeof svc.metrics === "object" ? Object.entries(svc.metrics) : [];
-      const roleEntry = metrics.find(([k]) => k === "角色" || k === "Role");
-      const metaRow = el("div", "compute-svc-meta");
-      if (svc.ip) metaRow.appendChild(el("span", "compute-mono-sub", svc.ip));
-      if (roleEntry) metaRow.appendChild(el("span", "badge badge-neutral", String(roleEntry[1])));
-      card.appendChild(metaRow);
-
-      if (svc.summary) {
-        card.appendChild(el("div", "compute-svc-summary", svc.summary));
-      }
-
-      const detailPairs = metrics.filter(([k]) => k !== "角色" && k !== "Role").slice(0, 3);
-      if (detailPairs.length > 0) {
-        const kvList = el("div", "compute-svc-kv");
-        for (const [k, v] of detailPairs) {
-          const r = el("div", "compute-svc-kv-row");
-          r.appendChild(el("span", "compute-svc-k", k));
-          r.appendChild(el("strong", "compute-svc-v", String(v)));
-          kvList.appendChild(r);
-        }
-        card.appendChild(kvList);
-      }
-      grid.appendChild(card);
-    }
-    sec.appendChild(grid);
-    return sec;
-  }
-
-  function buildQuickLaunchRow(row) {
+  function buildQuickLaunchRow(row, { forceEnableCpu = false } = {}) {
     const actions = Array.isArray(cfg.quickLaunch?.actions) ? cfg.quickLaunch.actions : [];
-    if (!actions.length || !row.host?.ok || row.isInferenceService || !row.partitionId) return null;
-    const isGpuNode = row.discrete.length > 0;
-    const nodeId = row.host.nodeId || row.host.id || row.host.hostName || "";
+    if (!actions.length || (!forceEnableCpu && (!row.host?.ok || !row.partitionId))) return null;
+    if (row.isInferenceService && row.freeCards <= 0) return null;
+    const isGpuNode = row.discrete && row.discrete.length > 0;
+    const nodeId = row.host?.nodeId || row.host?.id || row.host?.hostName || "";
     const wrap = el("div", "compute-launch-row");
     for (const act of actions) {
       const scope = String(act.scope || "all").toLowerCase();
@@ -773,7 +1017,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       }
       const link = el("a", "compute-inline-btn compute-launch-link", act.label);
       link.href = url;
-      link.title = `按分区 ${row.partitionId} 预填参数并打开启动表单`;
+      link.title = `按 Slurm 分区 ${row.partitionId} 预填参数并打开启动表单`;
       if (url.startsWith("http://") || url.startsWith("https://")) {
         link.target = "_blank";
         link.rel = "noopener noreferrer";
@@ -783,193 +1027,588 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     return wrap.childNodes.length > 0 ? wrap : null;
   }
 
-  function renderCoordinationBoard(stats) {
-    if (stats.hostRows.length === 0) return null;
+  function renderHostSystemMeters(h, row) {
+    const sysGrid = el("div", "compute-sys-meters");
+    const addMeter = (label, rightTxt, pct, warnThreshold = 88) => {
+      const m = el("div", "compute-meter-item");
+      const meta = el("div", "compute-meter-meta");
+      meta.appendChild(el("span", "", label));
+      meta.appendChild(el("span", "compute-mono", rightTxt));
+      m.appendChild(meta);
+      const b = el("div", "cap-bar");
+      const f = el("div", `cap-fill ${pct >= 94 ? "is-danger" : pct >= warnThreshold ? "is-warn" : ""}`.trim());
+      f.style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
+      b.appendChild(f);
+      m.appendChild(b);
+      sysGrid.appendChild(m);
+    };
+
+    const nodeId = h.nodeId || h.id || h.hostName || "";
+    if (typeof h.cpuPct === "number") {
+      addMeter(
+        "物理 CPU 负载",
+        row.hostCores > 0 ? `1m ${(h.load1 || 0).toFixed(1)} / ${row.hostCores}核 (${h.cpuPct.toFixed(0)}%)` : `${h.cpuPct.toFixed(1)}%`,
+        h.cpuPct,
+      );
+    }
+    if (h.memTotalMib > 0) {
+      const usedMib = Math.max(0, h.memTotalMib - (h.memAvailMib || 0));
+      const mPct = Math.round((usedMib / h.memTotalMib) * 100);
+      addMeter("物理内存占用", `${(usedMib / 1024).toFixed(0)} / ${(h.memTotalMib / 1024).toFixed(0)} GiB (${mPct}%)`, mPct);
+    }
+    if (typeof h.diskUsedPct === "number") {
+      addMeter("系统根分区", `${h.diskUsedPct.toFixed(1)}%`, h.diskUsedPct, 85);
+    }
+    for (const v of h.storageVolumes || []) {
+      if (v.mount === "/" || v.label === ROOT_VOLUME_LABEL) continue;
+      const cleanName = stripRedundantHostPrefix(v.label, h.hostName, nodeId, h.id);
+      const mountLabel = v.mount && String(v.mount).startsWith("/") ? String(v.mount) : cleanName;
+      const vPct = Number(v.usedPct) || 0;
+      addMeter(
+        `本地盘 ${mountLabel}`,
+        `${fmtStorageGib(v.usedGib)} / ${fmtStorageGib(v.totalGib)} (${vPct.toFixed(0)}%)`,
+        vPct,
+        85,
+      );
+    }
+    return sysGrid;
+  }
+
+  function renderAcceleratorHostCard(row) {
+    const h = row.host;
+    const nodeId = h.nodeId || h.id || h.hostName;
+    const card = el(
+      "article",
+      [
+        "compute-host-card",
+        row.freeCards > 0 && !row.isInferenceService ? "has-free-gpu" : "",
+        row.freeCards === 0 && row.holdCards > 0 ? "has-hold-gpu" : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+
+    // 1. Card Header: Node name + Dispatch status badge + 1-click launch buttons
+    const head = el("div", "compute-host-head");
+    const left = el("div", "compute-host-title-block");
+    const titleLine = el("div", "compute-node-top");
+    titleLine.appendChild(el("span", `dot ${stateDotTone(h.state)}`.trim()));
+    titleLine.appendChild(el("strong", "compute-node-title", h.displayName || nodeId));
+    if (h.roleLabel) {
+      titleLine.appendChild(
+        el("span", `badge ${row.isInferenceService ? "badge-accent" : "badge-neutral"}`, h.roleLabel),
+      );
+    }
+    left.appendChild(titleLine);
+
+    const subRow = el("div", "compute-node-sub");
+    const ipBit = h.ip && h.ip !== MASKED_IP_LABEL ? `${nodeId} · ${h.ip}` : nodeId;
+    subRow.appendChild(el("span", "compute-mono-sub", ipBit));
+    if (row.partitionId) {
+      subRow.appendChild(el("span", "compute-mini-tag", `分区: ${row.partitionId}`));
+    }
+    if (row.slurmInfo.allocCores !== null && row.slurmInfo.totalCores !== null) {
+      const stateTag = row.slurmInfo.isDrained ? " · 推理预留隔离" : "";
+      subRow.appendChild(
+        el(
+          "span",
+          "compute-mini-tag",
+          `队列已配 ${row.slurmInfo.allocCores}/${row.slurmInfo.totalCores} 核${stateTag}`,
+        ),
+      );
+    }
+    if (onLocateInfra && canLocateInfra && canLocateInfra(nodeId)) {
+      const locBtn = el("button", "compute-inline-btn", "机柜 U 位 →");
+      locBtn.type = "button";
+      locBtn.title = "在五机柜物理立面图中定位该服务器";
+      locBtn.addEventListener("click", () => onLocateInfra(nodeId));
+      subRow.appendChild(locBtn);
+    }
+    left.appendChild(subRow);
+    head.appendChild(left);
+
+    const rightHead = el("div", "compute-host-head-right");
+    rightHead.appendChild(el("span", `badge ${row.statusTone}`, row.statusText));
+    const cardLaunchRow = buildQuickLaunchRow(row);
+    if (cardLaunchRow) rightHead.appendChild(cardLaunchRow);
+    head.appendChild(rightHead);
+    card.appendChild(head);
+
+    // 2. Coordination & Occupant Chips right above the slot matrix
+    const chips = el("div", "compute-chip-wrap");
+    if (row.isInferenceService) {
+      chips.appendChild(el("span", "badge badge-accent", row.liveServiceSummary));
+      if (cfg.llmDocUrl) {
+        const apiLink = el("a", "compute-inline-link", "API 调用说明 →");
+        apiLink.href = cfg.llmDocUrl;
+        chips.appendChild(apiLink);
+      }
+    }
+    for (const [_uid, info] of row.holdByOwner.entries()) {
+      const holdChip = el(
+        "span",
+        "badge badge-warn",
+        `${info.label} · 空占${info.cards}卡 ${info.gib.toFixed(1)}G (算力${info.util.toFixed(0)}% · 可协调)`,
+      );
+      holdChip.title = "显存占用 ≥ 15% 但算力利用率 ≤ 5%，可联系该成员确认是否释放卡位";
+      chips.appendChild(holdChip);
+    }
+    for (const [_uid, info] of row.activeByOwner.entries()) {
+      chips.appendChild(
+        el(
+          "span",
+          "badge badge-neutral",
+          `${info.label} · 在跑${info.cards}卡 ${info.gib.toFixed(1)}G (峰值算力${info.maxUtil.toFixed(0)}%)`,
+        ),
+      );
+    }
+    for (const u of row.cpuHeavyUsers) {
+      const uparts = getUserDisplayParts(u);
+      const cmdSuffix = u.topCommand ? ` (${u.topCommand})` : "";
+      chips.appendChild(
+        el(
+          "span",
+          "badge badge-neutral",
+          `${uparts.pairedLabel} · CPU ${(u.cpuCoresUsed || 0).toFixed(1)}核/${(u.memUsedGib || 0).toFixed(0)}G${cmdSuffix}`,
+        ),
+      );
+    }
+    if (chips.childNodes.length > 0) {
+      card.appendChild(chips);
+    }
+
+    // 3. Visual Per-Slot Matrix with Single-Responsibility Colors & Separated VRAM vs Compute
+    const gpuBlock = el("div", "compute-gpu-block");
+    const gHead = el("div", "compute-gpu-head");
+    const firstModel = row.discrete[0]?.name || "Accelerator";
+    gHead.appendChild(
+      el(
+        "span",
+        "compute-mono-sub",
+        `${row.discrete.length}× ${firstModel} · 总显存已用 ${(row.usedVramMib / 1024).toFixed(0)} / ${(row.totalVramMib / 1024).toFixed(0)} GiB`,
+      ),
+    );
+    const legendSpan = el(
+      "span",
+      "compute-mono-sub",
+      `物理 CPU ${typeof h.cpuPct === "number" ? `${h.cpuPct.toFixed(0)}%` : "--"} · 余内存 ${row.freeMemGib.toFixed(0)}/${row.totalMemGib.toFixed(0)} GiB`,
+    );
+    gHead.appendChild(legendSpan);
+    gpuBlock.appendChild(gHead);
+
+    const slotGrid = el("div", "compute-slot-grid");
+    for (const g of row.discrete) {
+      const hasVram = typeof g.vramTotalMib === "number" && g.vramTotalMib > 0 && typeof g.vramUsedMib === "number";
+      const vu = hasVram ? g.vramUsedMib : 0;
+      const vt = hasVram ? g.vramTotalMib : 0;
+      const vramPct = hasVram ? Math.min(100, Math.round((vu / vt) * 100)) : 0;
+      const util = typeof g.utilPct === "number" ? Math.max(0, Math.min(100, g.utilPct)) : 0;
+
+      const hasLoadedService =
+        row.isInferenceService && (vramPct >= 15 || vu >= 4096 || util >= 5 || (Number(g.activeProcs) || 0) > 0);
+      const isReservedEmpty = row.isInferenceService && !hasLoadedService && row.slurmInfo.isDrained;
+      const isIdle = !hasLoadedService && !isReservedEmpty && util < 15 && vramPct < 15;
+      const isHold =
+        !row.isInferenceService && !isIdle && util <= 5 && (vramPct >= 15 || vu >= 2048);
+      const isActiveTrain = !hasLoadedService && !isReservedEmpty && !isIdle && !isHold;
+
+      const prefix =
+        g.vendor === "ppu" ? `PPU #${g.index}` : g.vendor === "ascend" ? `NPU #${g.index}` : `GPU #${g.index}`;
+      const rawFirst = Array.isArray(g.owners) && g.owners.length > 0 ? String(g.owners[0]).trim() : "";
+      const ownerParsed = rawFirst ? parseOwnerToken(rawFirst) : null;
+
+      let tagTxt = "训练中";
+      if (hasLoadedService) {
+        tagTxt = rawFirst && !GENERIC_SERVICE_OWNERS.has(rawFirst) ? rawFirst : "承载推理";
+      } else if (isReservedEmpty) {
+        tagTxt = "未加载 · 预留";
+      } else if (isIdle) {
+        tagTxt = "空闲可投";
+      } else if (isHold) {
+        tagTxt = ownerParsed?.displayName ? `${ownerParsed.displayName} · 可协调` : "空占可协调";
+      } else if (ownerParsed?.displayName) {
+        tagTxt = ownerParsed.displayName;
+      }
+
+      const tileTone = hasLoadedService
+        ? "is-service"
+        : isIdle
+          ? "is-free"
+          : isHold
+            ? "is-hold"
+            : isActiveTrain
+              ? "is-busy"
+              : "is-reserved";
+
+      const tile = el("div", `compute-slot-tile ${tileTone}`);
+
+      const vramTxt = hasVram ? `显存 ${(vu / 1024).toFixed(1)}/${(vt / 1024).toFixed(0)}G` : "显存 --";
+      const utilTxt = typeof g.utilPct === "number" ? `算力 ${util.toFixed(0)}%` : "算力 --";
+      const tempTxt = typeof g.tempC === "number" ? `${g.tempC.toFixed(0)}°C` : "";
+
+      const ownersFull = Array.isArray(g.owners)
+        ? g.owners.map((ow) => parseOwnerToken(ow).label).filter(Boolean)
+        : [];
+      tile.title = [
+        `${prefix} · ${g.name || "Accelerator"}`,
+        `${vramTxt} (${vramPct}%) · ${utilTxt}${tempTxt ? ` · ${tempTxt}` : ""}`,
+        !row.isInferenceService && ownersFull.length > 0 ? `占用: ${ownersFull.join(", ")}` : tagTxt,
+      ].join(" | ");
+
+      const sTop = el("div", "compute-slot-top");
+      sTop.appendChild(el("span", "compute-slot-id", prefix));
+      sTop.appendChild(el("span", "compute-slot-owner", tagTxt));
+      tile.appendChild(sTop);
+
+      const sMeta = el("div", "compute-slot-metrics");
+      sMeta.appendChild(el("span", "", vramTxt));
+      const utilChip = el(
+        "span",
+        `compute-slot-util ${isHold ? "is-hold" : isActiveTrain ? "is-busy" : isIdle ? "is-free" : ""}`.trim(),
+        tempTxt ? `${utilTxt} · ${tempTxt}` : utilTxt,
+      );
+      sMeta.appendChild(utilChip);
+      tile.appendChild(sMeta);
+
+      // Pure VRAM capacity bar (never conflated with util%; amber strictly reserved for isHold!)
+      const sBar = el("div", "cap-bar");
+      const barFillCls = isHold
+        ? "is-warn"
+        : isIdle
+          ? "is-ok"
+          : "";
+      const sFill = el("div", `cap-fill ${barFillCls}`.trim());
+      sFill.style.width = `${isIdle ? 0 : Math.max(4, vramPct)}%`;
+      sBar.appendChild(sFill);
+      tile.appendChild(sBar);
+
+      slotGrid.appendChild(tile);
+    }
+    gpuBlock.appendChild(slotGrid);
+    card.appendChild(gpuBlock);
+
+    // 4. Collapsible Host OS & Local Scratch Details (auto-open if any local disk >= 85%)
+    const localVols = (h.storageVolumes || []).filter((v) => v.mount !== "/" && v.label !== ROOT_VOLUME_LABEL);
+    const maxLocalPct = Math.max(
+      Number(h.diskUsedPct) || 0,
+      ...localVols.map((v) => Number(v.usedPct) || 0),
+    );
+    const hasHighDisk = maxLocalPct >= 85;
+    const detailsEl = el("details", "compute-host-details");
+    bindPersistentDetails(detailsEl, `host-meters-${nodeId}`, hasHighDisk);
+
+    const uptimeStr = fmtUptime(h.uptimeSec);
+    const summBits = [
+      `宿主机与本地盘明细 (${1 + localVols.length} 卷`,
+      maxLocalPct > 0 ? `最高 ${maxLocalPct.toFixed(0)}%)` : ")",
+      typeof h.tempC === "number" ? `机温 ${h.tempC.toFixed(0)}°C` : "",
+      uptimeStr ? `在线 ${uptimeStr}` : "",
+    ].filter(Boolean);
+    const summ = el("summary", "compute-host-details-sum", summBits.join(" · "));
+    if (hasHighDisk) {
+      summ.appendChild(el("span", "badge badge-warn", "本地盘高水位"));
+    }
+    detailsEl.appendChild(summ);
+    detailsEl.appendChild(renderHostSystemMeters(h, row));
+    card.appendChild(detailsEl);
+
+    return card;
+  }
+
+  function renderUnifiedAcceleratorStage(stats) {
+    const allAccel = stats.hostRows.filter((r) => r.discrete.length > 0);
+    if (allAccel.length === 0) return null;
+
+    const filteredAccel = allAccel.filter((r) => {
+      if (filterMode === "free") return r.freeCards > 0;
+      if (filterMode === "hold") return r.holdCards > 0;
+      return true;
+    });
+
     const sec = el("section", "compute-card");
     const head = el("div", "compute-sec-head");
     const titleWrap = el("div", "");
-    titleWrap.appendChild(el("h3", "section-title", "算力空闲速查与同侪协调看板"));
+    titleWrap.appendChild(
+      el("h3", "section-title", `通用加速卡选池与单槽实时协调（${allAccel.length} 台 · ${stats.allCardsTotal} 卡）`),
+    );
     titleWrap.appendChild(
       el(
         "p",
         "compute-sec-sub",
-        "按当前可投递空闲资源动态置顶排序；自动识别显存已占但算力利用率 ≤ 5% 的挂机卡位以便组内协调，当前承载内网推理的节点在释放后自动归队通用池。",
+        "一屏融合 Slurm 分区一键启动、可协调成员归属与单卡显存/算力双维热力矩阵；进度条代表显存占用率，角标代表实时算力利用率。",
       ),
     );
     head.appendChild(titleWrap);
 
-    const pills = el("div", "compute-head-pills");
-    pills.appendChild(
-      el(
-        "span",
-        `badge ${stats.dispatchCardsFree > 0 ? "badge-ok" : "badge-neutral"}`,
-        `立即可投递 ${stats.dispatchCardsFree} 卡`,
-      ),
-    );
-    if (stats.dispatchCardsHold > 0) {
-      pills.appendChild(el("span", "badge badge-warn", `低算力占显存 ${stats.dispatchCardsHold} 卡（可协调）`));
-    }
+    const legend = el("div", "compute-slot-legend");
+    const legItems = [
+      { cls: "is-free", text: `空闲可投 (${stats.dispatchCardsFree})` },
+      { cls: "is-busy", text: "正常训练中" },
+      { cls: "is-hold", text: `空占可协调 (${stats.dispatchCardsHold})` },
+    ];
     if (stats.serviceCardsTotal > 0) {
-      pills.appendChild(el("span", "badge badge-accent", `当前承载推理 ${stats.serviceCardsTotal} 卡`));
+      legItems.push({ cls: "is-service", text: `推理常驻 (${stats.serviceCardsTotal})` });
     }
-    head.appendChild(pills);
+    for (const li of legItems) {
+      const pill = el("span", "compute-legend-pill");
+      pill.appendChild(el("span", `compute-legend-swatch ${li.cls}`));
+      pill.appendChild(el("span", "", li.text));
+      legend.appendChild(pill);
+    }
+    head.appendChild(legend);
     sec.appendChild(head);
 
-    const tableWrap = el("div", "compute-table-scroll");
-    const table = el("table", "compute-table");
-    const thead = el("thead");
-    const hr = el("tr");
-    for (const col of [
-      "算力节点与 Slurm 分区",
-      "当前调度状态",
-      "加速卡与显存余量",
-      "空闲 CPU 与内存",
-      "占用成员归属与协调线索",
-    ]) {
-      hr.appendChild(el("th", "", col));
+    if (filteredAccel.length === 0) {
+      const emptyBox = el(
+        "div",
+        "alert-empty",
+        filterMode === "free"
+          ? "当前筛选下暂无立即可投空闲加速卡，可切换至「可协调挂机」查看低算力占显存卡位或使用下方 CPU 队列。"
+          : "当前无低算力占显存挂机卡位，所有在用加速卡均处于正常计算状态。",
+      );
+      sec.appendChild(emptyBox);
+      return sec;
     }
-    thead.appendChild(hr);
-    table.appendChild(thead);
 
-    const tbody = el("tbody");
-    for (const row of stats.hostRows) {
-      const h = row.host;
-      const nodeId = h.nodeId || h.id || h.hostName;
-      const trEl = el("tr", "");
+    const grid = el("div", "compute-accel-hosts-grid");
+    for (const r of filteredAccel) {
+      grid.appendChild(renderAcceleratorHostCard(r));
+    }
+    sec.appendChild(grid);
+    return sec;
+  }
 
-      // Col 1: Node identity + Slurm partition + Rack U locator
-      const td1 = el("td", "compute-td-node");
-      const nameTop = el("div", "compute-node-top");
-      nameTop.appendChild(el("span", `dot ${stateDotTone(h.state)}`.trim()));
-      nameTop.appendChild(el("strong", "compute-node-title", h.displayName || nodeId));
-      if (h.roleLabel) {
-        nameTop.appendChild(
-          el("span", `badge ${row.isInferenceService ? "badge-accent" : "badge-neutral"}`, h.roleLabel),
-        );
+  function renderCpuPartitionsSection(stats) {
+    if (filterMode === "hold") return null;
+    const cpuRows = stats.hostRows.filter((r) => r.discrete.length === 0);
+    if (cpuRows.length === 0) return null;
+
+    // Group homogeneous CPU nodes by Slurm partitionId (e.g., cpu-epyc vs cpu)
+    const groupsMap = new Map();
+    for (const r of cpuRows) {
+      const pid = r.partitionId || "cpu";
+      if (!groupsMap.has(pid)) {
+        groupsMap.set(pid, []);
       }
-      td1.appendChild(nameTop);
+      groupsMap.get(pid).push(r);
+    }
 
-      const subRow = el("div", "compute-node-sub");
-      const ipText = h.ip && h.ip !== MASKED_IP_LABEL ? `${nodeId} · ${h.ip}` : nodeId;
-      subRow.appendChild(el("span", "compute-mono-sub", ipText));
-      if (row.slurmText) {
-        subRow.appendChild(el("span", "compute-mini-tag", `Slurm: ${row.slurmText}`));
-      }
-      if (cfg.showSshCopy && h.sshCommand && h.ip !== MASKED_IP_LABEL && h.ok) {
-        const copyBtn = el("button", "compute-inline-btn", h.sshCommand);
-        copyBtn.type = "button";
-        copyBtn.title = "复制节点命令";
-        copyBtn.addEventListener("click", () => copyToClipboard(copyBtn, h.sshCommand));
-        subRow.appendChild(copyBtn);
-      }
-      if (onLocateInfra && canLocateInfra && canLocateInfra(nodeId)) {
-        const locBtn = el("button", "compute-inline-btn", "机柜 U 位 →");
-        locBtn.type = "button";
-        locBtn.title = "在五机柜物理立面图中定位该服务器";
-        locBtn.addEventListener("click", () => onLocateInfra(nodeId));
-        subRow.appendChild(locBtn);
-      }
-      td1.appendChild(subRow);
-      trEl.appendChild(td1);
+    const groupEntries = [...groupsMap.entries()].sort((a, b) => {
+      const maxMemA = Math.max(...a[1].map((r) => r.totalMemGib || 0));
+      const maxMemB = Math.max(...b[1].map((r) => r.totalMemGib || 0));
+      return maxMemB - maxMemA;
+    });
 
-      // Col 2: Dispatch availability badge + 1-click partition launch
-      const td2 = el("td", "compute-td-metric");
-      td2.appendChild(el("span", `badge ${row.statusTone}`, row.statusText));
-      const launchRow = buildQuickLaunchRow(row);
-      if (launchRow) td2.appendChild(launchRow);
-      trEl.appendChild(td2);
+    const sec = el("section", "compute-card");
+    const head = el("div", "compute-sec-head");
+    const titleWrap = el("div", "");
+    titleWrap.appendChild(
+      el("h3", "section-title", `通用与大内存 CPU 队列分区投递（${groupEntries.length} 个分区 · ${cpuRows.length} 台节点）`),
+    );
+    titleWrap.appendChild(
+      el(
+        "p",
+        "compute-sec-sub",
+        "按 Slurm 投递分区聚合展示队列可申请核数与物理空闲内存，避免 10 台同构节点重复刷屏；点击下方折叠栏可展开单机负载与本地盘水位。",
+      ),
+    );
+    head.appendChild(titleWrap);
+    sec.appendChild(head);
 
-      // Col 3: GPUs / PPUs
-      const td3 = el("td", "compute-td-metric compute-mono");
-      if (row.isInferenceService && row.discrete.length > 0) {
-        td3.appendChild(el("strong", "", `承载推理 (${row.discrete.length} 卡)`));
-        td3.appendChild(
-          el(
-            "div",
-            "compute-mono-sub",
-            `均载 ${row.avgUtil.toFixed(0)}% · 显存 ${(row.usedVramMib / 1024).toFixed(0)}/${(row.totalVramMib / 1024).toFixed(0)} GiB`,
-          ),
-        );
-      } else if (row.discrete.length > 0) {
-        td3.appendChild(el("strong", "", `空闲 ${row.freeCards} / ${row.discrete.length} 卡`));
-        td3.appendChild(
-          el(
-            "div",
-            "compute-mono-sub",
-            `余 ${(row.freeVramMib / 1024).toFixed(1)} / ${(row.totalVramMib / 1024).toFixed(0)} GiB 显存`,
-          ),
-        );
-      } else {
-        td3.appendChild(el("span", "compute-muted", "通用 CPU 节点"));
-      }
-      trEl.appendChild(td3);
+    const partGrid = el("div", "compute-cpu-part-grid");
+    for (const [pid, rows] of groupEntries) {
+      const onlineRows = rows.filter((r) => r.host.ok);
+      const totalCores = onlineRows.reduce((s, r) => s + r.hostCores, 0);
+      const physFreeCores = onlineRows.reduce((s, r) => s + r.freeCores, 0);
+      const totalMemGib = onlineRows.reduce((s, r) => s + r.totalMemGib, 0);
+      const freeMemGib = onlineRows.reduce((s, r) => s + r.freeMemGib, 0);
+      const maxNodeMemGib = Math.max(0, ...rows.map((r) => r.totalMemGib || 0));
 
-      // Col 4: CPU & RAM
-      const td4 = el("td", "compute-td-metric compute-mono");
-      if (row.hostCores > 0) {
-        td4.appendChild(el("strong", "", `余 ~${row.freeCores} / ${row.hostCores} 核`));
-        td4.appendChild(
-          el("div", "compute-mono-sub", `余 ${row.freeMemGib.toFixed(0)} / ${row.totalMemGib.toFixed(0)} GiB 内存`),
-        );
-      } else {
-        td4.appendChild(el("span", "compute-muted", "--"));
-      }
-      trEl.appendChild(td4);
-
-      // Col 5: Occupants & Coordination Chips
-      const td5 = el("td", "compute-td-owners");
-      const chips = el("div", "compute-chip-wrap");
-      if (row.isInferenceService) {
-        chips.appendChild(
-          el("span", "badge badge-accent", h.serviceSummary || "当前承载内网大模型推理 API"),
-        );
-        if (cfg.llmDocUrl) {
-          const apiLink = el("a", "compute-inline-link", "API 调用说明 →");
-          apiLink.href = cfg.llmDocUrl;
-          chips.appendChild(apiLink);
+      let slurmAlloc = 0;
+      let slurmTotal = 0;
+      let hasSlurm = false;
+      for (const r of onlineRows) {
+        if (r.slurmInfo.allocCores !== null && r.slurmInfo.totalCores !== null) {
+          slurmAlloc += r.slurmInfo.allocCores;
+          slurmTotal += r.slurmInfo.totalCores;
+          hasSlurm = true;
         }
       }
-      for (const [_uid, info] of row.holdByOwner.entries()) {
-        const holdChip = el(
-          "span",
-          "badge badge-warn",
-          `${info.label} · 占${info.cards}卡 ${info.gib.toFixed(1)}G (算力${info.util.toFixed(0)}%·可协调)`,
-        );
-        holdChip.title = "显存占用 ≥ 15% 但算力利用率 ≤ 5%，可联系该成员确认是否释放卡位";
-        chips.appendChild(holdChip);
-      }
-      for (const [_uid, info] of row.activeByOwner.entries()) {
-        chips.appendChild(
-          el(
-            "span",
-            "badge badge-neutral",
-            `${info.label} · ${info.cards}卡 ${info.gib.toFixed(1)}G (算力${info.maxUtil.toFixed(0)}%)`,
-          ),
-        );
-      }
-      for (const u of row.cpuHeavyUsers) {
-        const uparts = getUserDisplayParts(u);
-        const cmdSuffix = u.topCommand ? ` (${u.topCommand})` : "";
-        chips.appendChild(
-          el(
-            "span",
-            "badge badge-neutral",
-            `${uparts.pairedLabel} · ${(u.cpuCoresUsed || 0).toFixed(1)}核/${(u.memUsedGib || 0).toFixed(0)}G${cmdSuffix}`,
-          ),
-        );
-      }
-      if (chips.childNodes.length > 0) {
-        td5.appendChild(chips);
-      } else {
-        td5.appendChild(el("span", "compute-muted", h.ok ? "当前无重度占用进程" : "心跳超时"));
-      }
-      trEl.appendChild(td5);
+      const slurmFree = hasSlurm ? Math.max(0, slurmTotal - slurmAlloc) : null;
 
-      tbody.appendChild(trEl);
+      if (filterMode === "free" && physFreeCores < 4 && (slurmFree !== null && slurmFree < 4)) {
+        continue;
+      }
+
+      const isHighMem = maxNodeMemGib >= 512 || pid.includes("epyc");
+      const partTitle = isHighMem
+        ? `大内存生信与多组学 CPU 分区 (${pid})`
+        : `通用高密与标准计算 CPU 分区 (${pid})`;
+
+      const pCard = el("article", "compute-part-card");
+      const pHead = el("div", "compute-host-head");
+      const pLeft = el("div", "compute-host-title-block");
+      const pTitleRow = el("div", "compute-node-top");
+      pTitleRow.appendChild(el("span", `dot ${onlineRows.length === rows.length ? "up" : "warn"}`));
+      pTitleRow.appendChild(el("strong", "compute-node-title", partTitle));
+      pTitleRow.appendChild(
+        el("span", "badge badge-neutral", `${onlineRows.length}/${rows.length} 台 · 单机最高 ${Math.round(maxNodeMemGib)} GiB 内存`),
+      );
+      pLeft.appendChild(pTitleRow);
+
+      const pSub = el("div", "compute-node-sub");
+      pSub.appendChild(el("span", "compute-mini-tag", `Slurm 分区: ${pid}`));
+      if (hasSlurm) {
+        pSub.appendChild(
+          el("span", "compute-mini-tag", `队列已分配 ${slurmAlloc}/${slurmTotal} 核 (空闲 ${slurmFree} 核)`),
+        );
+      }
+      pSub.appendChild(
+        el(
+          "span",
+          "compute-mono-sub",
+          `物理空闲 ~${physFreeCores}/${totalCores} 核 · 可用内存 ${freeMemGib.toFixed(0)}/${totalMemGib.toFixed(0)} GiB`,
+        ),
+      );
+      pLeft.appendChild(pSub);
+      pHead.appendChild(pLeft);
+
+      const pRight = el("div", "compute-host-head-right");
+      const launchRow = buildQuickLaunchRow(
+        { host: { ok: onlineRows.length > 0, nodeId: "" }, discrete: [], partitionId: pid, isInferenceService: false },
+        { forceEnableCpu: onlineRows.length > 0 },
+      );
+      if (launchRow) pRight.appendChild(launchRow);
+      pHead.appendChild(pRight);
+      pCard.appendChild(pHead);
+
+      // Active heavy users across this CPU partition (deduplicated)
+      const partUsersMap = new Map();
+      for (const r of rows) {
+        for (const u of r.cpuHeavyUsers) {
+          const uk = u.userId || u.user;
+          if (!partUsersMap.has(uk)) partUsersMap.set(uk, u);
+        }
+      }
+      if (partUsersMap.size > 0) {
+        const uChips = el("div", "compute-chip-wrap");
+        for (const u of [...partUsersMap.values()].slice(0, 6)) {
+          const uparts = getUserDisplayParts(u);
+          uChips.appendChild(
+            el(
+              "span",
+              "badge badge-neutral",
+              `${uparts.pairedLabel} · ${(u.cpuCoresUsed || 0).toFixed(0)}核/${(u.memUsedGib || 0).toFixed(0)}G`,
+            ),
+          );
+        }
+        pCard.appendChild(uChips);
+      }
+
+      // Collapsible Per-Node Compact Table
+      const sortedNodes = [...rows].sort((a, b) =>
+        String(a.host.nodeId || a.host.id || "").localeCompare(String(b.host.nodeId || b.host.id || ""), "en", {
+          numeric: true,
+        }),
+      );
+      const anyNodeAlert = sortedNodes.some((r) => {
+        if (!r.host.ok) return true;
+        const maxDisk = Math.max(
+          Number(r.host.diskUsedPct) || 0,
+          ...(r.host.storageVolumes || []).map((v) => Number(v.usedPct) || 0),
+        );
+        return maxDisk >= 88;
+      });
+
+      const detailsEl = el("details", "compute-host-details");
+      bindPersistentDetails(detailsEl, `cpu-part-${pid}`, anyNodeAlert);
+      detailsEl.appendChild(
+        el(
+          "summary",
+          "compute-host-details-sum",
+          `展开查看 ${rows.length} 台单机队列分配、物理负载与本地盘水位`,
+        ),
+      );
+
+      const tblWrap = el("div", "compute-table-scroll");
+      const tbl = el("table", "compute-table compute-compact-node-table");
+      const thead = el("thead");
+      const hr = el("tr");
+      for (const col of ["节点", "Slurm 队列分配", "宿主机物理 CPU", "物理空闲内存", "本地盘最高水位"]) {
+        hr.appendChild(el("th", "", col));
+      }
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+
+      const tbody = el("tbody");
+      for (const r of sortedNodes) {
+        const nh = r.host;
+        const nid = nh.nodeId || nh.id || nh.hostName;
+        const tr = el("tr", "");
+
+        const tdN = el("td", "");
+        const nLine = el("div", "compute-node-top");
+        nLine.appendChild(el("span", `dot ${stateDotTone(nh.state)}`.trim()));
+        nLine.appendChild(el("strong", "compute-mono", nid));
+        if (onLocateInfra && canLocateInfra && canLocateInfra(nid)) {
+          const locBtn = el("button", "compute-inline-btn", "U位");
+          locBtn.type = "button";
+          locBtn.addEventListener("click", () => onLocateInfra(nid));
+          nLine.appendChild(locBtn);
+        }
+        tdN.appendChild(nLine);
+        tr.appendChild(tdN);
+
+        const tdS = el("td", "compute-mono");
+        tdS.textContent =
+          r.slurmInfo.allocCores !== null && r.slurmInfo.totalCores !== null
+            ? `${r.slurmInfo.allocCores}/${r.slurmInfo.totalCores} 核 (${r.slurmInfo.state || "online"})`
+            : r.slurmText || pid;
+        tr.appendChild(tdS);
+
+        const tdC = el("td", "compute-mono");
+        tdC.textContent =
+          typeof nh.cpuPct === "number"
+            ? `${nh.cpuPct.toFixed(0)}% (余 ~${r.freeCores}/${r.hostCores} 核)`
+            : "--";
+        tr.appendChild(tdC);
+
+        const tdM = el("td", "compute-mono");
+        tdM.textContent =
+          r.totalMemGib > 0 ? `余 ${r.freeMemGib.toFixed(0)} / ${r.totalMemGib.toFixed(0)} GiB` : "--";
+        tr.appendChild(tdM);
+
+        const localVols = (nh.storageVolumes || []).filter((v) => v.mount !== "/" && v.label !== ROOT_VOLUME_LABEL);
+        let topDiskLabel = typeof nh.diskUsedPct === "number" ? `/ (${nh.diskUsedPct.toFixed(0)}%)` : "--";
+        let topDiskPct = Number(nh.diskUsedPct) || 0;
+        for (const lv of localVols) {
+          const vp = Number(lv.usedPct) || 0;
+          if (vp >= topDiskPct) {
+            topDiskPct = vp;
+            topDiskLabel = `${lv.mount || lv.label} (${vp.toFixed(0)}%)`;
+          }
+        }
+        const tdD = el("td", "compute-mono");
+        tdD.appendChild(
+          el(
+            "span",
+            topDiskPct >= 85 ? "badge badge-warn" : "compute-mono-sub",
+            topDiskLabel,
+          ),
+        );
+        tr.appendChild(tdD);
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      tblWrap.appendChild(tbl);
+      detailsEl.appendChild(tblWrap);
+      pCard.appendChild(detailsEl);
+
+      partGrid.appendChild(pCard);
     }
-    table.appendChild(tbody);
-    tableWrap.appendChild(table);
-    sec.appendChild(tableWrap);
+
+    if (partGrid.childNodes.length === 0) return null;
+    sec.appendChild(partGrid);
     return sec;
   }
 
@@ -978,31 +1617,34 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     const sec = el("section", "compute-card");
     const head = el("div", "compute-sec-head");
     const titleWrap = el("div", "");
-    titleWrap.appendChild(el("h3", "section-title", "分层存储池写盘准入指引与暂存盘水位"));
+    titleWrap.appendChild(el("h3", "section-title", "分层存储池写盘红绿灯与冷归档专库"));
     titleWrap.appendChild(
-      el("p", "compute-sec-sub", "统一按「架构代号 #序号 业务分区」标准标识各分层存储池可写余量与挂载路径，并对高水位本地盘提前预警"),
+      el(
+        "p",
+        "compute-sec-sub",
+        "主次分层展示：上方为日常科研读写双主池准入红绿灯，下方紧凑状态条汇总全网只读挂载的历史冷归档专库。",
+      ),
     );
     head.appendChild(titleWrap);
 
-    const writablePools = volInfo.poolVols.filter((v) => !v.readOnly && v.poolRole !== "cold_archive");
-    const writableFreeGib = writablePools.reduce(
+    const writableFreeGib = volInfo.writableVols.reduce(
       (acc, v) => acc + Math.max(0, (Number(v.totalGib) || 0) - (Number(v.usedGib) || 0)),
       0,
     );
     if (writableFreeGib > 0) {
-      head.appendChild(el("span", "badge badge-ok", `共享池可写余量 ${fmtStorageGib(writableFreeGib)}`));
+      head.appendChild(el("span", "badge badge-ok", `活跃池可写总余量 ${fmtStorageGib(writableFreeGib)}`));
     }
     sec.appendChild(head);
 
-    if (volInfo.poolVols.length > 0) {
-      const grid = el("div", "compute-storage-grid");
-      for (const v of volInfo.poolVols) {
+    // 1. Prominent 2-Column Active Writable Storage Cards
+    if (volInfo.writableVols.length > 0) {
+      const grid = el("div", "compute-storage-grid is-writable-hero");
+      for (const v of volInfo.writableVols) {
         const usedGib = Number(v.usedGib) || 0;
         const totalGib = Number(v.totalGib) || 0;
         const usedPct = Number(v.usedPct) || 0;
         const freeGib = Math.max(0, totalGib - usedGib);
-        const isReadOnly = Boolean(v.readOnly || v.poolRole === "cold_archive");
-        const isHighActive = !isReadOnly && (v.poolRole === "bio_active" || usedPct >= 85);
+        const isHighActive = v.poolRole === "bio_active" || usedPct >= 82;
 
         const disp = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
         const displayMount = disp.mountPath || v.mount || "";
@@ -1022,7 +1664,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         const pLeft = el("div", "compute-pool-title-wrap");
         pLeft.appendChild(el("strong", "compute-pool-title", disp.fullLabel));
         const pMountRow = el("div", "compute-pool-mount");
-        if (displayMount) pMountRow.appendChild(el("span", "compute-mono-sub", displayMount));
+        if (displayMount) pMountRow.appendChild(el("span", "compute-mono-sub", `挂载路径 ${displayMount}`));
         if (disp.onlineTag) pMountRow.appendChild(el("span", "badge badge-neutral", disp.onlineTag));
         if (disp.healthTag) pMountRow.appendChild(el("span", "badge badge-warn", disp.healthTag));
         pLeft.appendChild(pMountRow);
@@ -1030,18 +1672,14 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
 
         const roleBadge =
           v.poolRole === "ai_primary"
-            ? ["badge-ok", "主力池 · 推荐写入"]
-            : isReadOnly
-              ? ["badge-neutral", "只读冷归档"]
-              : isHighActive
-                ? ["badge-warn", "活跃池 · 高水位限写"]
-                : ["badge-ok", "共享读写池"];
+            ? ["badge-ok", "绿灯主力池 · 推荐写入"]
+            : isHighActive
+              ? ["badge-warn", "黄灯活跃池 · 限写准入"]
+              : ["badge-ok", "共享读写池"];
         pHead.appendChild(el("span", `badge ${roleBadge[0]}`, roleBadge[1]));
         card.appendChild(pHead);
 
-        card.appendChild(
-          el("div", "compute-pool-free", `${isReadOnly ? "归档余量" : "可写余量"} ${fmtStorageGib(freeGib)}`),
-        );
+        card.appendChild(el("div", "compute-pool-free", `可写余量 ${fmtStorageGib(freeGib)}`));
 
         const meterMeta = el("div", "compute-meter-meta");
         meterMeta.appendChild(el("span", "", `已用 ${fmtStorageGib(usedGib)} / ${fmtStorageGib(totalGib)}`));
@@ -1049,24 +1687,50 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         card.appendChild(meterMeta);
 
         const bar = el("div", "cap-bar");
-        const isDanger = (!isReadOnly && usedPct >= 92) || usedPct >= 96;
-        const isWarn = (!isReadOnly && usedPct >= 85) || Boolean(disp.healthTag);
-        const fill = el("div", `cap-fill ${isDanger ? "is-danger" : isWarn ? "is-warn" : ""}`.trim());
+        const isDanger = usedPct >= 92;
+        const isWarn = isHighActive || usedPct >= 82 || Boolean(disp.healthTag);
+        const fill = el("div", `cap-fill ${isDanger ? "is-danger" : isWarn ? "is-warn" : "is-ok"}`.trim());
         fill.style.width = `${Math.max(0, Math.min(100, usedPct)).toFixed(1)}%`;
         bar.appendChild(fill);
         card.appendChild(bar);
 
-        const defaultGuidance = isReadOnly
-          ? "全网双层只读挂载归档卷，结题数据请投递至归档入口统一封存入库。"
-          : isHighActive
-            ? "水位较高，仅限在研活跃中间结果，大体积新数据集与模型权重请写入主力池。"
-            : "多节点高速共享主力池，适合存放主力科研代码、活跃队列与训练权重。";
+        const defaultGuidance = isHighActive
+          ? "高水位限写：仅限在研生信与基因活跃中间结果，严禁直接写入新批次原始测序或大模型权重。"
+          : "多节点高速共享主力池：空间充裕，推荐存放主力科研代码、多模态数据集与大模型训练检查点。";
         card.appendChild(el("p", "compute-pool-guidance", v.guidance || defaultGuidance));
         grid.appendChild(card);
       }
       sec.appendChild(grid);
     }
 
+    // 2. Compact Read-Only Cold Archive Bar
+    if (volInfo.archiveVols.length > 0) {
+      const archBar = el("div", "compute-ro-archive-bar");
+      const archLeft = el("div", "compute-ro-archive-left");
+      archLeft.appendChild(el("span", "badge badge-neutral", "只读冷归档专库"));
+      for (const v of volInfo.archiveVols) {
+        const usedGib = Number(v.usedGib) || 0;
+        const totalGib = Number(v.totalGib) || 0;
+        const usedPct = Number(v.usedPct) || 0;
+        const freeGib = Math.max(0, totalGib - usedGib);
+        const disp = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
+        const chip = el("span", "compute-ro-chip");
+        chip.title = `${disp.fullLabel} (${disp.mountPath || v.mount || ""}) · 已用 ${fmtStorageGib(usedGib)} / ${fmtStorageGib(totalGib)} · 归档余量 ${fmtStorageGib(freeGib)}`;
+        chip.appendChild(el("strong", "", disp.shortTitle));
+        chip.appendChild(el("span", "compute-mono-sub", `${usedPct.toFixed(0)}% (余 ${fmtStorageGib(freeGib)})`));
+        if (disp.onlineTag) chip.appendChild(el("span", "badge badge-neutral", disp.onlineTag));
+        if (disp.healthTag) chip.appendChild(el("span", "badge badge-warn", disp.healthTag));
+        archLeft.appendChild(chip);
+      }
+      archBar.appendChild(archLeft);
+
+      const archLink = el("a", "compute-inline-link", "检索数据与冷归档目录 →");
+      archLink.href = "/archive-search/";
+      archBar.appendChild(archLink);
+      sec.appendChild(archBar);
+    }
+
+    // 3. High-Watermark Node Local Scratch Warning Strip
     if (volInfo.highScratch.length > 0) {
       const strip = el("div", "compute-scratch-strip");
       strip.setAttribute("role", "status");
@@ -1074,7 +1738,12 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       for (const v of volInfo.highScratch) {
         const freeGib = Math.max(0, (Number(v.totalGib) || 0) - (Number(v.usedGib) || 0));
         const inner = stripRedundantHostPrefix(v.label, v.hostName);
-        const rawTag = v.hostName && inner.startsWith("/") ? `${v.hostName}:${inner}` : v.hostName ? `${v.hostName}:${v.mount || inner}` : inner;
+        const rawTag =
+          v.hostName && inner.startsWith("/")
+            ? `${v.hostName}:${inner}`
+            : v.hostName
+              ? `${v.hostName}:${v.mount || inner}`
+              : inner;
         const disp = parseStorageVolumeDisplay(rawTag, v.mount || "");
         strip.appendChild(
           el(
@@ -1085,252 +1754,68 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         );
       }
       strip.appendChild(
-        el("span", "compute-muted", "请及时将冷权重与历史中间目录迁入主存储池或申请冷归档，避免满盘中断作业。"),
+        el("span", "compute-muted", "请及时将冷权重与历史中间目录迁入共享主力池或申请冷归档，避免满盘中断作业。"),
       );
       sec.appendChild(strip);
     }
     return sec;
   }
 
-  function renderHostCard(row) {
-    const h = row.host;
-    const nodeId = h.nodeId || h.id || h.hostName;
-    const card = el("article", "compute-host-card");
+  function renderCollapsibleFoundationStrip(services) {
+    if (!Array.isArray(services) || services.length === 0) return null;
+    const okCnt = services.filter((s) => s.ok).length;
+    const allOk = okCnt === services.length;
 
-    const head = el("div", "compute-host-head");
-    const left = el("div", "compute-host-title-block");
-    const titleLine = el("div", "compute-node-top");
-    titleLine.appendChild(el("span", `dot ${stateDotTone(h.state)}`.trim()));
-    titleLine.appendChild(el("strong", "compute-node-title", h.displayName || nodeId));
-    if (h.roleLabel) {
-      titleLine.appendChild(
-        el("span", `badge ${row.isInferenceService ? "badge-accent" : "badge-neutral"}`, h.roleLabel),
-      );
+    const detailsEl = el("details", "compute-card compute-infra-details");
+    bindPersistentDetails(detailsEl, "foundation-services-strip", !allOk);
+
+    const summ = el("summary", "compute-infra-summary");
+    const left = el("div", "compute-infra-sum-left");
+    left.appendChild(el("span", `dot ${allOk ? "up" : "warn"}`));
+    left.appendChild(el("strong", "", "集群调度、统一身份与推理底座状态"));
+    left.appendChild(
+      el("span", `badge ${allOk ? "badge-ok" : "badge-warn"}`, `${okCnt}/${services.length} 运行正常`),
+    );
+    for (const svc of services) {
+      const shortName = String(svc.name || svc.id || "").split("(")[0].trim();
+      const pill = el("span", "compute-mini-tag", shortName);
+      left.appendChild(pill);
     }
-    left.appendChild(titleLine);
+    summ.appendChild(left);
+    summ.appendChild(el("span", "compute-muted", "展开运维详情 ▾"));
+    detailsEl.appendChild(summ);
 
-    const subBits = [nodeId, h.ip && h.ip !== MASKED_IP_LABEL ? h.ip : "", row.slurmText ? `Slurm ${row.slurmText}` : ""].filter(Boolean);
-    const subRow = el("div", "compute-node-sub");
-    subRow.appendChild(el("span", "compute-mono-sub", subBits.join(" · ")));
-    if (onLocateInfra && canLocateInfra && canLocateInfra(nodeId)) {
-      const locBtn = el("button", "compute-inline-btn", "机柜 U 位 →");
-      locBtn.type = "button";
-      locBtn.addEventListener("click", () => onLocateInfra(nodeId));
-      subRow.appendChild(locBtn);
-    }
-    left.appendChild(subRow);
-    const cardLaunchRow = buildQuickLaunchRow(row);
-    if (cardLaunchRow) left.appendChild(cardLaunchRow);
-    head.appendChild(left);
-    head.appendChild(el("span", `badge ${stateBadgeTone(h.state)}`, stateLabelZh(h.state)));
-    card.appendChild(head);
+    const grid = el("div", "compute-services-grid compute-infra-body");
+    for (const svc of services) {
+      const card = el("article", "compute-svc-item");
+      const top = el("div", "compute-svc-top");
+      const nWrap = el("div", "compute-svc-name-wrap");
+      nWrap.appendChild(el("span", `dot ${stateDotTone(svc.state)}`.trim()));
+      nWrap.appendChild(el("strong", "compute-svc-name", svc.name || svc.id));
+      top.appendChild(nWrap);
+      top.appendChild(el("span", `badge ${stateBadgeTone(svc.state)}`, stateLabelZh(svc.state)));
+      card.appendChild(top);
 
-    const uptimeStr = fmtUptime(h.uptimeSec);
-    const statPills = [
-      row.hostCores > 0 ? `${row.hostCores} 核` : "",
-      typeof h.cpuPct === "number" ? `CPU ${h.cpuPct.toFixed(1)}%` : "",
-      typeof h.load1 === "number" ? `1m 负载 ${h.load1.toFixed(2)}` : "",
-      typeof h.tempC === "number" ? `${h.tempC.toFixed(0)}°C` : "",
-      uptimeStr ? `运行 ${uptimeStr}` : "",
-    ].filter(Boolean);
-    if (statPills.length > 0) {
-      const stRow = el("div", "compute-host-stats");
-      for (const s of statPills) {
-        stRow.appendChild(el("span", "", s));
+      if (svc.summary) {
+        card.appendChild(el("div", "compute-svc-summary", svc.summary));
       }
-      card.appendChild(stRow);
-    }
 
-    if (row.discrete.length > 0) {
-      const gpuBlock = el("div", "compute-gpu-block");
-      const gHead = el("div", "compute-gpu-head");
-      const firstModel = row.discrete[0]?.name || "GPU";
-      gHead.appendChild(
-        el(
-          "span",
-          "compute-mono-sub",
-          `${row.discrete.length}× ${firstModel} · 显存 ${(row.usedVramMib / 1024).toFixed(0)}/${(row.totalVramMib / 1024).toFixed(0)} GiB`,
-        ),
-      );
-      if (row.isInferenceService) {
-        gHead.appendChild(el("span", "badge badge-accent", `承载推理 · 均载 ${row.avgUtil.toFixed(0)}%`));
-      } else if (row.freeCards > 0) {
-        gHead.appendChild(el("span", "badge badge-ok", `空闲 ${row.freeCards}/${row.discrete.length} 卡`));
-      } else if (row.holdCards > 0) {
-        gHead.appendChild(el("span", "badge badge-warn", `${row.holdCards} 卡可协调`));
-      } else {
-        gHead.appendChild(el("span", "badge badge-neutral", "全部在跑"));
-      }
-      gpuBlock.appendChild(gHead);
-
-      const slotGrid = el("div", "compute-slot-grid");
-      for (const g of row.discrete) {
-        const hasVram = typeof g.vramTotalMib === "number" && g.vramTotalMib > 0 && typeof g.vramUsedMib === "number";
-        const vramPct = hasVram ? Math.min(100, Math.round((g.vramUsedMib / g.vramTotalMib) * 100)) : 0;
-        const util = typeof g.utilPct === "number" ? Math.max(0, Math.min(100, g.utilPct)) : 0;
-        const barPct = Math.max(util, vramPct);
-        const isIdle = !row.isInferenceService && util < 15 && vramPct < 15;
-        const isHold =
-          !row.isInferenceService && !isIdle && util <= 5 && (vramPct >= 15 || (g.vramUsedMib || 0) >= 2048);
-        const isBusy = !row.isInferenceService && (util >= 75 || vramPct >= 85);
-
-        const prefix = g.vendor === "ppu" ? `PPU #${g.index}` : g.vendor === "ascend" ? `NPU #${g.index}` : `GPU #${g.index}`;
-        const rawFirst = Array.isArray(g.owners) && g.owners.length > 0 ? String(g.owners[0]).trim() : "";
-        const ownerParsed = rawFirst ? parseOwnerToken(rawFirst) : null;
-
-        let tagTxt = "运行中";
-        if (row.isInferenceService) {
-          tagTxt = rawFirst && !GENERIC_SERVICE_OWNERS.has(rawFirst) ? rawFirst : "承载推理";
-        } else if (isIdle) {
-          tagTxt = "空闲可用";
-        } else if (isHold) {
-          tagTxt = ownerParsed?.displayName ? `${ownerParsed.displayName} · 可协调` : "低算力可协调";
-        } else if (ownerParsed?.displayName) {
-          tagTxt = ownerParsed.displayName;
-        } else if (isBusy) {
-          tagTxt = "满载训练";
+      const metrics = svc.metrics && typeof svc.metrics === "object" ? Object.entries(svc.metrics) : [];
+      const detailPairs = metrics.filter(([k]) => k !== "角色" && k !== "Role").slice(0, 3);
+      if (detailPairs.length > 0) {
+        const kvList = el("div", "compute-svc-kv");
+        for (const [k, v] of detailPairs) {
+          const r = el("div", "compute-svc-kv-row");
+          r.appendChild(el("span", "compute-svc-k", k));
+          r.appendChild(el("strong", "compute-svc-v", String(v)));
+          kvList.appendChild(r);
         }
-
-        const tile = el(
-          "div",
-          [
-            "compute-slot-tile",
-            row.isInferenceService ? "is-service" : isIdle ? "is-free" : isHold ? "is-hold" : "",
-          ]
-            .filter(Boolean)
-            .join(" "),
-        );
-
-        const metricBits = [
-          typeof g.utilPct === "number" ? `算力 ${g.utilPct.toFixed(0)}%` : "",
-          hasVram ? `${(g.vramUsedMib / 1024).toFixed(1)}/${(g.vramTotalMib / 1024).toFixed(0)}G` : "",
-          typeof g.tempC === "number" ? `${g.tempC.toFixed(0)}°C` : "",
-        ].filter(Boolean);
-
-        const ownersFull = Array.isArray(g.owners)
-          ? g.owners.map((ow) => parseOwnerToken(ow).label).filter(Boolean)
-          : [];
-        tile.title = [
-          `${prefix} · ${g.name || "Accelerator"}`,
-          metricBits.join(" · "),
-          !row.isInferenceService && ownersFull.length > 0
-            ? `占用: ${ownersFull.join(", ")}`
-            : tagTxt,
-        ].join(" | ");
-
-        const sTop = el("div", "compute-slot-top");
-        sTop.appendChild(el("span", "compute-slot-id", prefix));
-        sTop.appendChild(el("span", "compute-slot-owner", tagTxt));
-        tile.appendChild(sTop);
-
-        tile.appendChild(el("div", "compute-slot-metrics", metricBits.join(" · ")));
-        const sBar = el("div", "cap-bar");
-        const sFill = el("div", `cap-fill ${isHold || isBusy ? "is-warn" : ""}`.trim());
-        sFill.style.width = `${barPct}%`;
-        sBar.appendChild(sFill);
-        tile.appendChild(sBar);
-
-        slotGrid.appendChild(tile);
+        card.appendChild(kvList);
       }
-      gpuBlock.appendChild(slotGrid);
-      card.appendChild(gpuBlock);
+      grid.appendChild(card);
     }
-
-    // System meters (CPU, RAM, Root Disk, Extra Local Scratch)
-    const sysGrid = el("div", "compute-sys-meters");
-    const addMeter = (label, rightTxt, pct, warnThreshold = 88) => {
-      const m = el("div", "compute-meter-item");
-      const meta = el("div", "compute-meter-meta");
-      meta.appendChild(el("span", "", label));
-      meta.appendChild(el("span", "compute-mono", rightTxt));
-      m.appendChild(meta);
-      const b = el("div", "cap-bar");
-      const f = el("div", `cap-fill ${pct >= 94 ? "is-danger" : pct >= warnThreshold ? "is-warn" : ""}`.trim());
-      f.style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
-      b.appendChild(f);
-      m.appendChild(b);
-      sysGrid.appendChild(m);
-    };
-
-    if (typeof h.cpuPct === "number") {
-      addMeter(
-        "CPU 负载",
-        row.hostCores > 0 ? `${(h.load1 || 0).toFixed(1)} / ${row.hostCores}核 (${h.cpuPct.toFixed(0)}%)` : `${h.cpuPct.toFixed(1)}%`,
-        h.cpuPct,
-      );
-    }
-    if (h.memTotalMib > 0) {
-      const usedMib = Math.max(0, h.memTotalMib - (h.memAvailMib || 0));
-      const mPct = Math.round((usedMib / h.memTotalMib) * 100);
-      addMeter("内存占用", `${(usedMib / 1024).toFixed(0)} / ${(h.memTotalMib / 1024).toFixed(0)} GiB (${mPct}%)`, mPct);
-    }
-    if (typeof h.diskUsedPct === "number") {
-      addMeter("根分区", `${h.diskUsedPct.toFixed(1)}%`, h.diskUsedPct, 85);
-    }
-    for (const v of h.storageVolumes || []) {
-      if (v.mount === "/" || v.label === ROOT_VOLUME_LABEL) continue;
-      const cleanName = stripRedundantHostPrefix(v.label, h.hostName, nodeId, h.id);
-      const mountLabel = v.mount && String(v.mount).startsWith("/") ? String(v.mount) : cleanName;
-      const vPct = Number(v.usedPct) || 0;
-      addMeter(
-        `本地盘 ${mountLabel}`,
-        `${fmtStorageGib(v.usedGib)} / ${fmtStorageGib(v.totalGib)} (${vPct.toFixed(0)}%)`,
-        vPct,
-        85,
-      );
-    }
-    card.appendChild(sysGrid);
-    return card;
-  }
-
-  function renderHostVitalsSection(stats) {
-    if (stats.hostRows.length === 0) return null;
-    const sec = el("section", "compute-card");
-    const head = el("div", "compute-sec-head");
-    const titleWrap = el("div", "");
-    titleWrap.appendChild(el("h3", "section-title", "单机加速卡槽位与宿主机负载明细"));
-    titleWrap.appendChild(
-      el("p", "compute-sec-sub", "按通用加速卡节点与通用大内存 CPU 节点分组平铺，悬停任意卡槽可查看完整显存归属与实时温度"),
-    );
-    head.appendChild(titleWrap);
-    head.appendChild(
-      el(
-        "span",
-        `badge ${stats.onlineHostsCount === stats.hosts.length ? "badge-ok" : "badge-warn"}`,
-        `${stats.onlineHostsCount}/${stats.hosts.length} 台正常`,
-      ),
-    );
-    sec.appendChild(head);
-
-    const byOriginalOrder = [...stats.hostRows].sort((a, b) =>
-      String(a.host.nodeId || a.host.id || "").localeCompare(String(b.host.nodeId || b.host.id || ""), "en", {
-        numeric: true,
-      }),
-    );
-    const accelRows = byOriginalOrder.filter((r) => r.discrete.length > 0);
-    const cpuRows = byOriginalOrder.filter((r) => r.discrete.length === 0);
-
-    if (accelRows.length > 0) {
-      const tier = el("div", "compute-host-tier");
-      tier.appendChild(
-        el("h4", "compute-tier-title", `通用 GPU / PPU 加速节点（${accelRows.length} 台 · ${stats.allCardsTotal} 卡）`),
-      );
-      const grid = el("div", "compute-accel-hosts-grid");
-      for (const r of accelRows) grid.appendChild(renderHostCard(r));
-      tier.appendChild(grid);
-      sec.appendChild(tier);
-    }
-
-    if (cpuRows.length > 0) {
-      const tier = el("div", "compute-host-tier");
-      tier.appendChild(el("h4", "compute-tier-title", `通用与大内存 CPU 节点（${cpuRows.length} 台）`));
-      const grid = el("div", "compute-cpu-hosts-grid");
-      for (const r of cpuRows) grid.appendChild(renderHostCard(r));
-      tier.appendChild(grid);
-      sec.appendChild(tier);
-    }
-
-    return sec;
+    detailsEl.appendChild(grid);
+    return detailsEl;
   }
 
   function render() {
@@ -1340,9 +1825,9 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     );
 
     const container = el("div", "container compute-container");
-    container.appendChild(renderHeaderBar());
 
     if (!payload || !payload.available || !payload.snapshot) {
+      container.appendChild(renderHeaderBar(null));
       const emptyCard = el("section", "compute-card");
       emptyCard.appendChild(
         el(
@@ -1364,19 +1849,24 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     const stats = analyzeCluster(snap);
     const volInfo = dedupeVolumes(snap);
 
+    container.appendChild(renderHeaderBar(stats));
+
+    const myEl = renderPersonalSpotlight(stats);
+    if (myEl) container.appendChild(myEl);
+
     container.appendChild(renderTopMetricRail(stats, volInfo));
 
-    const coordEl = renderCoordinationBoard(stats);
-    if (coordEl) container.appendChild(coordEl);
+    const accelEl = renderUnifiedAcceleratorStage(stats);
+    if (accelEl) container.appendChild(accelEl);
+
+    const cpuPartEl = renderCpuPartitionsSection(stats);
+    if (cpuPartEl) container.appendChild(cpuPartEl);
 
     const storEl = renderStorageGuidanceSection(volInfo);
     if (storEl) container.appendChild(storEl);
 
-    const svcEl = renderFoundationServicesStrip(snap.foundationServices);
+    const svcEl = renderCollapsibleFoundationStrip(snap.foundationServices);
     if (svcEl) container.appendChild(svcEl);
-
-    const vitalsEl = renderHostVitalsSection(stats);
-    if (vitalsEl) container.appendChild(vitalsEl);
 
     rootEl.replaceChildren(container);
     const nextScrollEls = rootEl.querySelectorAll(".compute-table-scroll");
@@ -1385,12 +1875,13 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         n.scrollLeft = prevScrollLefts[idx];
       }
     });
-    lastRenderedSig = computePayloadSig(payload);
+    lastRenderedSig = `${computePayloadSig(payload)}|filter:${filterMode}`;
     dirtyWhileHidden = false;
   }
 
   return {
     configure,
+    setViewer,
     updateData,
     touchSyncAge,
     notifyShown,
