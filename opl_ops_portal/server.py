@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import argparse
-import copy
+import gzip
+import hashlib
+import html as html_mod
 import json
 import mimetypes
+import re as re_mod
 import sys
 import threading
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional, Type
+from typing import Any, Dict, Optional, Tuple, Type
 
 from .collector import PortalCollector
 from .config import PACKAGE_ROOT, load_runtime_configs, validate_capabilities, validate_portal_config
@@ -29,6 +32,45 @@ MIME_OVERRIDES = {
     ".ico": "image/x-icon",
 }
 
+_COMPRESSIBLE_STATIC_EXTS = {".html", ".css", ".js", ".mjs", ".json", ".svg"}
+
+
+def _accepts_gzip(raw_header: Optional[str]) -> bool:
+    if not raw_header:
+        return False
+    for part in raw_header.split(","):
+        tokens = [t.strip() for t in part.split(";") if t.strip()]
+        if not tokens:
+            continue
+        enc = tokens[0].lower()
+        if enc not in ("gzip", "x-gzip"):
+            continue
+        for param in tokens[1:]:
+            if param.lower().startswith("q="):
+                try:
+                    if float(param[2:].strip()) <= 0.0:
+                        return False
+                except ValueError:
+                    pass
+        return True
+    return False
+
+
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    if not if_none_match or not etag:
+        return False
+    raw = if_none_match.strip()
+    if raw == "*":
+        return True
+    target = etag[2:].strip() if etag.startswith("W/") else etag.strip()
+    for item in raw.split(","):
+        cand = item.strip()
+        if cand.startswith("W/"):
+            cand = cand[2:].strip()
+        if cand == target:
+            return True
+    return False
+
 
 class ReusableHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
@@ -38,12 +80,33 @@ class ReusableHTTPServer(ThreadingHTTPServer):
 
 def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) -> Type[BaseHTTPRequestHandler]:
     resolved_web_root = web_root.resolve()
+    static_cache_lock = threading.Lock()
+    static_cache: Dict[str, Tuple[int, int, str, bytes, Optional[bytes]]] = {}
+    html_template_cache: Dict[str, Tuple[int, int, str]] = {}
+
+    raw_admin_users = collector.portal_config.get("adminUsers")
+    if isinstance(raw_admin_users, list) and len(raw_admin_users) > 0:
+        allowed_admins: Optional[set[str]] = {
+            str(u).strip().lower() for u in raw_admin_users if str(u).strip()
+        }
+    else:
+        allowed_admins = None
 
     class PortalRequestHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format: str, *args: Any) -> None:
             return
+
+        def _send_not_modified(self, etag: str, cache_control: str, vary_gzip: bool) -> None:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            if vary_gzip:
+                self.send_header("Vary", "Accept-Encoding")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
 
         def _send_bytes(
             self,
@@ -52,94 +115,134 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             data: bytes,
             cache_control: str = "no-store",
             send_body: bool = True,
+            etag: Optional[str] = None,
+            pre_gzipped: Optional[bytes] = None,
+            allow_gzip: bool = False,
         ) -> None:
+            vary_gzip = bool(pre_gzipped is not None or allow_gzip)
+            if code == 200 and etag and _etag_matches(self.headers.get("If-None-Match"), etag):
+                self._send_not_modified(etag, cache_control, vary_gzip)
+                return
+
+            out_bytes = data
+            use_gzip = False
+            if vary_gzip and _accepts_gzip(self.headers.get("Accept-Encoding")):
+                if pre_gzipped is not None:
+                    out_bytes = pre_gzipped
+                    use_gzip = True
+                elif allow_gzip and len(data) >= 512:
+                    out_bytes = gzip.compress(data, compresslevel=6)
+                    use_gzip = True
+
             self.send_response(code)
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(data)))
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+            if vary_gzip:
+                self.send_header("Vary", "Accept-Encoding")
+            if etag:
+                self.send_header("ETag", etag)
+            self.send_header("Content-Length", str(len(out_bytes)))
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             if send_body:
-                self.wfile.write(data)
+                self.wfile.write(out_bytes)
 
-        def _send_json(self, code: int, payload: Dict[str, Any], send_body: bool = True) -> None:
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self._send_bytes(code, "application/json; charset=utf-8", body, send_body=send_body)
+        def _send_json(
+            self,
+            code: int,
+            payload: Dict[str, Any],
+            send_body: bool = True,
+            allow_gzip: bool = True,
+        ) -> None:
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            self._send_bytes(
+                code,
+                "application/json; charset=utf-8",
+                body,
+                send_body=send_body,
+                allow_gzip=allow_gzip,
+            )
 
-        def _resolve_viewer_and_config(self) -> tuple[Dict[str, Any], Dict[str, Any]]:
-            raw_cfg = collector.portal_config
-            admin_users = raw_cfg.get("adminUsers")
+        def _send_bundle(self, bundle: Dict[str, Any], send_body: bool = True) -> None:
+            self._send_bytes(
+                200,
+                "application/json; charset=utf-8",
+                bundle["raw_bytes"],
+                cache_control="no-cache",
+                send_body=send_body,
+                etag=bundle["etag"],
+                pre_gzipped=bundle["gzip_bytes"],
+            )
+
+        def _resolve_viewer(self) -> Dict[str, Any]:
             raw_user = (
                 self.headers.get("X-Forwarded-User")
                 or self.headers.get("X-Remote-User")
                 or ""
             ).strip()
-            if isinstance(admin_users, list) and len(admin_users) > 0:
-                allowed = {str(u).strip().lower() for u in admin_users if str(u).strip()}
-                is_admin = bool(raw_user and raw_user.lower() in allowed)
+            if allowed_admins is not None:
+                is_admin = bool(raw_user and raw_user.lower() in allowed_admins)
             else:
                 is_admin = True
+            return {"authenticated": bool(raw_user), "isAdmin": is_admin, "username": raw_user}
 
-            viewer = {"authenticated": bool(raw_user), "isAdmin": is_admin, "username": raw_user}
-            client_cfg = copy.deepcopy(raw_cfg)
-            client_cfg.pop("adminUsers", None)
-            if isinstance(client_cfg.get("providers"), dict):
-                cs_p = client_cfg["providers"].get("computeStatus")
-                if isinstance(cs_p, dict):
-                    cs_p.pop("filePath", None)
-                    cs_p.pop("url", None)
-            if not is_admin:
-                if isinstance(client_cfg.get("views"), list):
-                    client_cfg["views"] = [v for v in client_cfg["views"] if not v.get("adminOnly")]
-                if isinstance(client_cfg.get("serviceSection"), dict) and isinstance(
-                    client_cfg["serviceSection"].get("cards"), list
-                ):
-                    client_cfg["serviceSection"]["cards"] = [
-                        c for c in client_cfg["serviceSection"]["cards"] if not c.get("adminOnly")
-                    ]
-                if isinstance(client_cfg.get("switcher"), dict) and isinstance(
-                    client_cfg["switcher"].get("items"), list
-                ):
-                    client_cfg["switcher"]["items"] = [
-                        it for it in client_cfg["switcher"]["items"] if not it.get("adminOnly")
-                    ]
+        def _resolve_viewer_and_config(self, slim_cost: bool = False) -> tuple[Dict[str, Any], Dict[str, Any]]:
+            viewer = self._resolve_viewer()
+            client_cfg = collector.get_client_config(is_admin=viewer["isAdmin"], slim_cost=slim_cost)
             return viewer, client_cfg
 
-        def _build_viewer_compute_status(self) -> Dict[str, Any]:
-            viewer, _ = self._resolve_viewer_and_config()
-            base_payload = collector.get_compute_status()
-            cs_ui = collector.portal_config.get("computeStatus") or {}
-            hide_ip = bool(isinstance(cs_ui, dict) and cs_ui.get("hideIpForViewers", False))
-            if not hide_ip or viewer.get("isAdmin", True) or not base_payload.get("snapshot"):
-                return base_payload
-            redacted = copy.deepcopy(base_payload)
-            snap = redacted.get("snapshot") or {}
-            for host in snap.get("pveHosts") or []:
-                if isinstance(host, dict):
-                    host["ip"] = "已隐藏"
-                    host.pop("sshCommand", None)
-            for svc in snap.get("foundationServices") or []:
-                if isinstance(svc, dict):
-                    svc["ip"] = "已隐藏"
-            return redacted
-
-        def _serve_static(self, rel_path: str) -> None:
+        def _serve_static(self, rel_path: str, send_body: bool = True) -> None:
             if "\x00" in rel_path:
-                self._send_bytes(400, "text/plain; charset=utf-8", b"Bad Request\n")
+                self._send_bytes(400, "text/plain; charset=utf-8", b"Bad Request\n", send_body=send_body)
                 return
             candidate = (resolved_web_root / rel_path).resolve()
             try:
                 candidate.relative_to(resolved_web_root)
             except ValueError:
-                self._send_bytes(403, "text/plain; charset=utf-8", b"Forbidden\n")
+                self._send_bytes(403, "text/plain; charset=utf-8", b"Forbidden\n", send_body=send_body)
                 return
             if not candidate.is_file():
-                self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=send_body)
                 return
+
             ext = candidate.suffix.lower()
             ctype = MIME_OVERRIDES.get(ext) or mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
-            self._send_bytes(200, ctype, candidate.read_bytes(), cache_control="no-cache")
+            st = candidate.stat()
+            cache_key = str(candidate)
+
+            if st.st_size <= 2 * 1024 * 1024:
+                with static_cache_lock:
+                    cached = static_cache.get(cache_key)
+                if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                    etag, raw_bytes, gz_bytes = cached[2], cached[3], cached[4]
+                else:
+                    raw_bytes = candidate.read_bytes()
+                    digest = hashlib.sha256(raw_bytes).hexdigest()[:20]
+                    etag = f'"{digest}"'
+                    gz_bytes = (
+                        gzip.compress(raw_bytes, compresslevel=6)
+                        if (ext in _COMPRESSIBLE_STATIC_EXTS and len(raw_bytes) >= 384)
+                        else None
+                    )
+                    with static_cache_lock:
+                        if len(static_cache) >= 64:
+                            static_cache.clear()
+                        static_cache[cache_key] = (st.st_mtime_ns, st.st_size, etag, raw_bytes, gz_bytes)
+                self._send_bytes(
+                    200,
+                    ctype,
+                    raw_bytes,
+                    cache_control="no-cache",
+                    send_body=send_body,
+                    etag=etag,
+                    pre_gzipped=gz_bytes,
+                )
+                return
+
+            self._send_bytes(200, ctype, candidate.read_bytes(), cache_control="no-cache", send_body=send_body)
 
         def _send_redirect(self, location: str, code: int = 301, send_body: bool = True) -> None:
             self.send_response(code)
@@ -151,7 +254,28 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             if send_body:
                 self.wfile.write(b"")
 
-        def _serve_html_page(self, filename: str, page_title: Optional[str] = None, send_body: bool = True) -> None:
+        def _read_html_template(self, html_file: Path) -> str:
+            st = html_file.stat()
+            key = str(html_file)
+            with static_cache_lock:
+                cached = html_template_cache.get(key)
+            if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                return cached[2]
+            text = html_file.read_text(encoding="utf-8")
+            with static_cache_lock:
+                if len(html_template_cache) >= 8:
+                    html_template_cache.clear()
+                html_template_cache[key] = (st.st_mtime_ns, st.st_size, text)
+            return text
+
+        def _serve_html_page(
+            self,
+            filename: str,
+            page_title: Optional[str] = None,
+            send_body: bool = True,
+            slim_cost: bool = False,
+            extra_boot_js: str = "",
+        ) -> None:
             html_file = (resolved_web_root / filename).resolve()
             try:
                 html_file.relative_to(resolved_web_root)
@@ -161,8 +285,8 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             if not html_file.is_file():
                 self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=send_body)
                 return
-            html = html_file.read_text(encoding="utf-8")
-            viewer, client_cfg = self._resolve_viewer_and_config()
+            html = self._read_html_template(html_file)
+            viewer, client_cfg = self._resolve_viewer_and_config(slim_cost=slim_cost)
             brand_cfg = client_cfg.get("brand") or {}
             icon_tags = []
 
@@ -175,8 +299,6 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 if any(ch in val for ch in ('"', "'", "<", ">", "\r", "\n", "\x00")):
                     return None
                 return val
-
-            import html as html_mod
 
             for key, attrs in (
                 ("faviconUrl", 'rel="icon" sizes="48x48"'),
@@ -193,17 +315,23 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 "config": client_cfg,
                 "capabilities": collector.capabilities,
             }
-            boot_json = json.dumps(boot_obj, ensure_ascii=False).replace("</", "<\\/")
-            head_inject = "\n".join(icon_tags + [f"<script>window.__OPL_PORTAL_BOOT__={boot_json};</script>", "</head>"])
+            boot_json = json.dumps(boot_obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+            inline_script = f"<script>window.__OPL_PORTAL_BOOT__={boot_json};{extra_boot_js}</script>"
+            head_inject = "\n".join(icon_tags + [inline_script, "</head>"])
             if "</head>" in html:
                 html = html.replace("</head>", head_inject, 1)
             resolved_title = str(page_title or brand_cfg.get("pageTitle") or "")
             if resolved_title:
-                import re as re_mod
-
                 safe_title = html_mod.escape(resolved_title)
                 html = re_mod.sub(r"<title>[^<]*</title>", f"<title>{safe_title}</title>", html, count=1)
-            self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"), cache_control="no-store", send_body=send_body)
+            self._send_bytes(
+                200,
+                "text/html; charset=utf-8",
+                html.encode("utf-8"),
+                cache_control="no-store",
+                send_body=send_body,
+                allow_gzip=True,
+            )
 
         def _serve_index(self, send_body: bool = True) -> None:
             self._serve_html_page("index.html", send_body=send_body)
@@ -211,7 +339,18 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
         def _serve_cost(self, send_body: bool = True) -> None:
             cost_cfg = collector.portal_config.get("costLedger") or {}
             title = cost_cfg.get("pageTitle") if isinstance(cost_cfg, dict) else None
-            self._serve_html_page("cost.html", page_title=title, send_body=send_body)
+            viewer = self._resolve_viewer()
+            cost_bundle = collector.get_cost_ledger_bundle(is_admin=viewer["isAdmin"])
+            safe_initial = cost_bundle["json_str"].replace("</", "<\\/")
+            safe_etag = json.dumps(cost_bundle["etag"])
+            extra_js = f"window.__OPL_COST_INITIAL__={safe_initial};window.__OPL_COST_ETAG__={safe_etag};"
+            self._serve_html_page(
+                "cost.html",
+                page_title=title,
+                send_body=send_body,
+                slim_cost=True,
+                extra_boot_js=extra_js,
+            )
 
         def do_HEAD(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
@@ -253,11 +392,26 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_json(200, collector.get_infra_telemetry(), send_body=False)
                 return
 
+            if raw_path == "/api/cost-ledger" or raw_path.endswith("/api/cost-ledger"):
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                viewer = self._resolve_viewer()
+                self._send_bundle(collector.get_cost_ledger_bundle(is_admin=viewer["isAdmin"]), send_body=False)
+                return
+
             if raw_path == "/api/compute-status" or raw_path.endswith("/api/compute-status"):
                 if not collector.compute_status_enabled:
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
                     return
-                self._send_json(200, self._build_viewer_compute_status(), send_body=False)
+                viewer = self._resolve_viewer()
+                self._send_bundle(collector.get_compute_status_bundle(is_admin=viewer["isAdmin"]), send_body=False)
+                return
+
+            idx_web = raw_path.find("/web/")
+            if idx_web != -1:
+                rel = raw_path[idx_web + len("/web/") :]
+                self._serve_static(rel, send_body=False)
                 return
 
             self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
@@ -296,7 +450,8 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 return
 
             if raw_path == "/api/config" or raw_path.endswith("/api/config"):
-                viewer, client_cfg = self._resolve_viewer_and_config()
+                is_cost_cfg = raw_path.startswith("/cost/")
+                viewer, client_cfg = self._resolve_viewer_and_config(slim_cost=is_cost_cfg)
                 self._send_json(
                     200,
                     {
@@ -323,11 +478,20 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_json(200, collector.get_infra_telemetry())
                 return
 
+            if raw_path == "/api/cost-ledger" or raw_path.endswith("/api/cost-ledger"):
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                viewer = self._resolve_viewer()
+                self._send_bundle(collector.get_cost_ledger_bundle(is_admin=viewer["isAdmin"]))
+                return
+
             if raw_path == "/api/compute-status" or raw_path.endswith("/api/compute-status"):
                 if not collector.compute_status_enabled:
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
                     return
-                self._send_json(200, self._build_viewer_compute_status())
+                viewer = self._resolve_viewer()
+                self._send_bundle(collector.get_compute_status_bundle(is_admin=viewer["isAdmin"]))
                 return
 
             idx_web = raw_path.find("/web/")
@@ -423,10 +587,15 @@ def run_self_test(
                 assert r.status == 200
                 cs = json.loads(r.read().decode("utf-8"))
                 assert cs["ok"] is True
+            with urllib.request.urlopen(f"{base}/api/cost-ledger", timeout=5) as r:
+                assert r.status == 200
+                cl = json.loads(r.read().decode("utf-8"))
+                assert cl["ok"] is True
             with urllib.request.urlopen(f"{base}/cost/", timeout=5) as r:
                 assert r.status == 200
                 cost_html = r.read().decode("utf-8")
                 assert "view-cost" in cost_html and "cost-app.js" in cost_html
+                assert "__OPL_COST_INITIAL__" in cost_html
     finally:
         srv.shutdown()
         srv.server_close()

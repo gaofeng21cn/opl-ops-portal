@@ -20,7 +20,10 @@ let portalConfig = {};
 let viewerIsAdmin = false;
 let viewerUsername = "";
 let payload = null;
+let lastEtag = "";
+let lastRenderedSig = "";
 let pollTimer = null;
+let ageTickTimer = null;
 let inFlight = null;
 let consecutiveFailures = 0;
 
@@ -214,69 +217,136 @@ function applyChrome(cfg, caps) {
   }
 }
 
+function getSyncBadgeSpec() {
+  if (!payload) {
+    return { cls: "badge badge-neutral cost-sync-badge", text: "正在读取快照…", dot: "" };
+  }
+  if (!payload.available) {
+    return { cls: "badge badge-warn cost-sync-badge", text: "采集快照暂未就绪", dot: "warn" };
+  }
+  if (payload.is_stale) {
+    const mins = typeof payload.age_sec === "number" ? Math.round(payload.age_sec / 60) : "--";
+    return { cls: "badge badge-bad cost-sync-badge", text: `快照延迟 ${mins} 分钟`, dot: "down" };
+  }
+  const ageText = payload.collected_at ? formatDurationSince(payload.collected_at) : "";
+  return {
+    cls: "badge badge-ok cost-sync-badge",
+    text: ageText ? `实时同步 · ${ageText}前` : "实时同步",
+    dot: "up",
+  };
+}
+
+function updateSyncBadgeInPlace() {
+  const badgeEl = rootEl?.querySelector("[data-cost-sync-badge]");
+  if (!badgeEl) return;
+  const spec = getSyncBadgeSpec();
+  badgeEl.className = spec.cls;
+  badgeEl.textContent = "";
+  if (spec.dot) {
+    badgeEl.appendChild(el("span", `dot ${spec.dot}`));
+  }
+  badgeEl.appendChild(el("span", "", spec.text));
+}
+
 function renderHeaderBar() {
   const costCfg = portalConfig.costLedger || {};
-  const brand = portalConfig.brand || {};
+  const csCfg = portalConfig.computeStatus || {};
   const opsPortalBase = normalizeUrlBase(costCfg.opsPortalUrl, "/ops-portal/");
 
-  const bar = el("div", "compute-head-card");
+  const bar = el("div", "compute-head-card cost-hero-card");
   const left = el("div", "compute-head-left");
 
   const titleRow = el("div", "compute-head-title-row");
   titleRow.appendChild(
-    el("h1", "compute-head-title", costCfg.title || "全员资源占用与云计算成本账单"),
+    el("h1", "compute-head-title cost-hero-title", costCfg.title || "全员资源占用与云计算成本账单"),
   );
 
-  if (!payload) {
-    titleRow.appendChild(el("span", "badge badge-neutral", "正在读取快照…"));
-  } else if (!payload.available) {
-    titleRow.appendChild(el("span", "badge badge-warn", "采集快照暂未就绪"));
-  } else if (payload.is_stale) {
-    const mins = typeof payload.age_sec === "number" ? Math.round(payload.age_sec / 60) : "--";
-    titleRow.appendChild(el("span", "badge badge-bad", `快照延迟 ${mins} 分钟`));
-  } else {
-    const ageText = payload.collected_at ? formatDurationSince(payload.collected_at) : "";
-    titleRow.appendChild(
-      el("span", "badge badge-ok", ageText ? `实时同步 · ${ageText}前` : "实时同步"),
+  const spec = getSyncBadgeSpec();
+  const syncBadge = el("span", spec.cls);
+  syncBadge.dataset.costSyncBadge = "1";
+  if (spec.dot) {
+    syncBadge.appendChild(el("span", `dot ${spec.dot}`));
+  }
+  syncBadge.appendChild(el("span", "", spec.text));
+  titleRow.appendChild(syncBadge);
+
+  const clusterSum = payload?.snapshot?.clusterSummary;
+  if (clusterSum && Number(clusterSum.totalTrainingGpus) > 0) {
+    const freeGpus = Number(clusterSum.freeTrainingGpus) || 0;
+    const totGpus = Number(clusterSum.totalTrainingGpus) || 0;
+    const livePill = el(
+      "a",
+      `cost-cluster-pill ${freeGpus > 0 ? "is-free" : "is-busy"}`,
+      `空闲训练卡 ${freeGpus}/${totGpus} →`,
     );
+    livePill.href = costCfg.computeUrl || `${opsPortalBase}#compute`;
+    livePill.title = "跳转至实时算力空闲与同侪协调看板";
+    titleRow.appendChild(livePill);
   }
   left.appendChild(titleRow);
 
   left.appendChild(
     el(
       "p",
-      "compute-head-sub",
+      "compute-head-sub cost-hero-sub",
       costCfg.subtitle ||
         "面向全组公开透明：按统一云计算按量单价折算每位成员的 CPU、加速卡（GPU/PPU）、分层存储（容量 × 时长）与大模型 API Token 成本，引导按需用机、及时释放空占卡位并规范清理/归档历史占盘。",
     ),
   );
   bar.appendChild(left);
 
-  const actions = el("div", "compute-head-actions");
-  const csCfg = portalConfig.computeStatus || {};
-  const actionDefs = [
-    { url: costCfg.computeUrl || `${opsPortalBase}#compute`, label: costCfg.computeLabel || "实时算力空闲", primary: true },
-    { url: costCfg.workbenchUrl || brand.portalAction?.url, label: costCfg.workbenchLabel || "进入计算工作台" },
+  const actions = el("div", "compute-head-actions cost-hero-actions");
+
+  if (payload?.snapshot?.cloudCost) {
+    const rateOpen = ledger.isRateDrawerOpen();
+    const rateBtn = el(
+      "button",
+      `btn btn-sm cost-rate-toggle-btn ${rateOpen ? "is-open" : ""}`.trim(),
+      rateOpen ? "计费单价标准 ▴" : "计费单价标准 ▾",
+    );
+    rateBtn.type = "button";
+    rateBtn.setAttribute("aria-expanded", rateOpen ? "true" : "false");
+    rateBtn.title = "展开或收起算力、分层存储（10× 冷热价差）与大模型 Token 折算单价标准";
+    rateBtn.addEventListener("click", () => {
+      ledger.toggleRateDrawer();
+      render();
+    });
+    actions.appendChild(rateBtn);
+  }
+
+  const docLinks = [
     { url: costCfg.storageDocUrl || csCfg.storageDocUrl, label: costCfg.storageDocLabel || "存储目录规范" },
     { url: costCfg.quotaDocUrl, label: costCfg.quotaDocLabel || "分级权限与配额" },
   ];
-  for (const act of actionDefs) {
+  for (const act of docLinks) {
     if (!act.url) continue;
-    const a = el("a", `btn btn-sm ${act.primary ? "btn-primary" : ""}`.trim(), act.label);
+    const a = el("a", "btn btn-sm", act.label);
     a.href = act.url;
     actions.appendChild(a);
   }
+
   if (actions.childNodes.length > 0) {
     bar.appendChild(actions);
   }
   return bar;
 }
 
+function computePayloadSig(p) {
+  if (!p) return "null";
+  if (!p.available || !p.snapshot) {
+    return `unavail:${p.error || ""}`;
+  }
+  return `ok:${p.collected_at || ""}:${p.is_stale ? 1 : 0}:${(p.snapshot.userResources || []).length}`;
+}
+
 function render() {
   if (!rootEl) return;
+  const prevScrollEl = rootEl.querySelector(".compute-table-scroll");
+  const prevScrollLeft = prevScrollEl ? prevScrollEl.scrollLeft : 0;
+
   rootEl.textContent = "";
 
-  const container = el("div", "container compute-container");
+  const container = el("div", "container compute-container cost-container");
   container.appendChild(renderHeaderBar());
 
   if (!payload || !payload.available || !payload.snapshot) {
@@ -292,6 +362,7 @@ function render() {
     );
     container.appendChild(emptyCard);
     rootEl.appendChild(container);
+    lastRenderedSig = computePayloadSig(payload);
     return;
   }
 
@@ -309,24 +380,61 @@ function render() {
   );
 
   rootEl.appendChild(container);
+  const nextScrollEl = rootEl.querySelector(".compute-table-scroll");
+  if (nextScrollEl && prevScrollLeft > 0) {
+    nextScrollEl.scrollLeft = prevScrollLeft;
+  }
+  lastRenderedSig = computePayloadSig(payload);
   ledger.restoreFocus(rootEl);
 }
 
-async function refreshData() {
+async function fetchLedgerSnapshot() {
+  const headers = {};
+  if (lastEtag) {
+    headers["If-None-Match"] = lastEtag;
+  }
+  let res = await fetch("api/cost-ledger", { cache: "no-cache", headers });
+  if (res.status === 404) {
+    res = await fetch("api/compute-status", { cache: "no-cache", headers });
+  }
+  return res;
+}
+
+async function refreshData({ force = false } = {}) {
   if (inFlight) return inFlight;
   inFlight = (async () => {
+    let shouldRender = force || !lastRenderedSig;
     try {
-      const res = await fetch("api/compute-status", { cache: "no-store" });
+      const res = await fetchLedgerSnapshot();
+      if (res.status === 304) {
+        consecutiveFailures = 0;
+        updateSyncBadgeInPlace();
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      payload = await res.json();
+      const etagHeader = res.headers.get("ETag");
+      if (etagHeader) {
+        lastEtag = etagHeader;
+      }
+      const nextPayload = await res.json();
+      const nextSig = computePayloadSig(nextPayload);
+      payload = nextPayload;
       consecutiveFailures = 0;
+      if (nextSig !== lastRenderedSig || force) {
+        shouldRender = true;
+      } else {
+        updateSyncBadgeInPlace();
+      }
     } catch (err) {
       consecutiveFailures += 1;
       if (!payload) {
         payload = { available: false, error: err?.message || "接口暂不可达" };
+        shouldRender = true;
       }
     } finally {
-      render();
+      if (shouldRender) {
+        render();
+      }
       inFlight = null;
     }
   })();
@@ -348,6 +456,15 @@ function schedulePoll() {
       schedulePoll();
     }
   }, Math.round(baseMs * backoff * jitter));
+}
+
+function startAgeTicker() {
+  if (ageTickTimer) clearInterval(ageTickTimer);
+  ageTickTimer = setInterval(() => {
+    if (!document.hidden && payload?.available) {
+      updateSyncBadgeInPlace();
+    }
+  }, 15000);
 }
 
 async function boot() {
@@ -375,7 +492,7 @@ async function boot() {
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
       refreshBtn.classList.add("is-spinning");
-      refreshData().finally(() => {
+      refreshData({ force: true }).finally(() => {
         setTimeout(() => refreshBtn.classList.remove("is-spinning"), 300);
       });
     });
@@ -383,6 +500,7 @@ async function boot() {
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
+      updateSyncBadgeInPlace();
       refreshData().finally(schedulePoll);
     } else if (pollTimer) {
       clearTimeout(pollTimer);
@@ -390,8 +508,18 @@ async function boot() {
     }
   });
 
-  render();
-  await refreshData();
+  if (window.__OPL_COST_INITIAL__ && typeof window.__OPL_COST_INITIAL__ === "object") {
+    payload = window.__OPL_COST_INITIAL__;
+    if (typeof window.__OPL_COST_ETAG__ === "string") {
+      lastEtag = window.__OPL_COST_ETAG__;
+    }
+    render();
+  } else {
+    render();
+    await refreshData({ force: true });
+  }
+
+  startAgeTicker();
   schedulePoll();
 }
 
