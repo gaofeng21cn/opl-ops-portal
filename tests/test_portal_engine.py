@@ -954,7 +954,10 @@ class PortalEngineTests(unittest.TestCase):
                             "tokenYuan": 72.0,
                             "tokenUsd": 10.0,
                             "tokenRequests": 42,
+                            "tokenTotalTokens": 1250000,
                             "tokenLinked": True,
+                            "gpuHoursTotal": 16.0,
+                            "cpuCoreHours": 128.0,
                             "storageMonthlyYuan": 179.2,
                             "idleGpuWasteYuan": 25.0,
                             "idleGpuHours": 1.0,
@@ -979,7 +982,10 @@ class PortalEngineTests(unittest.TestCase):
                             "tokenYuan": 72.0,
                             "tokenUsd": 10.0,
                             "tokenRequests": 42,
+                            "tokenTotalTokens": 1250000,
                             "tokenBilledUsers": 1,
+                            "gpuHoursTotal": 16.0,
+                            "cpuCoreHours": 128.0,
                             "idleGpuWasteYuan": 25.0,
                             "idleGpuHours": 1.0,
                             "storageMonthlyYuan": 179.2,
@@ -995,7 +1001,10 @@ class PortalEngineTests(unittest.TestCase):
                                 "tokenYuan": 72.0,
                                 "tokenUsd": 10.0,
                                 "tokenRequests": 42,
+                                "tokenTotalTokens": 1250000,
                                 "tokenLinked": True,
+                                "gpuHoursTotal": 16.0,
+                                "cpuCoreHours": 128.0,
                                 "storageMonthlyYuan": 179.2,
                                 "idleGpuWasteYuan": 25.0,
                                 "idleGpuHours": 1.0,
@@ -1111,6 +1120,14 @@ class PortalEngineTests(unittest.TestCase):
                 self.assertEqual(
                     viewer_cs["snapshot"]["userResources"][0]["billing"]["7d"]["tokenRequests"],
                     42,
+                )
+                self.assertEqual(
+                    viewer_cs["snapshot"]["userResources"][0]["billing"]["7d"]["tokenTotalTokens"],
+                    1250000,
+                )
+                self.assertEqual(
+                    viewer_cs["snapshot"]["cloudCost"]["windows"]["7d"]["summary"]["gpuHoursTotal"],
+                    16.0,
                 )
                 self.assertTrue(
                     viewer_cs["snapshot"]["userResources"][0]["billing"]["7d"]["tokenLinked"]
