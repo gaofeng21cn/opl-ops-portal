@@ -1,7 +1,7 @@
-import { createCostLedgerRenderer, el } from "./cost-ledger.js";
-import { formatDurationSince, renderCodeRichText } from "./format.js";
-import { renderIconSvg } from "./icons.js";
-import { onThemeChange, toggleTheme } from "./theme.js";
+import { createCostLedgerRenderer, el } from "./cost-ledger.js?v=20261221v5";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261221v5";
+import { renderIconSvg } from "./icons.js?v=20261221v5";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261221v5";
 
 const rootEl = document.getElementById("view-cost");
 const footerEl = document.getElementById("cost-footer");
@@ -180,7 +180,12 @@ function applyChrome(cfg, caps) {
 
   const brandMarkEl = document.querySelector("#cost-brand-home .opl-wb-mark");
   const rawLogoUrl = typeof brand.logoUrl === "string" ? brand.logoUrl.trim() : "";
-  if (brandMarkEl && rawLogoUrl.startsWith("/") && !rawLogoUrl.startsWith("//")) {
+  if (
+    brandMarkEl &&
+    !brandMarkEl.classList.contains("opl-wb-mark--img") &&
+    rawLogoUrl.startsWith("/") &&
+    !rawLogoUrl.startsWith("//")
+  ) {
     const probe = new Image();
     probe.onload = () => {
       const img = document.createElement("img");

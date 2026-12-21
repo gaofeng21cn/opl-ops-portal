@@ -1811,5 +1811,88 @@ class PortalEngineTests(unittest.TestCase):
                 col.close()
 
 
+    def test_immutable_static_cache_ssr_summary_and_brand_lockup(self) -> None:
+        import gzip
+        import http.client
+
+        portal_cfg = validate_portal_config(
+            {
+                "brand": {
+                    "parentName": "Acme Lab",
+                    "productName": "Compute Console",
+                    "logoUrl": "/public/acme-logo.svg",
+                },
+                "costLedger": {
+                    "productName": "Resource Ledger",
+                    "pageTitle": "Acme Lab · Resource Ledger",
+                },
+                "providers": {
+                    "prometheus": {"enabled": False},
+                    "alertmanager": {"enabled": False},
+                },
+                "upstreams": {},
+                "views": [
+                    {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                    {"id": "compute", "navLabel": "Compute", "kind": "compute-status"},
+                ],
+            }
+        )
+        srv, col = create_portal_server(
+            host="127.0.0.1",
+            port=0,
+            portal_config=portal_cfg,
+            capabilities={"computeStatus": True},
+        )
+        t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+        t_srv.start()
+        port = srv.server_address[1]
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            try:
+                # 1. Versioned static assets return immutable 1-year Cache-Control; unversioned stay no-cache
+                conn.request("GET", "/web/styles/portal.css?v=20261221v5", headers={"Accept-Encoding": "gzip"})
+                r_ver = conn.getresponse()
+                r_ver.read()
+                self.assertEqual(r_ver.status, 200)
+                self.assertEqual(r_ver.getheader("Cache-Control"), "public, max-age=31536000, immutable")
+
+                conn.request("GET", "/web/styles/portal.css")
+                r_raw = conn.getresponse()
+                r_raw.read()
+                self.assertEqual(r_raw.status, 200)
+                self.assertEqual(r_raw.getheader("Cache-Control"), "no-cache")
+
+                # 2. Index HTML SSR injects 0-RTT __OPL_SUMMARY_INITIAL__ + brand lockup & logo without flash
+                conn.request("GET", "/", headers={"Accept-Encoding": "gzip"})
+                r_idx = conn.getresponse()
+                idx_html = gzip.decompress(r_idx.read()).decode("utf-8")
+                self.assertEqual(r_idx.status, 200)
+                self.assertEqual(r_idx.getheader("Cache-Control"), "no-store")
+                self.assertIn("window.__OPL_SUMMARY_INITIAL__=", idx_html)
+                self.assertIn("window.__OPL_SUMMARY_ETAG__=", idx_html)
+                self.assertIn('<span id="brand-parent" class="opl-wb-parent">Acme Lab</span>', idx_html)
+                self.assertIn('<span id="brand-product" class="opl-wb-product">Compute Console</span>', idx_html)
+                self.assertIn('<img src="/public/acme-logo.svg" width="20" height="20"', idx_html)
+
+                # 3. Cost HTML SSR injects costLedger.productName + brand parent & logo, and links cost.css only
+                conn.request("GET", "/cost/", headers={"Accept-Encoding": "gzip"})
+                r_cost = conn.getresponse()
+                cost_html = gzip.decompress(r_cost.read()).decode("utf-8")
+                self.assertEqual(r_cost.status, 200)
+                self.assertIn('<span id="brand-parent" class="opl-wb-parent">Acme Lab</span>', cost_html)
+                self.assertIn('<span id="brand-product" class="opl-wb-product">Resource Ledger</span>', cost_html)
+                self.assertIn('<img src="/public/acme-logo.svg" width="20" height="20"', cost_html)
+                self.assertIn("web/styles/cost.css", cost_html)
+                self.assertNotIn("web/styles/infra.css", cost_html)
+                self.assertNotIn("web/styles/compute.css", cost_html)
+            finally:
+                conn.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            col.close()
+
+
 if __name__ == "__main__":
     unittest.main()
+

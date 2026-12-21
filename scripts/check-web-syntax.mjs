@@ -21,8 +21,8 @@ for (const file of jsFiles) {
 }
 
 /**
- * Extract named ES module exports from a source file so static import mismatches
- * (e.g. `import { missingFn } from "./format.js"`) fail immediately at CI / self-test time.
+ * Extract named ES module exports from a source file so static/dynamic import mismatches
+ * (e.g. `import { missingFn } from "./format.js?v=..."`) fail immediately at CI / self-test time.
  */
 function collectNamedExports(src) {
   const exported = new Set();
@@ -54,20 +54,32 @@ for (const file of jsFiles) {
   exportsByFile.set(file, collectNamedExports(src));
 }
 
+const assetVersions = new Set();
+function resolveModuleSpecifier(file, spec) {
+  assert.ok(
+    spec.startsWith("./") || spec.startsWith("../"),
+    `[${path.basename(file)}] External bare/CDN import forbidden in zero-dependency web UI: ${spec}`,
+  );
+  const [cleanSpec, rawQuery = ""] = spec.split("?");
+  if (rawQuery) {
+    const vParam = new URLSearchParams(rawQuery).get("v");
+    if (vParam) assetVersions.add(vParam);
+  }
+  const targetPath = path.resolve(path.dirname(file), cleanSpec);
+  assert.ok(
+    exportsByFile.has(targetPath),
+    `[${path.basename(file)}] Import target not found: ${spec} -> ${targetPath}`,
+  );
+  return targetPath;
+}
+
 let verifiedImports = 0;
+let verifiedDynamicImports = 0;
 for (const [file, src] of sourcesByFile.entries()) {
   for (const m of src.matchAll(/\bimport\s+([^;]+?)\s+from\s+["']([^"']+)["']/g)) {
     const clause = m[1].trim();
     const spec = m[2].trim();
-    assert.ok(
-      spec.startsWith("./") || spec.startsWith("../"),
-      `[${path.basename(file)}] External bare/CDN import forbidden in zero-dependency web UI: ${spec}`,
-    );
-    const targetPath = path.resolve(path.dirname(file), spec);
-    assert.ok(
-      exportsByFile.has(targetPath),
-      `[${path.basename(file)}] Import target not found: ${spec} -> ${targetPath}`,
-    );
+    const targetPath = resolveModuleSpecifier(file, spec);
     const targetExports = exportsByFile.get(targetPath);
 
     const namedBlock = clause.match(/\{([^}]+)\}/);
@@ -93,6 +105,11 @@ for (const [file, src] of sourcesByFile.entries()) {
       verifiedImports += 1;
     }
   }
+
+  for (const m of src.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) {
+    resolveModuleSpecifier(file, m[1].trim());
+    verifiedDynamicImports += 1;
+  }
 }
 
 const htmlFiles = fs
@@ -111,7 +128,16 @@ for (const htmlPath of htmlFiles) {
   for (const m of htmlSrc.matchAll(/\bid="([^"]+)"/g)) {
     htmlIds.add(m[1]);
   }
+  for (const m of htmlSrc.matchAll(/\b(?:href|src)="web\/[^"?]+\?v=([^"&]+)"/g)) {
+    assetVersions.add(m[1]);
+  }
 }
+
+assert.equal(
+  assetVersions.size,
+  1,
+  `Expected a single uniform ?v= asset cache version across web/*.html and web/js/*.js, found: ${[...assetVersions].join(", ")}`,
+);
 
 let verifiedDomIds = 0;
 for (const [file, src] of sourcesByFile.entries()) {
@@ -127,9 +153,15 @@ for (const [file, src] of sourcesByFile.entries()) {
 
 const tokensCss = fs.readFileSync(path.join(webDir, "styles", "opl-brand-tokens.css"), "utf8");
 const wbCss = fs.readFileSync(path.join(webDir, "styles", "opl-workbench.css"), "utf8");
+const costCss = fs.readFileSync(path.join(webDir, "styles", "cost.css"), "utf8");
+const computeCss = fs.readFileSync(path.join(webDir, "styles", "compute.css"), "utf8");
+const infraCss = fs.readFileSync(path.join(webDir, "styles", "infra.css"), "utf8");
 
 assert.ok(indexHtml.includes("opl-wb-topbar"), "web/index.html must mount 48px .opl-wb-topbar chrome");
 assert.ok(costHtml.includes("opl-wb-topbar"), "web/cost.html must mount 48px .opl-wb-topbar chrome");
+assert.ok(costHtml.includes("web/styles/cost.css"), "web/cost.html must link dedicated cost.css");
+assert.ok(!costHtml.includes("web/styles/infra.css") && !costHtml.includes("web/styles/compute.css"), "web/cost.html must not eagerly load infra.css or compute.css");
+assert.ok(costCss.includes("subgrid") && computeCss.includes("subgrid") && infraCss.includes("subgrid"), "Modular CSS sheets must preserve Swiss-Grid subgrid rules");
 assert.ok(tokensCss.includes("#0369a1") && tokensCss.includes("#38bdf8"), "Brand tokens must keep OPL Sky-Cobalt #0369a1/#38bdf8");
 assert.ok(wbCss.includes("--opl-topbar-workbench-h"), "Workbench CSS must preserve 48px workbench height token");
 
@@ -163,6 +195,8 @@ console.log(
     ok: true,
     checkedJsModules: jsFiles.length,
     verifiedImports,
+    verifiedDynamicImports,
     verifiedDomIds,
+    assetVersion: [...assetVersions][0],
   }),
 );

@@ -1,15 +1,19 @@
-import { createAlertsDrawer } from "./alerts-drawer.js";
-import { createComputeStatusView } from "./compute-status.js";
-import { renderCodeRichText } from "./format.js";
-import { createFrameRouter } from "./frame-router.js";
-import { createInfraMapView } from "./infra-map.js";
-import { createKpiSection } from "./kpi-cards.js";
-import { createServiceNavigation } from "./service-cards.js";
-import { onThemeChange, toggleTheme } from "./theme.js";
+import { createAlertsDrawer } from "./alerts-drawer.js?v=20261221v5";
+import { renderCodeRichText } from "./format.js?v=20261221v5";
+import { createFrameRouter } from "./frame-router.js?v=20261221v5";
+import { createKpiSection } from "./kpi-cards.js?v=20261221v5";
+import { createServiceNavigation } from "./service-cards.js?v=20261221v5";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261221v5";
+
+const INFRA_CSS_HREF = "web/styles/infra.css?v=20261221v5";
+const POST_LOGIN_HASH_KEY = "opl_post_login_hash";
 
 let portalConfig = null;
 let capabilities = {};
+let viewerPayload = null;
 let viewerIsAdmin = true;
+let hasComputeView = false;
+let hasInfraView = false;
 let pollTimer = null;
 let inFlightRefresh = null;
 let inFlightInfraMap = null;
@@ -18,6 +22,13 @@ let infraViewId = "infra";
 let isBooting = false;
 let hasRenderedSummaryOnce = false;
 let hasRenderedAlertsOnce = false;
+
+let infraView = null;
+let computeView = null;
+let infraModulePromise = null;
+let computeModulePromise = null;
+let infraCssPromise = null;
+const infraEntitySet = new Set();
 
 const etags = {
   summary: "",
@@ -35,6 +46,163 @@ const cached = {
   infraMap: null,
 };
 
+function hasFullInfraConfig(infraCfg) {
+  if (!infraCfg || typeof infraCfg !== "object") return false;
+  return Boolean(
+    (Array.isArray(infraCfg.racks) && infraCfg.racks.length > 0) ||
+      (Array.isArray(infraCfg.nodes) && infraCfg.nodes.length > 0) ||
+      (Array.isArray(infraCfg.switches) && infraCfg.switches.length > 0),
+  );
+}
+
+function hasInfraCapabilityData(cfg) {
+  return hasFullInfraConfig(cfg?.infraMap) || Boolean(cfg?.infraMapMeta?.enabled);
+}
+
+function rebuildInfraEntitySet(cfg) {
+  infraEntitySet.clear();
+  for (const id of cfg?.infraMapMeta?.entityIds || []) {
+    if (id) infraEntitySet.add(String(id));
+  }
+  for (const groupKey of ["switches", "nodes"]) {
+    for (const item of cfg?.infraMap?.[groupKey] || []) {
+      if (item?.id) infraEntitySet.add(String(item.id));
+    }
+  }
+}
+
+function canLocateInfraEntity(nodeId) {
+  if (!hasInfraView || capabilities.infraMap === false || !nodeId) return false;
+  if (infraView) return infraView.isEnabled() && infraView.hasEntity(nodeId);
+  return infraEntitySet.has(String(nodeId));
+}
+
+function ensureInfraStylesheet() {
+  if (infraCssPromise) return infraCssPromise;
+  if (document.querySelector('link[data-opl-infra-css="1"]')) {
+    infraCssPromise = Promise.resolve();
+    return infraCssPromise;
+  }
+  infraCssPromise = new Promise((resolve) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = INFRA_CSS_HREF;
+    link.dataset.oplInfraCss = "1";
+    const timer = setTimeout(resolve, 1200);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    link.addEventListener("load", done, { once: true });
+    link.addEventListener("error", done, { once: true });
+    document.head.appendChild(link);
+  });
+  return infraCssPromise;
+}
+
+async function ensureInfraView() {
+  if (infraView) return infraView;
+  if (infraModulePromise) return infraModulePromise;
+  infraModulePromise = (async () => {
+    const [, mod] = await Promise.all([
+      ensureInfraStylesheet(),
+      import("./infra-map.js?v=20261221v5"),
+    ]);
+    const view = mod.createInfraMapView();
+    if (portalConfig) {
+      view.configure(
+        portalConfig.infraMap || {},
+        capabilities.infraMap !== false,
+        portalConfig.alerts?.alertNames || {},
+        portalConfig.infraMapMeta || null,
+      );
+      if (cached.infraMap?.infraMap && view.needsMapLoad()) {
+        view.hydrateMapData(cached.infraMap.infraMap);
+      }
+      if (cached.infra || cached.alerts) {
+        view.updateTelemetry(cached.infra, cached.alerts);
+      }
+    }
+    infraView = view;
+    return view;
+  })().catch((err) => {
+    infraModulePromise = null;
+    throw err;
+  });
+  return infraModulePromise;
+}
+
+async function ensureComputeView() {
+  if (computeView) return computeView;
+  if (computeModulePromise) return computeModulePromise;
+  computeModulePromise = (async () => {
+    const mod = await import("./compute-status.js?v=20261221v5");
+    const view = mod.createComputeStatusView({
+      canLocateInfra: (nodeId) => canLocateInfraEntity(nodeId),
+      onLocateInfra: async (nodeId) => {
+        if (!hasInfraView) return;
+        const iv = await ensureInfraView();
+        if (!iv.isEnabled()) return;
+        router.setView(infraViewId);
+        iv.focusEntity(nodeId, "racks");
+        if (iv.needsMapLoad()) {
+          ensureInfraMapLoaded();
+        }
+      },
+    });
+    if (portalConfig) {
+      view.setViewer(viewerPayload);
+      view.configure(portalConfig.computeStatus || {}, capabilities.computeStatus !== false, hasComputeView);
+      if (cached.compute && view.isEnabled()) {
+        view.updateData(cached.compute);
+      }
+    }
+    computeView = view;
+    return view;
+  })().catch((err) => {
+    computeModulePromise = null;
+    throw err;
+  });
+  return computeModulePromise;
+}
+
+function scheduleIdleModulePrefetch(initialKind) {
+  const run = () => {
+    if (hasComputeView && initialKind !== "compute-status" && !computeView && !computeModulePromise) {
+      ensureComputeView().catch(() => {});
+    }
+    if (hasInfraView && initialKind !== "infra-map" && !infraView && !infraModulePromise) {
+      ensureInfraView().catch(() => {});
+    }
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(run, { timeout: 2500 });
+  } else {
+    setTimeout(run, 1200);
+  }
+}
+
+function consumePostLoginHash() {
+  try {
+    const raw = sessionStorage.getItem(POST_LOGIN_HASH_KEY);
+    if (!raw) return "";
+    const rec = JSON.parse(raw);
+    const ageMs = Date.now() - (Number(rec?.ts) || 0);
+    if (!rec || ageMs > 15 * 60 * 1000) {
+      sessionStorage.removeItem(POST_LOGIN_HASH_KEY);
+      return "";
+    }
+    const normPath = (p) => String(p || "/").replace(/\/+$/, "") || "/";
+    if (rec.path && normPath(rec.path) !== normPath(window.location.pathname)) {
+      return "";
+    }
+    sessionStorage.removeItem(POST_LOGIN_HASH_KEY);
+    return String(rec.hash || "").replace(/^#/, "").trim();
+  } catch (_e) {
+    return "";
+  }
+}
+
 const nav = createServiceNavigation({
   onJumpView: (viewId) => router.setView(viewId),
 });
@@ -46,8 +214,6 @@ const alertsDrawer = createAlertsDrawer({
 const kpiSection = createKpiSection({
   onJumpView: (viewId) => router.setView(viewId),
 });
-
-const infraView = createInfraMapView();
 
 async function fetchConditionalJson(url, key, { force = false } = {}) {
   const headers = {};
@@ -71,13 +237,14 @@ async function fetchConditionalJson(url, key, { force = false } = {}) {
 }
 
 async function ensureInfraMapLoaded() {
-  if (!infraView.isEnabled() || !infraView.needsMapLoad()) return true;
+  const iv = await ensureInfraView();
+  if (!iv.isEnabled() || !iv.needsMapLoad()) return true;
   if (inFlightInfraMap) return inFlightInfraMap;
   inFlightInfraMap = (async () => {
     try {
       const res = await fetchConditionalJson("api/infra-map", "infraMap");
       if (res.ok && res.data?.infraMap) {
-        return infraView.hydrateMapData(res.data.infraMap);
+        return iv.hydrateMapData(res.data.infraMap);
       }
       return false;
     } catch (_err) {
@@ -89,36 +256,33 @@ async function ensureInfraMapLoaded() {
   return inFlightInfraMap;
 }
 
-const computeView = createComputeStatusView({
-  canLocateInfra: (nodeId) => infraView.isEnabled() && infraView.hasEntity(nodeId),
-  onLocateInfra: (nodeId) => {
-    if (!infraView.isEnabled()) return;
-    router.setView(infraViewId);
-    infraView.focusEntity(nodeId, "racks");
-    if (infraView.needsMapLoad()) {
-      ensureInfraMapLoaded();
-    }
-  },
-});
-
 const router = createFrameRouter({
   onViewChanged: (viewId) => {
     nav.setActiveView(viewId);
     const curKind = router.getCurrentViewKind();
-    if (curKind === "infra-map" && infraView.isEnabled()) {
-      if (infraView.needsMapLoad()) {
-        ensureInfraMapLoaded();
-      }
-      infraView.notifyShown();
-    } else if (curKind === "compute-status" && computeView.isEnabled()) {
-      computeView.notifyShown();
-    }
-    if (
-      !isBooting &&
-      ((curKind === "infra-map" && infraView.isEnabled()) ||
-        (curKind === "compute-status" && computeView.isEnabled()))
-    ) {
-      refreshAll();
+    if (curKind === "infra-map" && hasInfraView) {
+      ensureInfraView()
+        .then((iv) => {
+          if (!iv.isEnabled()) return;
+          if (iv.needsMapLoad()) {
+            ensureInfraMapLoaded();
+          }
+          iv.notifyShown();
+          if (!isBooting) {
+            refreshAll();
+          }
+        })
+        .catch(() => {});
+    } else if (curKind === "compute-status" && hasComputeView) {
+      ensureComputeView()
+        .then((cv) => {
+          if (!cv.isEnabled()) return;
+          cv.notifyShown();
+          if (!isBooting) {
+            refreshAll();
+          }
+        })
+        .catch(() => {});
     }
   },
   onRetryProbe: () => refreshAll(),
@@ -143,7 +307,12 @@ function applyBrandConfig(cfg) {
   }
   const brandMarkEl = document.querySelector("#brand-home-btn .opl-wb-mark");
   const rawLogoUrl = typeof brand.logoUrl === "string" ? brand.logoUrl.trim() : "";
-  if (brandMarkEl && rawLogoUrl.startsWith("/") && !rawLogoUrl.startsWith("//")) {
+  if (
+    brandMarkEl &&
+    !brandMarkEl.classList.contains("opl-wb-mark--img") &&
+    rawLogoUrl.startsWith("/") &&
+    !rawLogoUrl.startsWith("//")
+  ) {
     const probe = new Image();
     probe.onload = () => {
       const img = document.createElement("img");
@@ -355,11 +524,14 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
     try {
       const fetchAlerts = capabilities.nativeAlertDrawer !== false;
       const curKind = router.getCurrentViewKind();
-      const fetchInfra = infraView.isEnabled() && curKind === "infra-map";
-      const fetchCompute = computeView.isEnabled() && curKind === "compute-status" && !skipCompute;
+      const fetchInfra = hasInfraView && curKind === "infra-map";
+      const fetchCompute = hasComputeView && curKind === "compute-status" && !skipCompute;
 
-      if (fetchInfra && infraView.needsMapLoad()) {
-        ensureInfraMapLoaded();
+      if (fetchInfra) {
+        const iv = await ensureInfraView();
+        if (iv.isEnabled() && iv.needsMapLoad()) {
+          ensureInfraMapLoaded();
+        }
       }
 
       const reqs = [
@@ -399,17 +571,21 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
       }
 
       if (
+        infraView &&
         infraView.isEnabled() &&
         ((infraRes && infraRes.ok && !infraRes.notModified) || (alertsRes && alertsRes.ok && !alertsRes.notModified))
       ) {
         infraView.updateTelemetry(infraData, alertsData);
       }
 
-      if (computeView.isEnabled() && computeRes && computeRes.ok) {
-        if (computeRes.notModified && !force) {
-          computeView.touchSyncAge();
-        } else if (computeRes.data) {
-          computeView.updateData(computeRes.data, { force });
+      if (computeRes && computeRes.ok && hasComputeView) {
+        const cv = await ensureComputeView();
+        if (cv.isEnabled()) {
+          if (computeRes.notModified && !force) {
+            cv.touchSyncAge();
+          } else if (computeRes.data) {
+            cv.updateData(computeRes.data, { force });
+          }
         }
       }
     } catch (_err) {
@@ -452,22 +628,23 @@ async function boot() {
   }
   portalConfig = payload.config || {};
   capabilities = payload.capabilities || {};
+  viewerPayload = payload.viewer || null;
   const isAdmin = payload.viewer?.isAdmin !== false;
   viewerIsAdmin = isAdmin;
 
+  rebuildInfraEntitySet(portalConfig);
   applyBrandConfig(portalConfig);
   const homeView = portalConfig.brand?.homeView || "overview";
   const activeViews = (portalConfig.views || []).filter(
     (v) =>
       (isAdmin || !v.adminOnly) &&
-      (v.kind !== "infra-map" ||
-        (capabilities.infraMap !== false &&
-          infraView.hasData(portalConfig.infraMap, portalConfig.infraMapMeta))) &&
+      (v.kind !== "infra-map" || (capabilities.infraMap !== false && hasInfraCapabilityData(portalConfig))) &&
       (v.kind !== "compute-status" || capabilities.computeStatus !== false),
   );
   const foundInfraView = activeViews.find((v) => v.kind === "infra-map");
   if (foundInfraView) infraViewId = foundInfraView.id;
-  const hasComputeView = activeViews.some((v) => v.kind === "compute-status");
+  hasInfraView = Boolean(foundInfraView);
+  hasComputeView = activeViews.some((v) => v.kind === "compute-status");
   const hasAlertsView = activeViews.some((v) => v.id === "alerts");
 
   const filteredSwitcher = portalConfig.switcher
@@ -483,14 +660,16 @@ async function boot() {
       }
     : null;
 
-  infraView.configure(
-    portalConfig.infraMap || {},
-    capabilities.infraMap !== false,
-    portalConfig.alerts?.alertNames || {},
-    portalConfig.infraMapMeta || null,
-  );
-  computeView.setViewer(payload.viewer || null);
-  computeView.configure(portalConfig.computeStatus || {}, capabilities.computeStatus !== false, hasComputeView);
+  const initialSummary =
+    window.__OPL_SUMMARY_INITIAL__ && typeof window.__OPL_SUMMARY_INITIAL__ === "object"
+      ? window.__OPL_SUMMARY_INITIAL__
+      : null;
+  if (initialSummary) {
+    cached.summary = initialSummary;
+    if (typeof window.__OPL_SUMMARY_ETAG__ === "string" && window.__OPL_SUMMARY_ETAG__) {
+      etags.summary = window.__OPL_SUMMARY_ETAG__;
+    }
+  }
 
   const initialCompute =
     window.__OPL_COMPUTE_INITIAL__ && typeof window.__OPL_COMPUTE_INITIAL__ === "object"
@@ -500,9 +679,6 @@ async function boot() {
     cached.compute = initialCompute;
     if (typeof window.__OPL_COMPUTE_ETAG__ === "string" && window.__OPL_COMPUTE_ETAG__) {
       etags.compute = window.__OPL_COMPUTE_ETAG__;
-    }
-    if (computeView.isEnabled()) {
-      computeView.updateData(initialCompute);
     }
   }
 
@@ -518,6 +694,14 @@ async function boot() {
     portalConfig.offlineGuardCopy || {},
     portalConfig.viewRedirects || {},
   );
+
+  if (initialSummary) {
+    updateBanner(initialSummary, cached.alerts);
+    kpiSection.update(initialSummary.kpis || {});
+    nav.updateServicesStatus(initialSummary.services || {});
+    router.updateServices(initialSummary.services || {});
+    hasRenderedSummaryOnce = true;
+  }
 
   document.getElementById("brand-home-btn").addEventListener("click", () => router.setView(homeView));
   syncThemeButtonCopy(document.documentElement.dataset.theme || "light");
@@ -545,7 +729,7 @@ async function boot() {
   refreshBtn.addEventListener("click", () => {
     if (!router.reloadCurrentFrame()) {
       refreshBtn.classList.add("is-spinning");
-      refreshAll().finally(() => {
+      refreshAll({ force: true }).finally(() => {
         setTimeout(() => refreshBtn.classList.remove("is-spinning"), 300);
       });
     }
@@ -560,9 +744,22 @@ async function boot() {
     }
   });
 
-  const initialHash = window.location.hash.replace(/^#/, "");
-  router.setView(initialHash || homeView, false);
+  const rawHash = window.location.hash.replace(/^#/, "");
+  const restoredHash = rawHash ? "" : consumePostLoginHash();
+  const targetViewId = rawHash || restoredHash || homeView;
+  const targetViewObj = activeViews.find((v) => v.id === targetViewId) || activeViews.find((v) => v.id === homeView);
+  const initialKind = targetViewObj?.kind || "native";
+
+  // Pre-load only the active view's heavy module before switching view so first paint is crisp and 0-FOUC
+  if (initialKind === "compute-status" && hasComputeView) {
+    await ensureComputeView();
+  } else if (initialKind === "infra-map" && hasInfraView) {
+    await ensureInfraView();
+  }
+
+  router.setView(targetViewId, Boolean(restoredHash));
   isBooting = false;
+  scheduleIdleModulePrefetch(initialKind);
   await refreshAll({ skipCompute: Boolean(initialCompute) });
   schedulePoll();
 }

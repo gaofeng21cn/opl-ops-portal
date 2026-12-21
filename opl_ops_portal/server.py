@@ -33,6 +33,15 @@ MIME_OVERRIDES = {
 }
 
 _COMPRESSIBLE_STATIC_EXTS = {".html", ".css", ".js", ".mjs", ".json", ".svg"}
+_IMMUTABLE_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable"
+
+
+def _has_version_fingerprint(query_str: str) -> bool:
+    if not query_str:
+        return False
+    qs = urllib.parse.parse_qs(query_str)
+    vals = qs.get("v")
+    return bool(vals and any(str(v).strip() for v in vals))
 
 
 def _accepts_gzip(raw_header: Optional[str]) -> bool:
@@ -202,7 +211,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             )
             return viewer, client_cfg
 
-        def _serve_static(self, rel_path: str, send_body: bool = True) -> None:
+        def _serve_static(self, rel_path: str, query_str: str = "", send_body: bool = True) -> None:
             if "\x00" in rel_path:
                 self._send_bytes(400, "text/plain; charset=utf-8", b"Bad Request\n", send_body=send_body)
                 return
@@ -220,6 +229,11 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             ctype = MIME_OVERRIDES.get(ext) or mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
             st = candidate.stat()
             cache_key = str(candidate)
+            cache_control = (
+                _IMMUTABLE_STATIC_CACHE_CONTROL
+                if (ext != ".html" and _has_version_fingerprint(query_str))
+                else "no-cache"
+            )
 
             if st.st_size <= 2 * 1024 * 1024:
                 with static_cache_lock:
@@ -243,14 +257,14 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     200,
                     ctype,
                     raw_bytes,
-                    cache_control="no-cache",
+                    cache_control=cache_control,
                     send_body=send_body,
                     etag=etag,
                     pre_gzipped=gz_bytes,
                 )
                 return
 
-            self._send_bytes(200, ctype, candidate.read_bytes(), cache_control="no-cache", send_body=send_body)
+            self._send_bytes(200, ctype, candidate.read_bytes(), cache_control=cache_control, send_body=send_body)
 
         def _send_redirect(self, location: str, code: int = 301, send_body: bool = True) -> None:
             self.send_response(code)
@@ -280,6 +294,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             self,
             filename: str,
             page_title: Optional[str] = None,
+            product_name_override: Optional[str] = None,
             send_body: bool = True,
             slim_cost: bool = False,
             slim_index: bool = False,
@@ -330,6 +345,39 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 if safe_u:
                     icon_tags.append(f'<link {attrs} href="{html_mod.escape(safe_u, quote=True)}">')
 
+            # SSR brand wordmark & logo lockup so first paint matches runtime brand with zero flash
+            parent_name = str(brand_cfg.get("parentName") or "").strip()
+            if parent_name:
+                safe_parent = html_mod.escape(parent_name)
+                html = re_mod.sub(
+                    r'(<span id="brand-parent" class="opl-wb-parent">)[^<]*(</span>)',
+                    lambda m: f"{m.group(1)}{safe_parent}{m.group(2)}",
+                    html,
+                    count=1,
+                )
+            prod_name = str(product_name_override or brand_cfg.get("productName") or "").strip()
+            if prod_name:
+                safe_prod = html_mod.escape(prod_name)
+                html = re_mod.sub(
+                    r'(<span id="brand-product" class="opl-wb-product">)[^<]*(</span>)',
+                    lambda m: f"{m.group(1)}{safe_prod}{m.group(2)}",
+                    html,
+                    count=1,
+                )
+            safe_logo = _safe_rel_url(brand_cfg.get("logoUrl"))
+            if safe_logo:
+                escaped_logo = html_mod.escape(safe_logo, quote=True)
+                html = re_mod.sub(
+                    r'<span class="opl-wb-mark" aria-hidden="true">\s*<svg[\s\S]*?</svg>\s*</span>',
+                    (
+                        '<span class="opl-wb-mark opl-wb-mark--img" aria-hidden="true">'
+                        f'<img src="{escaped_logo}" width="20" height="20" alt="" aria-hidden="true">'
+                        "</span>"
+                    ),
+                    html,
+                    count=1,
+                )
+
             boot_obj = {
                 "ok": True,
                 "viewer": viewer,
@@ -356,23 +404,35 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
 
         def _serve_index(self, send_body: bool = True) -> None:
             viewer = self._resolve_viewer()
-            extra_js = ""
+            extra_parts = []
+            try:
+                sum_bundle = collector.get_summary_bundle()
+                safe_sum = sum_bundle["json_str"].replace("</", "<\\/")
+                safe_sum_etag = json.dumps(sum_bundle["etag"])
+                extra_parts.append(
+                    f"window.__OPL_SUMMARY_INITIAL__={safe_sum};window.__OPL_SUMMARY_ETAG__={safe_sum_etag};"
+                )
+            except Exception:
+                pass
             if collector.compute_status_enabled:
                 comp_bundle = collector.get_compute_live_bundle(is_admin=viewer["isAdmin"])
                 safe_initial = comp_bundle["json_str"].replace("</", "<\\/")
                 safe_etag = json.dumps(comp_bundle["etag"])
-                extra_js = f"window.__OPL_COMPUTE_INITIAL__={safe_initial};window.__OPL_COMPUTE_ETAG__={safe_etag};"
+                extra_parts.append(
+                    f"window.__OPL_COMPUTE_INITIAL__={safe_initial};window.__OPL_COMPUTE_ETAG__={safe_etag};"
+                )
             self._serve_html_page(
                 "index.html",
                 send_body=send_body,
                 slim_index=True,
-                extra_boot_js=extra_js,
+                extra_boot_js="".join(extra_parts),
                 viewer_override=viewer,
             )
 
         def _serve_cost(self, send_body: bool = True) -> None:
             cost_cfg = collector.portal_config.get("costLedger") or {}
             title = cost_cfg.get("pageTitle") if isinstance(cost_cfg, dict) else None
+            prod_name = cost_cfg.get("productName") if isinstance(cost_cfg, dict) else None
             viewer = self._resolve_viewer()
             cost_bundle = collector.get_cost_ledger_bundle(is_admin=viewer["isAdmin"])
             safe_initial = cost_bundle["json_str"].replace("</", "<\\/")
@@ -381,6 +441,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             self._serve_html_page(
                 "cost.html",
                 page_title=title,
+                product_name_override=prod_name,
                 send_body=send_body,
                 slim_cost=True,
                 extra_boot_js=extra_js,
@@ -478,7 +539,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             idx_web = raw_path.find("/web/")
             if idx_web != -1:
                 rel = raw_path[idx_web + len("/web/") :]
-                self._serve_static(rel, send_body=False)
+                self._serve_static(rel, query_str=parsed.query, send_body=False)
                 return
 
             self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
@@ -580,7 +641,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             idx_web = raw_path.find("/web/")
             if idx_web != -1:
                 rel = raw_path[idx_web + len("/web/") :]
-                self._serve_static(rel)
+                self._serve_static(rel, query_str=parsed.query)
                 return
 
             self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
@@ -628,11 +689,18 @@ def run_self_test(
             assert "opl-wb-topbar" in html
             assert "alerts-drawer" in html
             assert "view-infra" in html
+            assert "__OPL_SUMMARY_INITIAL__" in html
 
-        with urllib.request.urlopen(f"{base}/web/styles/opl-brand-tokens.css", timeout=3) as r:
+        with urllib.request.urlopen(f"{base}/web/styles/opl-brand-tokens.css?v=selftest", timeout=3) as r:
             assert r.status == 200
+            assert "immutable" in (r.headers.get("Cache-Control") or "")
             css = r.read().decode("utf-8")
             assert "#0369a1" in css and "#38bdf8" in css
+
+        for sheet in ("portal.css", "compute.css", "infra.css", "cost.css"):
+            with urllib.request.urlopen(f"{base}/web/styles/{sheet}?v=selftest", timeout=3) as r:
+                assert r.status == 200
+                assert "immutable" in (r.headers.get("Cache-Control") or "")
 
         with urllib.request.urlopen(f"{base}/api/config", timeout=3) as r:
             assert r.status == 200
@@ -678,7 +746,7 @@ def run_self_test(
                 assert r.status == 200
                 cost_html = r.read().decode("utf-8")
                 assert "view-cost" in cost_html and "cost-app.js" in cost_html
-                assert "__OPL_COST_INITIAL__" in cost_html
+                assert "cost.css" in cost_html and "__OPL_COST_INITIAL__" in cost_html
     finally:
         srv.shutdown()
         srv.server_close()
