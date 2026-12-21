@@ -901,14 +901,27 @@ export function createInfraMapView() {
     if (groups.length === 0 || switches.length === 0) return null;
 
     const card = el("div", "infra-arch-card");
+    const interLbl = cfg.interSwitchLabel || "eth-0-48 10G";
+    const interIsFast = /100G|200G|LACP/i.test(interLbl);
+
     const head = el("div", "infra-arch-head");
     head.appendChild(
       el("h3", "section-title", (cfg.labels && cfg.labels.archTitle) || "全集群交换层级与带宽汇聚拓扑图"),
     );
     const legend = el("div", "infra-arch-legend");
-    legend.appendChild(el("span", "arch-leg-item is-50g", "粗蓝线：25G/50G LACP 主干 (含 VLAN12 MTU 9000 巨帧)"));
+    legend.appendChild(
+      el(
+        "span",
+        "arch-leg-item is-50g",
+        interIsFast
+          ? "粗蓝线：25G/50G/100G LACP 主干（无瓶颈，含 VLAN12 MTU 9000 巨帧）"
+          : "粗蓝线：25G/50G LACP 主干 (含 VLAN12 MTU 9000 巨帧)",
+      ),
+    );
     legend.appendChild(el("span", "arch-leg-item is-20g", "实线：2×10G 跨框双归属聚合 (20Gbps)"));
-    legend.appendChild(el("span", "arch-leg-item is-warn", "琥珀线：10Gbps 交换机间单口 Trunk 上联瓶颈"));
+    if (!interIsFast) {
+      legend.appendChild(el("span", "arch-leg-item is-warn", "琥珀线：10Gbps 交换机间单口 Trunk 上联瓶颈"));
+    }
     head.appendChild(legend);
     card.appendChild(head);
 
@@ -931,9 +944,6 @@ export function createInfraMapView() {
     if (coreSw) {
       svg.appendChild(svgEl("line", { x1: 240, y1: 55, x2: 350, y2: 55, class: "arch-edge is-uplink" }));
     }
-
-    const interLbl = cfg.interSwitchLabel || "eth-0-48 10G";
-    const interIsFast = /100G|200G|LACP/i.test(interLbl);
     if (coreSw && stackSws.length > 0) {
       svg.appendChild(
         svgEl("line", {

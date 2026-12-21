@@ -1477,8 +1477,9 @@ a:focus-visible {
   border-radius: var(--opl-r-card);
   padding: 9px 8px;
   display: grid;
-  grid-template-rows: auto 1fr;
-  gap: 8px;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 8px;
   box-shadow: var(--opl-shadow-card);
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -1491,6 +1492,7 @@ a:focus-visible {
 
 .rack-card__head {
   display: grid;
+  align-content: start;
   gap: 3px;
   padding: 0 2px 6px;
   border-block-end: 1px solid var(--opl-border-subtle);
