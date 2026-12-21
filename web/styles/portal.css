@@ -4580,7 +4580,24 @@ button.cost-kpi-action.is-active {
   color: var(--opl-ink-muted);
 }
 
-/* Cognitive UI v2 Additions for #view-compute */
+/* ==========================================================================
+ * Cognitive & Swiss-Grid Layout v3 for #view-compute
+ * (Zero-whitespace proportional grid + CSS Subgrid sibling card alignment)
+ * ========================================================================== */
+
+.compute-container {
+  gap: 11px;
+}
+
+.compute-head-card,
+.compute-card {
+  padding: 13px 16px;
+}
+
+.compute-sec-head {
+  margin-bottom: 10px;
+}
+
 .compute-head-controls {
   display: flex;
   align-items: center;
@@ -4598,22 +4615,46 @@ button.cost-kpi-action.is-active {
   background: color-mix(in srgb, var(--opl-warn-soft) 50%, var(--opl-bg-surface));
 }
 
-.compute-host-head-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  flex-shrink: 0;
-}
-@media (max-width: 720px) {
-  .compute-host-head {
-    flex-direction: column;
+/* Sibling alignment #1: Top 4 KPI Rail */
+@media (min-width: 1080px) {
+  .compute-kpi-rail {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 11px;
   }
-  .compute-host-head-right {
-    align-items: flex-start;
+  .compute-rail-card {
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 5px;
+    padding: 12px 15px;
+  }
+  .compute-rail-head {
+    align-self: center;
+  }
+  .compute-rail-val {
+    align-self: baseline;
+  }
+  .compute-rail-sub {
+    align-self: start;
   }
 }
 
+/* Sibling alignment #2: Proportional Zero-Whitespace Accelerator Grid */
+.compute-accel-hosts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.compute-host-card {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-app);
+  display: grid;
+  gap: 7px;
+  align-content: start;
+  min-inline-size: 0;
+}
 .compute-host-card.has-free-gpu {
   border-color: color-mix(in srgb, var(--opl-ok) 36%, var(--opl-border));
 }
@@ -4621,17 +4662,177 @@ button.cost-kpi-action.is-active {
   border-color: color-mix(in srgb, var(--opl-warn) 38%, var(--opl-border));
 }
 
+.compute-host-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  align-items: stretch;
+  inline-size: 100%;
+  gap: 5px;
+  min-inline-size: 0;
+}
+.compute-host-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.compute-host-head-top > .compute-node-top {
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.compute-host-head-top .compute-node-title {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.compute-hw-spec {
+  font-size: 0.75rem;
+  font-weight: 560;
+  color: var(--opl-ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-inline-size: 0;
+}
+.compute-host-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-block-size: 23px;
+  min-inline-size: 0;
+}
+.compute-host-meta-bar .compute-node-sub {
+  margin-top: 0;
+  gap: 4px 6px;
+}
+.compute-host-meta-bar .compute-launch-row,
+.compute-host-head-top .compute-launch-row {
+  margin-top: 0;
+  gap: 4px;
+}
+.compute-host-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.compute-occupant-strip {
+  display: flex;
+  align-items: center;
+  min-block-size: 28px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--opl-bg-surface);
+  border: 1px solid var(--opl-border-subtle);
+  min-inline-size: 0;
+}
+.compute-occupant-idle {
+  font-size: 0.72rem;
+  color: var(--opl-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compute-gpu-block {
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: var(--opl-bg-surface);
+  border: 1px solid var(--opl-border-subtle);
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.compute-gpu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.compute-gpu-head > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Evenly divisible slot matrices (zero orphan empty cells) */
+.compute-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+@media (min-width: 760px) and (max-width: 1199px) {
+  .compute-accel-hosts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .compute-host-card.is-std-host {
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    row-gap: 7px;
+  }
+  .compute-host-card.is-wide-host {
+    grid-column: 1 / -1;
+  }
+  .compute-slot-grid.is-slots-16 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1200px) {
+  .compute-accel-hosts-grid.has-std-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 11px;
+  }
+  .compute-accel-hosts-grid.has-std-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 11px;
+  }
+  .compute-accel-hosts-grid.has-std-1 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 11px;
+  }
+  .compute-host-card.is-std-host {
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    row-gap: 7px;
+  }
+  .compute-host-card.is-wide-host {
+    grid-column: 1 / -1;
+  }
+  .compute-accel-hosts-grid.has-std-3 .compute-slot-grid.is-slots-8 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .compute-accel-hosts-grid.has-std-2 .compute-slot-grid.is-slots-8 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .compute-accel-hosts-grid.has-std-1 .compute-slot-grid.is-slots-8 {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .compute-slot-grid.is-slots-16 {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
 .compute-slot-legend {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 5px 8px;
 }
 .compute-legend-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2.5px 8px;
+  padding: 2px 8px;
   border-radius: var(--opl-r-pill);
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-subtle);
@@ -4641,8 +4842,8 @@ button.cost-kpi-action.is-active {
   white-space: nowrap;
 }
 .compute-legend-swatch {
-  inline-size: 8px;
-  block-size: 8px;
+  inline-size: 7px;
+  block-size: 7px;
   border-radius: 50%;
   display: inline-block;
   background: var(--opl-ink-muted);
@@ -4661,6 +4862,11 @@ button.cost-kpi-action.is-active {
 }
 
 /* Single-responsibility semantic slot tiles */
+.compute-slot-tile {
+  padding: 5px 7px;
+  border-radius: 6px;
+  gap: 2.5px;
+}
 .compute-slot-tile.is-busy {
   background: color-mix(in srgb, var(--opl-accent-soft) 34%, var(--opl-bg-surface));
   border-color: color-mix(in srgb, var(--opl-accent-border) 70%, var(--opl-border));
@@ -4675,11 +4881,18 @@ button.cost-kpi-action.is-active {
   border-color: var(--opl-border);
   opacity: 0.72;
 }
+.compute-slot-id {
+  font-size: 0.69rem;
+}
+.compute-slot-owner {
+  font-size: 0.66rem;
+}
 .compute-slot-metrics {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  font-size: 0.66rem;
 }
 .compute-slot-util {
   font-weight: 620;
@@ -4700,18 +4913,19 @@ button.cost-kpi-action.is-active {
   background: var(--opl-ok);
 }
 
-/* Collapsible host OS/scratch details & CPU partition cards */
+/* Collapsible host OS/scratch details */
 .compute-host-details {
   border-block-start: 1px dashed var(--opl-border-subtle);
-  padding-block-start: 7px;
+  padding-block-start: 6px;
+  align-self: start;
 }
 .compute-host-details-sum {
   cursor: pointer;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 8px;
-  font-size: 0.73rem;
+  gap: 5px 8px;
+  font-size: 0.72rem;
   color: var(--opl-ink-muted);
   user-select: none;
 }
@@ -4723,18 +4937,50 @@ button.cost-kpi-action.is-active {
   color: var(--opl-ink-secondary);
 }
 
+/* Sibling alignment #3: CPU Partition Cards + 2-Column Capacity Tiles */
 .compute-cpu-part-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
 }
 .compute-part-card {
-  padding: 13px 15px;
-  border-radius: 11px;
+  padding: 12px 14px;
+  border-radius: 10px;
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-app);
   display: grid;
-  gap: 9px;
+  gap: 8px;
+  align-content: start;
+  min-inline-size: 0;
+}
+@media (min-width: 960px) {
+  .compute-cpu-part-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .compute-part-card {
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    row-gap: 8px;
+  }
+}
+.compute-part-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-inline-size: 0;
+}
+@media (max-width: 560px) {
+  .compute-part-metrics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.compute-part-metric-tile {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--opl-bg-surface);
+  border: 1px solid var(--opl-border-subtle);
+  display: grid;
+  gap: 4px;
   align-content: start;
   min-inline-size: 0;
 }
@@ -4744,16 +4990,31 @@ button.cost-kpi-action.is-active {
   font-size: 0.74rem;
 }
 
-/* Writable hero storage grid + compact RO archive strip */
+/* Sibling alignment #4: Writable Shared Storage Hero Grid + Compact RO Archive Strip */
 @media (min-width: 860px) {
   .compute-storage-grid.is-writable-hero {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 11px;
+  }
+  .compute-storage-grid.is-writable-hero > .compute-pool-card {
+    grid-row: span 5;
+    grid-template-rows: subgrid;
+    row-gap: 6px;
+  }
+  .compute-storage-grid.is-writable-hero .compute-pool-head,
+  .compute-storage-grid.is-writable-hero .compute-pool-guidance {
+    align-self: start;
+  }
+  .compute-storage-grid.is-writable-hero .compute-pool-free,
+  .compute-storage-grid.is-writable-hero .compute-meter-meta,
+  .compute-storage-grid.is-writable-hero .cap-bar {
+    align-self: center;
   }
 }
 .compute-ro-archive-bar {
-  margin-top: 11px;
-  padding: 9px 13px;
-  border-radius: 10px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 9px;
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-subtle);
   display: flex;
@@ -4773,7 +5034,7 @@ button.cost-kpi-action.is-active {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 2.5px 9px;
   border-radius: var(--opl-r-pill);
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-surface);
@@ -4784,7 +5045,7 @@ button.cost-kpi-action.is-active {
 
 /* Collapsible Foundation Services Strip */
 .compute-infra-details {
-  padding: 11px 16px;
+  padding: 10px 15px;
 }
 .compute-infra-summary {
   cursor: pointer;
@@ -4803,8 +5064,8 @@ button.cost-kpi-action.is-active {
   gap: 6px 8px;
 }
 .compute-infra-details[open] .compute-infra-summary {
-  margin-bottom: 12px;
-  padding-block-end: 10px;
+  margin-bottom: 11px;
+  padding-block-end: 9px;
   border-block-end: 1px solid var(--opl-border-subtle);
 }
 
