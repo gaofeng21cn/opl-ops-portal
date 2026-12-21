@@ -108,6 +108,7 @@ class PortalCollector:
         self._summary_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._alerts_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._infra_telemetry_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
+        self._public_overview_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._infra_map_bundle: Optional[Dict[str, Any]] = None
 
     @staticmethod
@@ -293,6 +294,19 @@ class PortalCollector:
 
     def get_public_overview(self) -> Dict[str, Any]:
         return self._public_cache.get_or_compute("public_overview", self._collect_public_overview)
+
+    def get_public_overview_bundle(self) -> Dict[str, Any]:
+        pub = self.get_public_overview()
+        obj_id = id(pub)
+        with self._bundle_lock:
+            cached = self._public_overview_bundle
+            if cached is not None and cached[0] == obj_id:
+                return cached[1]
+        etag_basis = {k: v for k, v in pub.items() if k != "updated_at"}
+        bundle = self._encode_http_bundle(pub, etag_basis)
+        with self._bundle_lock:
+            self._public_overview_bundle = (obj_id, bundle)
+        return bundle
 
     def get_compute_status(self) -> Dict[str, Any]:
         return self._compute_cache.get_or_compute("compute_status", self._collect_compute_status)

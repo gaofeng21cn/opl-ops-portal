@@ -116,6 +116,9 @@ export function createKpiSection({ onJumpView }) {
       if (pillsWrap.childNodes.length > 0) {
         body.appendChild(pillsWrap);
       }
+      if (card.capacity && card.rwSplit && pillsWrap.childNodes.length > 0) {
+        article.classList.add("is-full-kpi");
+      }
 
       article.appendChild(body);
 

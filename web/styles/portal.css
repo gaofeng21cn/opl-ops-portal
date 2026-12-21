@@ -741,18 +741,55 @@ button.banner-stat-pill:hover {
   .portals-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .portals-grid > article.card {
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 9px;
+  }
 }
 
 @media (min-width: 720px) and (max-width: 1139px) {
-  .pools-grid > article.kpi-card:nth-child(3):last-child {
+  .pools-grid > article.kpi-card:nth-child(3):last-child,
+  .portals-grid > article.card:nth-child(2n + 1):last-child {
     grid-column: 1 / -1;
   }
 }
 
 @media (min-width: 1140px) {
-  .pools-grid,
-  .portals-grid {
+  .pools-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pools-grid:not(:has(> article.kpi-card:not(.is-full-kpi))) > article.kpi-card {
+    grid-row: span 6;
+    grid-template-rows: subgrid;
+    row-gap: 8px;
+  }
+  .pools-grid:not(:has(> article.kpi-card:not(.is-full-kpi))) > article.kpi-card > .kpi-body {
+    grid-row: span 4;
+    display: grid;
+    grid-template-rows: subgrid;
+    row-gap: 8px;
+  }
+  .pools-grid:not(:has(> article.kpi-card:not(.is-full-kpi))) .kpi-headline-row,
+  .pools-grid:not(:has(> article.kpi-card:not(.is-full-kpi))) .cap-bar,
+  .pools-grid:not(:has(> article.kpi-card:not(.is-full-kpi))) .rw-bar {
+    align-self: center;
+  }
+  .portals-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .portals-grid > article.card {
+    grid-column: span 2;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 9px;
+  }
+  .portals-grid > article.card:nth-child(3n + 1):nth-last-child(2),
+  .portals-grid > article.card:nth-child(3n + 2):last-child {
+    grid-column: span 3;
+  }
+  .portals-grid > article.card:nth-child(3n + 1):last-child {
+    grid-column: 1 / -1;
   }
 }
 
@@ -762,10 +799,10 @@ article.card {
   background: var(--opl-bg-surface);
   border: 1px solid var(--opl-border);
   border-radius: var(--opl-r-card);
-  padding: 15px 17px;
+  padding: 14px 17px;
   display: grid;
   grid-template-rows: auto 1fr auto;
-  gap: 10px;
+  gap: 9px;
   min-inline-size: 0;
   overflow: hidden;
   box-shadow: var(--opl-shadow-card);
@@ -779,19 +816,10 @@ article.card:hover {
 .kpi-label,
 article.card > header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-inline-size: 0;
-}
-
-@media (min-width: 1140px) {
-  .kpi-label {
-    min-block-size: 2.5rem;
-  }
-  article.card > header {
-    min-block-size: 2.35rem;
-  }
 }
 
 .kpi-title,
