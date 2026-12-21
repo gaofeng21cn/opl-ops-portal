@@ -1198,7 +1198,10 @@ class PortalEngineTests(unittest.TestCase):
 
                 with urllib.request.urlopen(f"{base}/cost/web/js/cost-app.js", timeout=3) as r:
                     self.assertEqual(r.status, 200)
-                    self.assertIn("createCostLedgerRenderer", r.read().decode("utf-8"))
+                    cost_js_src = r.read().decode("utf-8")
+                    self.assertIn("createCostLedgerRenderer", cost_js_src)
+                    self.assertNotIn('fm.textContent = "/cost/"', cost_js_src)
+                    self.assertIn("footLink.newTab !== false", cost_js_src)
 
                 # HEAD supported
                 head_req = urllib.request.Request(f"{base}/api/compute-status", method="HEAD")

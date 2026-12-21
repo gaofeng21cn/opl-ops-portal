@@ -1,5 +1,5 @@
-import { renderCodeRichText } from "./format.js?v=20261221v5";
-import { renderIconSvg } from "./icons.js?v=20261221v5";
+import { renderCodeRichText } from "./format.js?v=20261221v6";
+import { renderIconSvg } from "./icons.js?v=20261221v6";
 
 export function createServiceNavigation({ onJumpView }) {
   const navEl = document.getElementById("topbar-nav");
@@ -139,14 +139,20 @@ export function createServiceNavigation({ onJumpView }) {
 
     if (switcherCfg.footerLink?.url) {
       const fl = document.createElement("a");
+      const opensNewTab = switcherCfg.footerLink.newTab !== false;
       fl.className = "opl-switcher__foot-link";
       fl.href = switcherCfg.footerLink.url;
-      fl.target = "_blank";
-      fl.rel = "noopener noreferrer";
+      if (opensNewTab) {
+        fl.target = "_blank";
+        fl.rel = "noopener noreferrer";
+      }
+      fl.addEventListener("click", () => closeSwitcher());
       const sp = document.createElement("span");
       sp.textContent = switcherCfg.footerLink.label || switcherCfg.footerLink.url;
       fl.appendChild(sp);
-      fl.insertAdjacentHTML("beforeend", renderIconSvg("extArrow"));
+      if (opensNewTab) {
+        fl.insertAdjacentHTML("beforeend", renderIconSvg("extArrow"));
+      }
       switcherFoot.appendChild(fl);
     }
     if (switcherCfg.footerMeta) {

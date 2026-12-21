@@ -1,7 +1,7 @@
-import { createCostLedgerRenderer, el } from "./cost-ledger.js?v=20261221v5";
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261221v5";
-import { renderIconSvg } from "./icons.js?v=20261221v5";
-import { onThemeChange, toggleTheme } from "./theme.js?v=20261221v5";
+import { createCostLedgerRenderer, el } from "./cost-ledger.js?v=20261221v6";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261221v6";
+import { renderIconSvg } from "./icons.js?v=20261221v6";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261221v6";
 
 const rootEl = document.getElementById("view-cost");
 const footerEl = document.getElementById("cost-footer");
@@ -71,7 +71,7 @@ function isCurrentCostPath(url) {
   return raw === "/cost" || raw === "/cost/" || raw.startsWith("/cost/#");
 }
 
-function buildStandaloneSwitcher(switcherCfg, enabled, opsPortalBase) {
+function buildStandaloneSwitcher(switcherCfg, enabled, opsPortalBase, costCfg = {}) {
   if (!switcherRoot || !switcherGrid || !switcherFoot) return;
   switcherGrid.textContent = "";
   switcherFoot.textContent = "";
@@ -129,22 +129,32 @@ function buildStandaloneSwitcher(switcherCfg, enabled, opsPortalBase) {
     switcherGrid.appendChild(a);
   }
 
-  if (switcherCfg.footerLink?.url) {
+  const footLink = costCfg?.switcherFooterLink ?? switcherCfg?.footerLink;
+  if (footLink?.url) {
     const fl = document.createElement("a");
+    const opensNewTab = footLink.newTab !== false;
     fl.className = "opl-switcher__foot-link";
-    fl.href = switcherCfg.footerLink.url;
-    fl.target = "_blank";
-    fl.rel = "noopener noreferrer";
+    fl.href = footLink.url;
+    if (opensNewTab) {
+      fl.target = "_blank";
+      fl.rel = "noopener noreferrer";
+    }
+    fl.addEventListener("click", () => closeSwitcher());
     const sp = document.createElement("span");
-    sp.textContent = switcherCfg.footerLink.label || switcherCfg.footerLink.url;
+    sp.textContent = footLink.label || footLink.url;
     fl.appendChild(sp);
-    fl.insertAdjacentHTML("beforeend", renderIconSvg("extArrow"));
+    if (opensNewTab) {
+      fl.insertAdjacentHTML("beforeend", renderIconSvg("extArrow"));
+    }
     switcherFoot.appendChild(fl);
   }
-  const fm = document.createElement("span");
-  fm.className = "opl-switcher__foot-meta";
-  fm.textContent = "/cost/";
-  switcherFoot.appendChild(fm);
+  const metaText = costCfg?.switcherFooterMeta ?? switcherCfg?.footerMeta ?? "";
+  if (metaText) {
+    const fm = document.createElement("span");
+    fm.className = "opl-switcher__foot-meta";
+    fm.textContent = metaText;
+    switcherFoot.appendChild(fm);
+  }
 }
 
 function buildCompactTopNav(costCfg, brandCfg, opsPortalBase) {
@@ -201,7 +211,7 @@ function applyChrome(cfg, caps) {
   }
 
   buildCompactTopNav(costCfg, brand, opsPortalBase);
-  buildStandaloneSwitcher(cfg.switcher, caps.appSwitcher !== false, opsPortalBase);
+  buildStandaloneSwitcher(cfg.switcher, caps.appSwitcher !== false, opsPortalBase, costCfg);
 
   const fNote = costCfg.footerNote || "";
   const fLink = costCfg.quotaDocUrl || brand.footerLink?.url || "";
