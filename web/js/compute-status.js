@@ -4,8 +4,8 @@ import {
   getUserDisplayParts,
   parseOwnerToken,
   parseStorageVolumeDisplay,
-} from "./cost-ledger.js?v=20261221v5";
-import { formatDurationSince } from "./format.js?v=20261221v5";
+} from "./cost-ledger.js?v=20261221v6";
+import { formatDurationSince } from "./format.js?v=20261221v6";
 
 const MASKED_IP_LABEL = "已隐藏";
 const ROOT_VOLUME_LABEL = "系统根盘";
