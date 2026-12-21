@@ -502,6 +502,28 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertEqual(r.status, 200)
                 self.assertEqual(mock_state.query_calls, calls_after_public)
 
+                # Pre-gzipped ETag + conditional 304 Not Modified on /api/public-overview
+                import gzip
+                import http.client
+
+                pub_conn = http.client.HTTPConnection("127.0.0.1", p_port, timeout=3)
+                try:
+                    pub_conn.request("GET", "/api/public-overview", headers={"Accept-Encoding": "gzip"})
+                    r_gz = pub_conn.getresponse()
+                    gz_body = r_gz.read()
+                    self.assertEqual(r_gz.status, 200)
+                    self.assertEqual(r_gz.getheader("Content-Encoding"), "gzip")
+                    pub_etag = r_gz.getheader("ETag")
+                    self.assertTrue(pub_etag and pub_etag.startswith('"'))
+                    self.assertEqual(json.loads(gzip.decompress(gz_body).decode("utf-8"))["status"], "operational")
+
+                    pub_conn.request("GET", "/api/public-overview", headers={"If-None-Match": pub_etag})
+                    r_304 = pub_conn.getresponse()
+                    self.assertEqual(r_304.read(), b"")
+                    self.assertEqual(r_304.status, 304)
+                finally:
+                    pub_conn.close()
+
                 # HEAD method supported
                 head_req = urllib.request.Request(f"{base}/api/public-overview", method="HEAD")
                 with urllib.request.urlopen(head_req, timeout=3) as r:

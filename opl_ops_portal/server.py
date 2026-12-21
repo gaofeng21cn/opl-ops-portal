@@ -425,7 +425,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 if not collector.public_overview_enabled:
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
                     return
-                self._send_json(200, collector.get_public_overview(), send_body=False)
+                self._send_bundle(collector.get_public_overview_bundle(), send_body=False)
                 return
 
             if raw_path == "/api/summary" or raw_path.endswith("/api/summary"):
@@ -513,7 +513,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 if not collector.public_overview_enabled:
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
                     return
-                self._send_json(200, collector.get_public_overview())
+                self._send_bundle(collector.get_public_overview_bundle())
                 return
 
             if raw_path == "/api/config" or raw_path.endswith("/api/config"):

@@ -14,8 +14,8 @@ const DEFAULT_ALERT_NAMES = {
   IcfsOsdDown: "ICFS 存储 OSD 离线",
   IcfsHealthError: "ICFS 存储集群健康异常",
   IcfsPoolCapacityHigh: "ICFS 存储池容量高水位",
-  Icfs1pMountStale: "icfs1p 共享存储挂载超时",
-  Icfs2pMountStale: "icfs2p 共享存储挂载超时",
+  Icfs1pMountStale: "ICFS #1 共享存储挂载超时",
+  Icfs2pMountStale: "ICFS #2 共享存储挂载超时",
   BmcHardwareCritical: "BMC 带外硬件严重告警",
   BmcUnreachable: "BMC 带外管理口不可达",
   SmartDiskUnhealthy: "磁盘健康检查异常",
@@ -48,12 +48,28 @@ const DEFAULT_ALERT_NAMES = {
   KeepalivedVipChanged: "控制面高可用虚拟 IP 发生切换",
   OpticalRxPowerLow: "光模块接收光功率偏弱",
   OpticalRxPowerCritical: "光模块接收光功率严重劣化",
+  IcfsRfilesCollectorStale: "文件数采集器刷新停滞",
+  IcfsSmallFileSpikeWarning: "目录小文件暴涨预警",
+  IcfsSmallFileSpikeCritical: "目录小文件激增严重告警",
+  IcfsMemberFilesRedZone: "目录小文件数量超限红区",
+  IcfsPoolProjectsFilesHigh: "存储池项目区文件总数偏高",
+  OplNetHubEgressDegraded: "出网主干退化至备用通道",
+  OplNetHubSyncStale: "出网路由缓存刷新超期",
 };
 
-function normalizeTargetLabel(rawTarget) {
+function normalizeTargetLabel(rawTarget, customTargets = null) {
   if (!rawTarget) return "";
   const str = String(rawTarget);
-  if (str.startsWith("pool:")) return `存储池 ${str.slice(5)}`;
+  if (customTargets && typeof customTargets === "object" && customTargets[str]) {
+    return String(customTargets[str]);
+  }
+  if (str.startsWith("pool:")) {
+    const poolKey = str.slice(5);
+    if (customTargets && typeof customTargets === "object" && customTargets[poolKey]) {
+      return String(customTargets[poolKey]);
+    }
+    return `存储池 ${poolKey}`;
+  }
   if (str.startsWith("gpu:")) return `GPU ${str.slice(4)}`;
   return str;
 }
@@ -95,6 +111,7 @@ export function createAlertsDrawer({ onJumpView }) {
   let collapseForViewers = false;
   let serviceImpactSet = new Set();
   let alertNames = {};
+  let targetLabels = {};
   let labels = {
     collapse: "收起面板",
     expand: "展开详情",
@@ -139,7 +156,7 @@ export function createAlertsDrawer({ onJumpView }) {
   }
 
   function configure(alertsCfg = {}, capabilities = {}, options = {}) {
-    if (!capabilities.nativeAlertDrawer) {
+    if (capabilities.nativeAlertDrawer === false) {
       root.hidden = true;
       return;
     }
@@ -162,6 +179,11 @@ export function createAlertsDrawer({ onJumpView }) {
       alertNames = { ...alertsCfg.alertNames };
     } else {
       alertNames = {};
+    }
+    if (alertsCfg.targetLabels && typeof alertsCfg.targetLabels === "object") {
+      targetLabels = { ...alertsCfg.targetLabels };
+    } else {
+      targetLabels = {};
     }
     if (alertsCfg.emptyText) {
       labels.empty = alertsCfg.emptyText;
@@ -332,7 +354,7 @@ export function createAlertsDrawer({ onJumpView }) {
       if (item.target) {
         const targetEl = document.createElement("code");
         targetEl.className = "alert-row__node";
-        targetEl.textContent = normalizeTargetLabel(item.target);
+        targetEl.textContent = normalizeTargetLabel(item.target, targetLabels);
         top.appendChild(targetEl);
       }
 
