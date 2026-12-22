@@ -355,7 +355,14 @@ assert.ok(computeDiskFleetSig({ available: true, snapshot: { summary: { drivesTo
 // Verify generic 3-domain / multi-family server cohort taxonomy & 4-tier intra-chassis lane partitioning
 assert.equal(classifyNodeDomain({ id: "stor-cold-06", group: "grp-cold" }), "storage");
 assert.equal(classifyNodeDomain({ id: "gpu-node-01", group: "grp-gpu" }), "compute");
-assert.equal(classifyNodeDomain({ id: "ops-ctrl-01", group: "grp-ctrl" }), "control");
+assert.equal(
+  classifyNodeDomain({ id: "ops-mgt-01", group: "grp-ctrl", role: "控制面主节点 (FreeIPA / Slurm 主控 / 密库 HA)" }),
+  "control",
+);
+assert.equal(
+  classifyNodeDomain({ id: "svc-edge-01", group: "grp-ctrl", role: "登录门户与实时监控中心" }),
+  "control",
+);
 
 const testCohorts = buildServerCohorts(
   [
@@ -371,7 +378,7 @@ const testCohorts = buildServerCohorts(
     { id: "cpu-blade-02", group: "grp-cpu", role: "高密刀片 CPU 计算节点", counts: { total: 2 } },
     { id: "cpu-blade-03", group: "grp-cpu", role: "高密刀片 CPU 计算节点", counts: { total: 2 } },
     { id: "cpu-blade-04", group: "grp-cpu", role: "高密刀片 CPU 计算节点", counts: { total: 2 } },
-    { id: "ops-ctrl-01", group: "grp-ctrl", role: "控制面节点", counts: { total: 4 } },
+    { id: "ops-ctrl-01", group: "grp-ctrl", role: "控制面主节点 (Slurm 主控 HA)", counts: { total: 4 } },
   ],
   [
     { id: "grp-ctrl", title: "控制高可用与边界网关", shortTitle: "控制与边界" },

@@ -1,4 +1,4 @@
-import { formatDurationSince } from "../format.js?v=20261222v4";
+import { formatDurationSince } from "../format.js?v=20261222v5";
 
 export const VERDICT_META = {
   replace_now: {
@@ -224,6 +224,15 @@ export function classifyNodeDomain(node, infraNodeMeta = null) {
     /存储|归档|ZFS|OSD/i.test(role)
   ) {
     return "storage";
+  }
+  if (
+    tier === "control" ||
+    tier === "edge" ||
+    /^(?:ops|svc|ctrl|mgt|edge)[-_]/i.test(id) ||
+    /ctrl|mgt|edge|portal/i.test(grp) ||
+    /控制面|主控|门户|网关/i.test(role)
+  ) {
+    return "control";
   }
   if (
     tier === "gpu" ||
