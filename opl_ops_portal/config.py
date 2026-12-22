@@ -26,6 +26,7 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "snapshotCacheTtlSec": 2.5,
     "publicOverviewCacheTtlSec": 30.0,
     "computeStatusCacheTtlSec": 15.0,
+    "costLedgerCacheTtlSec": 30.0,
 }
 
 VALID_VIEW_KINDS = {"native", "iframe", "infra-map", "compute-status"}
@@ -141,6 +142,29 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(cs_stale, (int, float)) or isinstance(cs_stale, bool) or not (10.0 <= float(cs_stale) <= 86400.0):
         raise ConfigValidationError("Provider 'computeStatus.staleThresholdSec' must be a number between 10 and 86400.")
     cs_prov["staleThresholdSec"] = float(cs_stale)
+
+    cl_prov = providers.setdefault("costLedger", {"enabled": False})
+    if not isinstance(cl_prov, dict):
+        raise ConfigValidationError("Provider 'costLedger' must be an object.")
+    cl_url = cl_prov.get("url")
+    if cl_url is not None:
+        if not isinstance(cl_url, str) or (cl_url.strip() and not cl_url.strip().startswith(("http://", "https://"))):
+            raise ConfigValidationError("Provider 'costLedger.url' must be an http:// or https:// URL string.")
+        cl_prov["url"] = cl_url.strip()
+    cl_file = cl_prov.get("filePath")
+    if cl_file is not None:
+        if not isinstance(cl_file, str) or "\x00" in cl_file:
+            raise ConfigValidationError("Provider 'costLedger.filePath' must be a valid file path string.")
+        cl_prov["filePath"] = cl_file.strip()
+    cl_prov.setdefault("enabled", bool(cl_prov.get("url") or cl_prov.get("filePath")))
+    cl_timeout = cl_prov.setdefault("timeoutSec", 4.0)
+    if not isinstance(cl_timeout, (int, float)) or isinstance(cl_timeout, bool) or not (0.2 <= float(cl_timeout) <= 30.0):
+        raise ConfigValidationError("Provider 'costLedger.timeoutSec' must be a number between 0.2 and 30.")
+    cl_prov["timeoutSec"] = float(cl_timeout)
+    cl_stale = cl_prov.setdefault("staleThresholdSec", 1800.0)
+    if not isinstance(cl_stale, (int, float)) or isinstance(cl_stale, bool) or not (10.0 <= float(cl_stale) <= 86400.0):
+        raise ConfigValidationError("Provider 'costLedger.staleThresholdSec' must be a number between 10 and 86400.")
+    cl_prov["staleThresholdSec"] = float(cl_stale)
 
     views = out.setdefault("views", [{"id": "overview", "navLabel": "Overview", "kind": "native"}])
     if not isinstance(views, list) or len(views) == 0:
@@ -299,6 +323,10 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(cs_ttl, (int, float)) or isinstance(cs_ttl, bool) or cs_ttl < 0 or cs_ttl > 600:
         raise ConfigValidationError("'computeStatusCacheTtlSec' must be a number between 0 and 600.")
     merged["computeStatusCacheTtlSec"] = float(cs_ttl)
+    cl_ttl = merged.get("costLedgerCacheTtlSec", 30.0)
+    if not isinstance(cl_ttl, (int, float)) or isinstance(cl_ttl, bool) or cl_ttl < 0 or cl_ttl > 900:
+        raise ConfigValidationError("'costLedgerCacheTtlSec' must be a number between 0 and 900.")
+    merged["costLedgerCacheTtlSec"] = float(cl_ttl)
     merged["publicOverview"] = bool(merged.get("publicOverview", True))
     merged["infraMap"] = bool(merged.get("infraMap", True))
     merged["computeStatus"] = bool(merged.get("computeStatus", True))
@@ -386,5 +414,15 @@ def load_runtime_configs(
     if cs_file_override:
         portal_cfg["providers"]["computeStatus"]["filePath"] = cs_file_override.strip()
         portal_cfg["providers"]["computeStatus"]["enabled"] = True
+
+    cl_url_override = os.environ.get("OPL_PORTAL_COST_LEDGER_URL")
+    if cl_url_override:
+        portal_cfg["providers"]["costLedger"]["url"] = cl_url_override.strip()
+        portal_cfg["providers"]["costLedger"]["enabled"] = True
+
+    cl_file_override = os.environ.get("OPL_PORTAL_COST_LEDGER_FILE")
+    if cl_file_override:
+        portal_cfg["providers"]["costLedger"]["filePath"] = cl_file_override.strip()
+        portal_cfg["providers"]["costLedger"]["enabled"] = True
 
     return portal_cfg, capabilities

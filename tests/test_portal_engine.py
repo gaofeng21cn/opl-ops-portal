@@ -1622,13 +1622,13 @@ class PortalEngineTests(unittest.TestCase):
             ],
             "storageVolumes": [
                 {
-                    "id": "vol-icfs-1",
-                    "mount": "/pool/icfs1p",
-                    "label": "ICFS #1 AI区 (698.5 TiB)",
+                    "id": "vol-pool-primary",
+                    "mount": "/mnt/pool-primary",
+                    "label": "Primary Work Pool (698.5 TiB)",
                     "usedGib": 172000.0,
                     "totalGib": 715291.3,
                     "usedPct": 24.0,
-                    "sharedKey": "icfs1p",
+                    "sharedKey": "shared:primary",
                     "poolRole": "ai_primary",
                 }
             ],
@@ -1647,7 +1647,7 @@ class PortalEngineTests(unittest.TestCase):
                     "hostUsage": {"gpu-node-01": {"cpuCores": 12.0, "memGib": 24.0}},
                     "topCommand": "python3",
                     "storageQuota": {"quotaGib": 5120.0, "usedGib": 2048.0, "usedPct": 40.0},
-                    "storageBreakdown": [{"label": "ICFS #1 AI区 (698.5 TiB)", "usedGib": 2048.0}],
+                    "storageBreakdown": [{"label": "Primary Work Pool (698.5 TiB)", "usedGib": 2048.0}],
                     "billing": {"7d": {"totalYuan": 612.0}},
                 }
             ],
@@ -1776,7 +1776,10 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertNotIn("storageBreakdown", u0)
                     self.assertNotIn("storageQuota", u0)
                     self.assertEqual(u0["storageUsedGib"], 2048.0)
-                    self.assertEqual(u0["hostUsage"], {"gpu-node-01": {"cpuCores": 12.0, "memGib": 24.0}})
+                    self.assertEqual(u0["hostUsage"]["gpu-node-01"]["cpuCores"], 12.0)
+                    self.assertEqual(u0["hostUsage"]["gpu-node-01"]["memGib"], 24.0)
+                    self.assertEqual(u0["hostUsage"]["gpu-node-01"]["gpuCards"], 1)
+                    self.assertEqual(cs_payload["snapshot"]["nodes"][0]["ip"], "已隐藏")
                     self.assertEqual(cs_payload["snapshot"]["pveHosts"][0]["ip"], "已隐藏")
 
                     conn.request(
@@ -1896,6 +1899,117 @@ class PortalEngineTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             col.close()
+
+
+
+    def test_contract_v2_decoupled_compute_live_and_cost_ledger_isolation(self) -> None:
+        from datetime import datetime, timezone
+        import gzip
+        import http.client
+        from pathlib import Path
+        import tempfile
+
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fixtures_dir = Path(__file__).resolve().parent / "fixtures"
+        compute_v2 = json.loads((fixtures_dir / "compute-snapshot.v2.json").read_text(encoding="utf-8"))
+        compute_v2["collectedAt"] = now_iso
+        for dom in compute_v2.get("domains", {}).values():
+            if isinstance(dom, dict):
+                dom["collectedAt"] = now_iso
+        ledger_v2 = json.loads((fixtures_dir / "cost-ledger.v2.json").read_text(encoding="utf-8"))
+        ledger_v2["collectedAt"] = now_iso
+        for dom in ledger_v2.get("domains", {}).values():
+            if isinstance(dom, dict):
+                dom["collectedAt"] = now_iso
+
+        with tempfile.TemporaryDirectory() as td:
+            comp_file = Path(td) / "compute-status.json"
+            cost_file = Path(td) / "cost-ledger.json"
+            comp_file.write_text(json.dumps(compute_v2), encoding="utf-8")
+            cost_file.write_text(json.dumps(ledger_v2), encoding="utf-8")
+
+            portal_cfg = validate_portal_config(
+                {
+                    "adminUsers": ["pi-admin"],
+                    "providers": {
+                        "prometheus": {"enabled": False},
+                        "alertmanager": {"enabled": False},
+                        "computeStatus": {"enabled": True, "filePath": str(comp_file)},
+                        "costLedger": {"enabled": True, "filePath": str(cost_file)},
+                    },
+                    "computeStatus": {"hideIpForViewers": True},
+                    "views": [{"id": "compute", "navLabel": "Compute", "kind": "compute-status"}],
+                }
+            )
+            # Client config must strip private URL/filePath for both computeStatus and costLedger
+            srv, col = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=portal_cfg,
+                capabilities={"computeStatus": True, "computeStatusCacheTtlSec": 0.0, "costLedgerCacheTtlSec": 0.0},
+            )
+            client_provs = col.get_client_config(is_admin=True)["providers"]
+            self.assertNotIn("filePath", client_provs["costLedger"])
+            self.assertNotIn("url", client_provs["costLedger"])
+
+            t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+            t_srv.start()
+            port = srv.server_address[1]
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                try:
+                    # 1. /ops-portal/api/compute-live returns schemaVersion 2, pre-aggregated topUsers (CPU+GPU), redacted viewer IPs, and zero cloudCost
+                    conn.request(
+                        "GET",
+                        "/ops-portal/api/compute-live",
+                        headers={"Accept-Encoding": "gzip", "X-Forwarded-User": "viewer-1"},
+                    )
+                    r_live = conn.getresponse()
+                    live_body = json.loads(gzip.decompress(r_live.read()).decode("utf-8"))
+                    self.assertEqual(r_live.status, 200)
+                    self.assertEqual(live_body["schemaVersion"], 2)
+                    snap = live_body["snapshot"]
+                    self.assertEqual(snap["schemaVersion"], 2)
+                    self.assertNotIn("cloudCost", snap)
+                    self.assertEqual(snap["domains"]["compute"]["status"], "ok")
+                    self.assertEqual(snap["scheduler"]["summary"]["totalCores"], 352)
+                    gpu_node = snap["nodes"][0]
+                    self.assertEqual(gpu_node["ip"], "已隐藏")
+                    self.assertNotIn("sshCommand", gpu_node)
+                    # Verify GPU+CPU co-display in pre-aggregated topUsers on gpu-node-01
+                    alice_top = next(u for u in gpu_node["topUsers"] if u["account"] == "alice")
+                    self.assertEqual(alice_top["gpuCards"], 1)
+                    self.assertEqual(alice_top["cpuCores"], 20.0)
+                    self.assertEqual(alice_top["memGib"], 80.0)
+
+                    # 2. /ops-portal/api/cost-ledger reads independent providers.costLedger and merges live hold/slot hints
+                    conn.request("GET", "/ops-portal/api/cost-ledger", headers={"X-Forwarded-User": "viewer-1"})
+                    r_cost = conn.getresponse()
+                    cost_body = json.loads(r_cost.read().decode("utf-8"))
+                    self.assertEqual(r_cost.status, 200)
+                    self.assertEqual(cost_body["schemaVersion"], 2)
+                    self.assertEqual(cost_body["snapshot"]["clusterSummary"]["liveHoldGpus"], 1)
+                    bob_ledger = next(u for u in cost_body["snapshot"]["userResources"] if u["account"] == "bob")
+                    self.assertEqual(bob_ledger["liveHoldCards"], 1)
+
+                    # 3. Fault isolation: removing cost-ledger.json never degrades /ops-portal/api/compute-live
+                    cost_file.unlink()
+                    conn.request("GET", "/ops-portal/api/cost-ledger", headers={"X-Forwarded-User": "viewer-1"})
+                    r_cost_down = conn.getresponse()
+                    cost_down = json.loads(r_cost_down.read().decode("utf-8"))
+                    self.assertFalse(cost_down["available"])
+
+                    conn.request("GET", "/ops-portal/api/compute-live", headers={"X-Forwarded-User": "viewer-1"})
+                    r_live_ok = conn.getresponse()
+                    live_ok = json.loads(r_live_ok.read().decode("utf-8"))
+                    self.assertTrue(live_ok["available"])
+                    self.assertEqual(live_ok["snapshot"]["domains"]["compute"]["status"], "ok")
+                finally:
+                    conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                col.close()
 
 
 if __name__ == "__main__":

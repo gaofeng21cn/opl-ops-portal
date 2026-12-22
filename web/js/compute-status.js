@@ -4,8 +4,8 @@ import {
   getUserDisplayParts,
   parseOwnerToken,
   parseStorageVolumeDisplay,
-} from "./cost-ledger.js?v=20261221v6";
-import { formatDurationSince } from "./format.js?v=20261221v6";
+} from "./cost-ledger.js?v=20261222v1";
+import { formatDurationSince } from "./format.js?v=20261222v1";
 
 const MASKED_IP_LABEL = "已隐藏";
 const ROOT_VOLUME_LABEL = "系统根盘";
@@ -83,9 +83,27 @@ function normalizeUserKey(raw) {
   return s.split("@")[0].trim();
 }
 
-function parseNodeSlurmInfo(rawSlurm) {
-  const s = String(rawSlurm || "").trim();
-  if (!s) return { raw: "", partitions: [], allocCores: null, totalCores: null, state: "", isDrained: false };
+function resolveNodeSchedulerInfo(host, rawSlurmFallback = "") {
+  const sched = host && host.scheduler && typeof host.scheduler === "object" ? host.scheduler : null;
+  if (sched && sched.managed) {
+    const partitions = Array.isArray(sched.partitions) ? sched.partitions.filter(Boolean) : [];
+    const state = String(sched.state || "idle").toLowerCase();
+    const allocCores = typeof sched.allocCores === "number" ? sched.allocCores : null;
+    const idleCores = typeof sched.idleCores === "number" ? sched.idleCores : null;
+    const totalCores = typeof sched.totalCores === "number" ? sched.totalCores : null;
+    return {
+      raw: rawSlurmFallback || partitions.join(", "),
+      partitions,
+      primaryPartition: String(sched.primaryPartition || partitions[0] || ""),
+      allocCores,
+      idleCores,
+      totalCores,
+      state,
+      isDrained: state.includes("drain") || state.includes("drng") || state.includes("down"),
+    };
+  }
+  const s = String(rawSlurmFallback || "").trim();
+  if (!s) return { raw: "", partitions: [], primaryPartition: "", allocCores: null, idleCores: null, totalCores: null, state: "", isDrained: false };
   const partSection = s.split("·")[0] || "";
   const partitions = [];
   for (const tok of partSection.split(/[\s,|/]+/)) {
@@ -97,13 +115,18 @@ function parseNodeSlurmInfo(rawSlurm) {
   const allocMatch = s.match(/已分配\s*(\d+)\s*\/\s*(\d+)\s*核/);
   const stateMatch = s.match(/\(([a-zA-Z0-9_+-]+)\)\s*$/);
   const state = stateMatch ? stateMatch[1].toLowerCase() : "";
+  const allocC = allocMatch ? Number(allocMatch[1]) : null;
+  const totalC = allocMatch ? Number(allocMatch[2]) : null;
+  const isDrained = state.includes("drain") || state.includes("drng") || state.includes("down");
   return {
     raw: s,
     partitions,
-    allocCores: allocMatch ? Number(allocMatch[1]) : null,
-    totalCores: allocMatch ? Number(allocMatch[2]) : null,
+    primaryPartition: partitions[0] || "",
+    allocCores: allocC,
+    idleCores: allocC !== null && totalC !== null ? (isDrained ? 0 : Math.max(0, totalC - allocC)) : null,
+    totalCores: totalC,
     state,
-    isDrained: state.includes("drain") || state.includes("drng") || state.includes("down"),
+    isDrained,
   };
 }
 
@@ -142,7 +165,19 @@ function formatScopedCores(val) {
   return n >= 10 ? String(Math.round(n)) : n.toFixed(1);
 }
 
-function parseSlurmQueueOverview(services) {
+function resolveSchedulerOverview(snap) {
+  const sched = snap && snap.scheduler && typeof snap.scheduler === "object" ? snap.scheduler : null;
+  if (sched && sched.ok && sched.summary && typeof sched.summary === "object") {
+    const sum = sched.summary;
+    return {
+      freeCores: typeof sum.idleCores === "number" ? sum.idleCores : null,
+      totalCores: typeof sum.totalCores === "number" ? sum.totalCores : null,
+      runningJobs: typeof sum.runningJobs === "number" ? sum.runningJobs : null,
+      pendingJobs: typeof sum.pendingJobs === "number" ? sum.pendingJobs : null,
+      state: sched.state || "operational",
+    };
+  }
+  const services = snap?.foundationServices;
   if (!Array.isArray(services)) return null;
   for (const svc of services) {
     const hay = `${svc?.id || ""} ${svc?.name || ""} ${svc?.summary || ""}`;
@@ -169,7 +204,7 @@ function computePayloadSig(p) {
     return `0|${Boolean(p.available)}|${Boolean(p.is_stale)}|${p.error || ""}`;
   }
   const s = p.snapshot;
-  const hosts = Array.isArray(s.pveHosts) ? s.pveHosts : [];
+  const hosts = Array.isArray(s.nodes) ? s.nodes : Array.isArray(s.pveHosts) ? s.pveHosts : [];
   const vols = Array.isArray(s.storageVolumes) ? s.storageVolumes : [];
   const svcs = Array.isArray(s.foundationServices) ? s.foundationServices : [];
   const users = Array.isArray(s.userResources) ? s.userResources : [];
@@ -438,10 +473,10 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
   }
 
   function analyzeCluster(snap) {
-    const hosts = Array.isArray(snap.pveHosts) ? snap.pveHosts : [];
+    const hosts = Array.isArray(snap.nodes) ? snap.nodes : Array.isArray(snap.pveHosts) ? snap.pveHosts : [];
     const users = Array.isArray(snap.userResources) ? snap.userResources : [];
     const nodeSlurm = snap.nodeSlurm && typeof snap.nodeSlurm === "object" ? snap.nodeSlurm : {};
-    const slurmQueue = parseSlurmQueueOverview(snap.foundationServices);
+    const slurmQueue = resolveSchedulerOverview(snap);
 
     let totalCpuCores = 0;
     let usedCpuCores = 0;
@@ -491,8 +526,8 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
           ? String(cfg.nodePartitions[nodeKey]).trim()
           : "";
       const rawSlurm = String(nodeSlurm[h.nodeId || h.id] || cfgPart || "").trim();
-      const slurmInfo = parseNodeSlurmInfo(rawSlurm);
-      const partitionId = cfgPart || (rawSlurm.split(/[\s,·|/]+/)[0] || "");
+      const slurmInfo = resolveNodeSchedulerInfo(h, rawSlurm);
+      const partitionId = cfgPart || slurmInfo.primaryPartition || (rawSlurm.split(/[\s,·|/]+/)[0] || "");
 
       const isInferenceHost = h.nodeMode === "inference_service";
       const gpus = Array.isArray(h.gpus) ? h.gpus : [];
@@ -511,10 +546,32 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       const holdByOwner = new Map();
       const liveServiceOwners = new Set();
 
+      const hostKeys = new Set([h.nodeId, h.id, h.hostName, h.collectorHost].filter(Boolean));
+      const hostUserLookup = new Map();
+      if (Array.isArray(h.topUsers)) {
+        for (const tu of h.topUsers) {
+          const acct = String(tu.account || tu.userKey || "").trim();
+          if (acct) hostUserLookup.set(acct, tu);
+        }
+      }
+      for (const u of users) {
+        const acct = String(u.account || u.userId || u.user || "").trim();
+        if (!acct || hostUserLookup.has(acct)) continue;
+        const usage = getUserScopeUsage(u, hostKeys);
+        if (usage.matched) {
+          hostUserLookup.set(acct, {
+            account: acct,
+            displayName: u.displayName || u.user || acct,
+            cpuCores: usage.cpuCores,
+            memGib: usage.memGib,
+          });
+        }
+      }
+
       for (const g of discrete) {
         const util = typeof g.utilPct === "number" ? g.utilPct : 0;
-        const vu = typeof g.vramUsedMib === "number" ? g.vramUsedMib : 0;
-        const vt = typeof g.vramTotalMib === "number" ? g.vramTotalMib : 0;
+        const vu = typeof g.memUsedMib === "number" ? g.memUsedMib : (typeof g.vramUsedMib === "number" ? g.vramUsedMib : 0);
+        const vt = typeof g.memTotalMib === "number" ? g.memTotalMib : (typeof g.vramTotalMib === "number" ? g.vramTotalMib : 0);
         const vpct = vt > 0 ? (vu / vt) * 100 : 0;
         totalVramMib += vt;
         usedVramMib += vu;
@@ -523,19 +580,21 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
 
         const prefix =
           g.vendor === "ppu" ? `PPU #${g.index}` : g.vendor === "ascend" ? `NPU #${g.index}` : `GPU #${g.index}`;
+        const gState = g.state || "free";
 
-        if (isInferenceHost) {
-          const hasLoadedEngine =
-            vpct >= 15 || vu >= 4096 || util >= 5 || (Number(g.activeProcs) || 0) > 0;
-          if (hasLoadedEngine) {
+        if (isInferenceHost || gState === "service") {
+          if (gState === "service") {
             serviceCards += 1;
-            for (const rawOw of g.owners || []) {
+            const detailSvc = Array.isArray(g.ownerDetails)
+              ? g.ownerDetails.map((d) => d.serviceName || d.displayName)
+              : (g.owners || []);
+            for (const rawOw of detailSvc) {
               const cleanOw = String(rawOw || "").trim();
               if (cleanOw && !GENERIC_SERVICE_OWNERS.has(cleanOw)) {
                 liveServiceOwners.add(cleanOw);
               }
             }
-          } else if (slurmInfo.isDrained) {
+          } else if (gState === "reserved" || slurmInfo.isDrained) {
             reservedIdleCards += 1;
           } else {
             freeCards += 1;
@@ -543,17 +602,29 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
           continue;
         }
 
-        const isFree = util < 15 && vpct < 15;
-        const isLowUtilHold = !isFree && util <= 5 && (vpct >= 15 || vu >= 2048);
+        const isFree = gState === "free";
+        const isLowUtilHold = gState === "hold";
         if (isFree) {
           freeCards += 1;
         } else if (isLowUtilHold) {
           holdCards += 1;
         }
 
-        if (!isFree && Array.isArray(g.owners) && g.owners.length > 0) {
-          for (const rawOwner of g.owners) {
-            const parsed = parseOwnerToken(rawOwner);
+        const structuredOwners = Array.isArray(g.ownerDetails) && g.ownerDetails.length > 0
+          ? g.ownerDetails.map((od) => {
+              const uid = String(od.userId || od.account || "").trim();
+              const disp = String(od.displayName || uid).trim();
+              return {
+                userId: uid,
+                displayName: disp,
+                label: disp && uid && disp !== uid ? `${disp}·${uid}` : (disp || uid),
+                gib: (Number(od.vramMib) || 0) / 1024,
+              };
+            })
+          : (Array.isArray(g.owners) ? g.owners.map((ow) => parseOwnerToken(ow)) : []);
+
+        if (!isFree && structuredOwners.length > 0) {
+          for (const parsed of structuredOwners) {
             if (!parsed.userId) continue;
             const ownerKey = normalizeUserKey(parsed.userId);
             if (viewerUid && ownerKey === viewerUid) {
@@ -567,6 +638,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
                 mySummary.activeSlots.push(`${nodeKey} ${prefix} (利用率${util.toFixed(0)}%)`);
               }
             }
+            const hostCpuRef = hostUserLookup.get(parsed.userId);
             if (isLowUtilHold) {
               const cur = holdByOwner.get(parsed.userId) || {
                 userId: parsed.userId,
@@ -575,6 +647,8 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
                 cards: 0,
                 gib: 0,
                 util,
+                cpuCores: Number(hostCpuRef?.cpuCores) || 0,
+                memGib: Number(hostCpuRef?.memGib) || 0,
               };
               cur.cards += 1;
               cur.gib += parsed.gib || vu / 1024;
@@ -588,6 +662,8 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
                 cards: 0,
                 gib: 0,
                 maxUtil: 0,
+                cpuCores: Number(hostCpuRef?.cpuCores) || 0,
+                memGib: Number(hostCpuRef?.memGib) || 0,
               };
               cur.cards += 1;
               cur.gib += parsed.gib || vu / 1024;
@@ -599,10 +675,16 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       }
 
       const hostCores =
-        typeof h.cpuCoresTotal === "number" && h.cpuCoresTotal > 0 ? h.cpuCoresTotal : 0;
+        typeof h.cpuCores === "number" && h.cpuCores > 0
+          ? h.cpuCores
+          : typeof h.cpuCoresTotal === "number" && h.cpuCoresTotal > 0
+            ? h.cpuCoresTotal
+            : 0;
+      const hostCpuUtil =
+        typeof h.cpuUtilPct1m === "number" ? h.cpuUtilPct1m : typeof h.cpuPct === "number" ? h.cpuPct : null;
       const hostUsedCores =
-        hostCores > 0 && typeof h.cpuPct === "number"
-          ? (hostCores * Math.min(100, Math.max(0, h.cpuPct))) / 100
+        hostCores > 0 && hostCpuUtil !== null
+          ? (hostCores * Math.min(100, Math.max(0, hostCpuUtil))) / 100
           : Math.max(0, Number(h.load1) || 0);
       const freeCores = Math.max(0, Math.round(hostCores - hostUsedCores));
       const freeMemGib = h.memTotalMib > 0 ? Math.max(0, h.memAvailMib / 1024) : 0;
@@ -611,7 +693,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       if (h.ok) {
         totalCpuCores += hostCores;
         usedCpuCores += hostUsedCores;
-        if (slurmInfo.allocCores !== null && slurmInfo.totalCores !== null) {
+        if (discrete.length === 0 && slurmInfo.allocCores !== null && slurmInfo.totalCores !== null) {
           slurmAllocCoresSum += slurmInfo.allocCores;
           slurmTotalCoresSum += slurmInfo.totalCores;
         }
@@ -635,15 +717,14 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         }
       }
 
-      const hostKeys = new Set([h.nodeId, h.id, h.hostName, h.collectorHost].filter(Boolean));
       const cpuHeavyUsers = isInferenceHost
         ? []
         : users
             .map((u) => {
-              const uk = u.userId || u.user;
+              const uk = u.account || u.userId || u.user;
               if (activeByOwner.has(uk) || holdByOwner.has(uk)) return null;
               const usage = getUserScopeUsage(u, hostKeys);
-              if (!usage.matched || (usage.cpuCores < 1 && usage.memGib < 8)) return null;
+              if (!usage.matched || (usage.cpuCores < 0.5 && usage.memGib < 4)) return null;
               return { ...u, scopedCpuCores: usage.cpuCores, scopedMemGib: usage.memGib, usageScoped: usage.scoped };
             })
             .filter(Boolean)
@@ -795,7 +876,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       if (v.poolRole === "ai_primary") return 1;
       if (v.poolRole === "bio_active") return 2;
       if (v.poolRole === "cold_archive" || v.readOnly) {
-        const d = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
+        const d = parseStorageVolumeDisplay(v, v.mount || "");
         if (d.shortTitle.startsWith("ZFS #1")) return 4;
         if (d.shortTitle.startsWith("ZFS #2")) return 5;
         if (d.shortTitle.startsWith("RAID6")) return 6;
@@ -977,7 +1058,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       writableUsedGib += u;
       writableTotalGib += t;
       writableFreeGib += f;
-      const disp = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
+      const disp = parseStorageVolumeDisplay(v, v.mount || "");
       const compactName = disp.shortTitle.replace(/\s+(AI区|基因区)$/, "");
       perPoolFreeBits.push(`${compactName} 余 ${fmtStorageGib(f)}`);
     }
@@ -1227,21 +1308,27 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     if (row.isInferenceService) {
       chips.appendChild(el("span", "badge badge-accent", row.liveServiceSummary));
     }
-    for (const [_uid, info] of row.holdByOwner.entries()) {
+    const shownCpuForGpuOwner = new Set();
+    for (const [uidKey, info] of row.holdByOwner.entries()) {
+      const hasHostCpu = !row.activeByOwner.has(uidKey) && (info.cpuCores >= 0.5 || info.memGib >= 4);
+      if (hasHostCpu) shownCpuForGpuOwner.add(uidKey);
+      const cpuSuffix = hasHostCpu ? ` · CPU ${formatScopedCores(info.cpuCores)}核/${info.memGib.toFixed(0)}G` : "";
       const holdChip = el(
         "span",
         "badge badge-warn",
-        `${info.label} · 低负载 ${info.cards}卡 / ${info.gib.toFixed(0)}G (${info.util.toFixed(0)}%)`,
+        `${info.label} · 低负载 ${info.cards}卡 / ${info.gib.toFixed(0)}G (${info.util.toFixed(0)}%)${cpuSuffix}`,
       );
-      holdChip.title = "显存占用 ≥ 15% 但计算利用率 ≤ 5%，可联系该用户确认是否释放";
+      holdChip.title = "显存已分配但计算利用率 < 5%，可联系该用户确认是否释放";
       chips.appendChild(holdChip);
     }
-    for (const [_uid, info] of row.activeByOwner.entries()) {
+    for (const [uidKey, info] of row.activeByOwner.entries()) {
+      const hasHostCpu = !shownCpuForGpuOwner.has(uidKey) && (info.cpuCores >= 0.5 || info.memGib >= 4);
+      const cpuSuffix = hasHostCpu ? ` · CPU ${formatScopedCores(info.cpuCores)}核/${info.memGib.toFixed(0)}G` : "";
       chips.appendChild(
         el(
           "span",
           "badge badge-neutral",
-          `${info.label} · ${info.cards}卡 / ${info.gib.toFixed(0)}G (利用率 ${info.maxUtil.toFixed(0)}%)`,
+          `${info.label} · ${info.cards}卡 / ${info.gib.toFixed(0)}G (利用率 ${info.maxUtil.toFixed(0)}%)${cpuSuffix}`,
         ),
       );
     }
@@ -1288,24 +1375,31 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
 
     const slotGrid = el("div", `compute-slot-grid ${row.isWideHost ? "is-slots-16" : "is-slots-8"}`);
     for (const g of row.discrete) {
-      const hasVram = typeof g.vramTotalMib === "number" && g.vramTotalMib > 0 && typeof g.vramUsedMib === "number";
-      const vu = hasVram ? g.vramUsedMib : 0;
-      const vt = hasVram ? g.vramTotalMib : 0;
+      const rawVu = typeof g.memUsedMib === "number" ? g.memUsedMib : g.vramUsedMib;
+      const rawVt = typeof g.memTotalMib === "number" ? g.memTotalMib : g.vramTotalMib;
+      const hasVram = typeof rawVt === "number" && rawVt > 0 && typeof rawVu === "number";
+      const vu = hasVram ? rawVu : 0;
+      const vt = hasVram ? rawVt : 0;
       const vramPct = hasVram ? Math.min(100, Math.round((vu / vt) * 100)) : 0;
       const util = typeof g.utilPct === "number" ? Math.max(0, Math.min(100, g.utilPct)) : 0;
+      const gState = g.state || "free";
 
-      const hasLoadedService =
-        row.isInferenceService && (vramPct >= 15 || vu >= 4096 || util >= 5 || (Number(g.activeProcs) || 0) > 0);
-      const isReservedEmpty = row.isInferenceService && !hasLoadedService && row.slurmInfo.isDrained;
-      const isIdle = !hasLoadedService && !isReservedEmpty && util < 15 && vramPct < 15;
-      const isHold =
-        !row.isInferenceService && !isIdle && util <= 5 && (vramPct >= 15 || vu >= 2048);
+      const hasLoadedService = gState === "service";
+      const isReservedEmpty =
+        gState === "reserved" || (row.isInferenceService && !hasLoadedService && row.slurmInfo.isDrained);
+      const isIdle = gState === "free" && !isReservedEmpty;
+      const isHold = gState === "hold";
       const isActiveRun = !hasLoadedService && !isReservedEmpty && !isIdle && !isHold;
 
       const prefix =
         g.vendor === "ppu" ? `PPU #${g.index}` : g.vendor === "ascend" ? `NPU #${g.index}` : `GPU #${g.index}`;
-      const rawFirst = Array.isArray(g.owners) && g.owners.length > 0 ? String(g.owners[0]).trim() : "";
-      const ownerParsed = rawFirst ? parseOwnerToken(rawFirst) : null;
+      const firstDetail = Array.isArray(g.ownerDetails) && g.ownerDetails.length > 0 ? g.ownerDetails[0] : null;
+      const rawFirst = firstDetail
+        ? String(firstDetail.serviceName || firstDetail.displayName || firstDetail.userId || "").trim()
+        : (Array.isArray(g.owners) && g.owners.length > 0 ? String(g.owners[0]).trim() : "");
+      const ownerParsed = firstDetail
+        ? { displayName: rawFirst, label: rawFirst }
+        : (rawFirst ? parseOwnerToken(rawFirst) : null);
 
       let tagTxt = "运行中";
       if (hasLoadedService) {
@@ -1336,9 +1430,11 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       const utilCompact = typeof g.utilPct === "number" ? `${util.toFixed(0)}%` : "--";
       const tempTxt = typeof g.tempC === "number" ? `${g.tempC.toFixed(0)}°C` : "";
 
-      const ownersFull = Array.isArray(g.owners)
-        ? g.owners.map((ow) => parseOwnerToken(ow).label).filter(Boolean)
-        : [];
+      const ownersFull = Array.isArray(g.ownerDetails) && g.ownerDetails.length > 0
+        ? g.ownerDetails.map((d) => d.displayName || d.account).filter(Boolean)
+        : Array.isArray(g.owners)
+          ? g.owners.map((ow) => parseOwnerToken(ow).label).filter(Boolean)
+          : [];
       tile.title = [
         `${prefix} · ${g.name || "Accelerator"}`,
         `显存 ${vramCompact} (${vramPct}%) · 利用率 ${utilCompact}${tempTxt ? ` · ${tempTxt}` : ""}`,
@@ -1525,16 +1621,20 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       const maxNodeMemGib = Math.max(0, ...rows.map((r) => r.totalMemGib || 0));
 
       let slurmAlloc = 0;
+      let slurmIdle = 0;
       let slurmTotal = 0;
       let hasSlurm = false;
       for (const r of onlineRows) {
         if (r.slurmInfo.allocCores !== null && r.slurmInfo.totalCores !== null) {
           slurmAlloc += r.slurmInfo.allocCores;
+          slurmIdle += typeof r.slurmInfo.idleCores === "number"
+            ? r.slurmInfo.idleCores
+            : Math.max(0, r.slurmInfo.totalCores - r.slurmInfo.allocCores);
           slurmTotal += r.slurmInfo.totalCores;
           hasSlurm = true;
         }
       }
-      const slurmFree = hasSlurm ? Math.max(0, slurmTotal - slurmAlloc) : null;
+      const slurmFree = hasSlurm ? slurmIdle : null;
       const slurmAllocPct = hasSlurm && slurmTotal > 0 ? Math.round((slurmAlloc / slurmTotal) * 100) : 0;
 
       if (filterMode === "free" && physFreeCores < 4 && (slurmFree !== null && slurmFree < 4)) {
@@ -1822,13 +1922,10 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
 
   function normalizeStorageGuidance(v, isHighActive) {
     const raw = String(v?.guidance || "").trim();
-    // Replace legacy discipline-restricted copy dynamically even before next collector tick
-    if (!raw || /生信|FASTQ|大模型权重/.test(raw)) {
-      return isHighActive
-        ? "当前容量水位较高：建议仅用于既有项目目录增量写入；大体积新增数据请优先存放至 ICFS #1。"
-        : "空间充裕（首选写入）：建议新建项目目录、大规模数据集与计算检查点优先存放于此。";
-    }
-    return raw;
+    if (raw) return raw;
+    return isHighActive
+      ? "当前容量水位较高：建议仅用于既有项目目录增量写入；大体积新增数据请优先存放至主工作存储池。"
+      : "空间充裕（首选写入）：建议新建项目目录、大规模数据集与计算检查点优先存放于此。";
   }
 
   function renderStorageGuidanceSection(volInfo) {
@@ -1865,7 +1962,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         const freeGib = Math.max(0, totalGib - usedGib);
         const isHighActive = v.poolRole === "bio_active" || usedPct >= 82;
 
-        const disp = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
+        const disp = parseStorageVolumeDisplay(v, v.mount || "");
         const displayMount = disp.mountPath || v.mount || "";
 
         const card = el(
@@ -1929,7 +2026,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         const totalGib = Number(v.totalGib) || 0;
         const usedPct = Number(v.usedPct) || 0;
         const freeGib = Math.max(0, totalGib - usedGib);
-        const disp = parseStorageVolumeDisplay(v.label || v.id || "", v.mount || "");
+        const disp = parseStorageVolumeDisplay(v, v.mount || "");
         const chip = el("span", "compute-ro-chip");
         chip.title = `${disp.fullLabel} (${disp.mountPath || v.mount || ""}) · 已用 ${fmtStorageGib(usedGib)} / ${fmtStorageGib(totalGib)} · 剩余 ${fmtStorageGib(freeGib)}`;
         chip.appendChild(el("strong", "", disp.shortTitle));

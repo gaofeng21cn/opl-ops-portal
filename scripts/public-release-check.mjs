@@ -11,7 +11,8 @@ const pemTag = ["-----BEGIN", "PRIVATE", "KEY-----"].join(" ");
 const FORBIDDEN_PATTERNS = [
   { label: "private_domain_medopl", re: new RegExp("\\b" + "medopl" + "\\.(?:com|cn)\\b", "i") },
   { label: "private_name_fenggaolab", re: new RegExp("\\b" + "fenggaolab" + "\\b", "i") },
-  { label: "private_domain_hospital", re: new RegExp("\\b(?:sysu6h|yiducloud|ydcloud)\\b", "i") },
+  { label: "private_domain_hospital", re: new RegExp("\\b(?:sysu6h|yiducloud|ydcloud|as13000)\\b", "i") },
+  { label: "private_storage_vol", re: new RegExp("\\b(?:" + "icfs" + "[12]?p|" + "stor" + "-arch|" + "r740" + "xd)\\b", "i") },
   { label: "private_instance_lhins", re: /\blhins-[a-z0-9]{6,}\b/i },
   { label: "private_cluster_cls", re: /\bcls-[a-z0-9]{6,}\b/i },
   { label: "private_gcp_billing", re: /\b01AAF3-[0-9A-Z-]+\b/i },

@@ -30,48 +30,11 @@ _COST_STRIP_CONFIG_KEYS = (
 )
 
 
-def _parse_owner_token(raw: Any) -> Tuple[str, float]:
-    s = str(raw or "").strip()
-    if not s:
-        return "", 0.0
-    gib = 0.0
-    token = s
-    lp = s.find("(")
-    if lp > 0:
-        token = s[:lp].strip()
-        rp = s.find("G)", lp)
-        if rp > lp:
-            try:
-                gib = max(0.0, float(s[lp + 1 : rp].strip()))
-            except ValueError:
-                gib = 0.0
-    else:
-        parts = s.split()
-        if parts:
-            token = parts[0].strip()
-    if "·" in token:
-        uid = token.split("·", 1)[1].strip()
-        return (uid or token), gib
-    return token, gib
-
-
-_LIVE_COMPUTE_USER_KEYS = (
-    "user",
-    "userId",
-    "displayName",
-    "tier",
-    "isDormant",
-    "roleTag",
-    "cpuCoresUsed",
-    "cpuPct",
-    "memUsedGib",
-    "aiCardCount",
-    "aiVramUsedGib",
-    "storageUsedGib",
-    "procCount",
-    "activeHosts",
-    "hostUsage",
-    "topCommand",
+from .compute_projection import (
+    normalize_compute_snapshot_v2,
+    project_compute_live_payload,
+    project_cost_ledger_payload,
+    redact_compute_snapshot_for_viewer,
 )
 
 
@@ -102,6 +65,10 @@ class PortalCollector:
             ttl_sec=float(capabilities.get("computeStatusCacheTtlSec", 15.0)),
             max_entries=12,
         )
+        self._cost_cache = SnapshotCache(
+            ttl_sec=float(capabilities.get("costLedgerCacheTtlSec", 30.0)),
+            max_entries=8,
+        )
         self._bundle_lock = threading.Lock()
         self._cost_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._compute_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
@@ -119,10 +86,11 @@ class PortalCollector:
             full = copy.deepcopy(raw_cfg)
             full.pop("adminUsers", None)
             if isinstance(full.get("providers"), dict):
-                cs_p = full["providers"].get("computeStatus")
-                if isinstance(cs_p, dict):
-                    cs_p.pop("filePath", None)
-                    cs_p.pop("url", None)
+                for priv_prov in ("computeStatus", "costLedger"):
+                    p_obj = full["providers"].get(priv_prov)
+                    if isinstance(p_obj, dict):
+                        p_obj.pop("filePath", None)
+                        p_obj.pop("url", None)
             if not is_admin:
                 if isinstance(full.get("views"), list):
                     full["views"] = [v for v in full["views"] if not (isinstance(v, dict) and v.get("adminOnly"))]
@@ -200,8 +168,12 @@ class PortalCollector:
     def compute_status_enabled(self) -> bool:
         if not self._capabilities.get("computeStatus", True):
             return False
-        cs_prov = (self._config.get("providers") or {}).get("computeStatus") or {}
+        provs = self._config.get("providers") or {}
+        cs_prov = provs.get("computeStatus") or {}
         if isinstance(cs_prov, dict) and cs_prov.get("enabled") and (cs_prov.get("url") or cs_prov.get("filePath")):
+            return True
+        cl_prov = provs.get("costLedger") or {}
+        if isinstance(cl_prov, dict) and cl_prov.get("enabled") and (cl_prov.get("url") or cl_prov.get("filePath")):
             return True
         return any(
             isinstance(v, dict) and v.get("kind") == "compute-status"
@@ -350,15 +322,8 @@ class PortalCollector:
         if eff_admin or not base_payload.get("snapshot"):
             target_payload = base_payload
         else:
-            target_payload = copy.deepcopy(base_payload)
-            snap = target_payload.get("snapshot") or {}
-            for host in snap.get("pveHosts") or []:
-                if isinstance(host, dict):
-                    host["ip"] = "已隐藏"
-                    host.pop("sshCommand", None)
-            for svc in snap.get("foundationServices") or []:
-                if isinstance(svc, dict):
-                    svc["ip"] = "已隐藏"
+            target_payload = dict(base_payload)
+            target_payload["snapshot"] = redact_compute_snapshot_for_viewer(base_payload["snapshot"])
 
         etag_basis = {
             "role": "a" if eff_admin else "v",
@@ -372,52 +337,6 @@ class PortalCollector:
         with self._bundle_lock:
             self._compute_bundles[eff_admin] = (cache_sig, bundle)
         return bundle
-
-    @staticmethod
-    def _project_compute_live_payload(redacted_payload: Dict[str, Any]) -> Dict[str, Any]:
-        snap = redacted_payload.get("snapshot")
-        if not redacted_payload.get("available") or not isinstance(snap, dict):
-            return {
-                "ok": bool(redacted_payload.get("ok", True)),
-                "available": False,
-                "source": redacted_payload.get("source", "none"),
-                "updated_at": redacted_payload.get("updated_at"),
-                "collected_at": redacted_payload.get("collected_at"),
-                "collector_host": redacted_payload.get("collector_host", ""),
-                "age_sec": redacted_payload.get("age_sec"),
-                "stale_threshold_sec": redacted_payload.get("stale_threshold_sec"),
-                "is_stale": bool(redacted_payload.get("is_stale", False)),
-                "error": redacted_payload.get("error", ""),
-                "snapshot": None,
-            }
-
-        raw_users = snap.get("userResources") if isinstance(snap.get("userResources"), list) else []
-        slim_users: List[Dict[str, Any]] = []
-        for u in raw_users:
-            if not isinstance(u, dict):
-                continue
-            slim_users.append({k: u[k] for k in _LIVE_COMPUTE_USER_KEYS if k in u})
-
-        return {
-            "ok": bool(redacted_payload.get("ok", True)),
-            "available": True,
-            "source": redacted_payload.get("source", "none"),
-            "updated_at": redacted_payload.get("updated_at"),
-            "collected_at": redacted_payload.get("collected_at"),
-            "collector_host": redacted_payload.get("collector_host", ""),
-            "age_sec": redacted_payload.get("age_sec"),
-            "stale_threshold_sec": redacted_payload.get("stale_threshold_sec"),
-            "is_stale": bool(redacted_payload.get("is_stale", False)),
-            "snapshot": {
-                "pveHosts": snap.get("pveHosts") if isinstance(snap.get("pveHosts"), list) else [],
-                "storageVolumes": snap.get("storageVolumes") if isinstance(snap.get("storageVolumes"), list) else [],
-                "userResources": slim_users,
-                "foundationServices": (
-                    snap.get("foundationServices") if isinstance(snap.get("foundationServices"), list) else []
-                ),
-                "nodeSlurm": snap.get("nodeSlurm") if isinstance(snap.get("nodeSlurm"), dict) else {},
-            },
-        }
 
     def get_compute_live_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
         base_payload = self.get_compute_status()
@@ -439,7 +358,7 @@ class PortalCollector:
                 return cached[1]
 
         redacted_full = self.get_compute_status_bundle(is_admin=admin_flag)["payload"]
-        slim_payload = self._project_compute_live_payload(redacted_full)
+        slim_payload = project_compute_live_payload(redacted_full)
         etag_basis = {
             "role": "a" if eff_admin else "v",
             "available": slim_payload.get("available"),
@@ -453,22 +372,40 @@ class PortalCollector:
             self._compute_live_bundles[eff_admin] = (cache_sig, bundle)
         return bundle
 
+    def get_cost_ledger_raw(self) -> Dict[str, Any]:
+        return self._cost_cache.get_or_compute("cost_ledger", self._collect_cost_ledger_source)
+
     def get_cost_ledger_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
-        base_payload = self.get_compute_status()
+        live_payload = self.get_compute_status()
+        providers_cfg = self._config.get("providers") or {}
+        cl_prov = providers_cfg.get("costLedger") or {}
+        cl_configured = bool(isinstance(cl_prov, dict) and cl_prov.get("enabled") and (cl_prov.get("url") or cl_prov.get("filePath")))
+
+        if cl_configured:
+            ledger_source = self.get_cost_ledger_raw()
+            # Transition fallback: if independent cost-ledger.json is not yet generated, fall back to embedded cloudCost if present
+            if not ledger_source.get("available"):
+                live_snap = live_payload.get("snapshot")
+                if live_payload.get("available") and isinstance(live_snap, dict) and isinstance(live_snap.get("cloudCost"), dict):
+                    ledger_source = live_payload
+        else:
+            ledger_source = live_payload
+
         admin_flag = bool(is_admin)
         cache_sig = (
-            id(base_payload.get("snapshot")),
-            base_payload.get("available"),
-            base_payload.get("collected_at"),
-            base_payload.get("is_stale"),
-            base_payload.get("error"),
+            id(ledger_source.get("snapshot")),
+            ledger_source.get("available"),
+            ledger_source.get("collected_at"),
+            ledger_source.get("is_stale"),
+            ledger_source.get("error"),
+            id(live_payload.get("snapshot")),
         )
         with self._bundle_lock:
             cached = self._cost_bundles.get(admin_flag)
             if cached is not None and cached[0] == cache_sig:
                 return cached[1]
 
-        slim_payload = self._project_cost_ledger_payload(base_payload)
+        slim_payload = project_cost_ledger_payload(ledger_source, live_compute_payload=live_payload)
         etag_basis = {
             "available": slim_payload.get("available"),
             "collected_at": slim_payload.get("collected_at"),
@@ -484,180 +421,26 @@ class PortalCollector:
     def get_cost_ledger(self, is_admin: bool = True) -> Dict[str, Any]:
         return self.get_cost_ledger_bundle(is_admin=is_admin)["payload"]
 
-    @staticmethod
-    def _project_cost_ledger_payload(base_payload: Dict[str, Any]) -> Dict[str, Any]:
-        snap = base_payload.get("snapshot")
-        if not base_payload.get("available") or not isinstance(snap, dict):
-            return {
-                "ok": bool(base_payload.get("ok", True)),
-                "available": False,
-                "source": base_payload.get("source", "none"),
-                "updated_at": base_payload.get("updated_at"),
-                "collected_at": base_payload.get("collected_at"),
-                "collector_host": base_payload.get("collector_host", ""),
-                "age_sec": base_payload.get("age_sec"),
-                "stale_threshold_sec": base_payload.get("stale_threshold_sec"),
-                "is_stale": bool(base_payload.get("is_stale", False)),
-                "error": base_payload.get("error", ""),
-                "snapshot": None,
-            }
-
-        pve_hosts = snap.get("pveHosts") if isinstance(snap.get("pveHosts"), list) else []
-        raw_users = snap.get("userResources") if isinstance(snap.get("userResources"), list) else []
-        raw_cc = snap.get("cloudCost") if isinstance(snap.get("cloudCost"), dict) else None
-
-        # Extract live GPU slot & low-utilization hold hints per user before stripping pveHosts
-        slots_by_uid: Dict[str, List[Dict[str, Any]]] = {}
-        hold_cards_by_uid: Dict[str, int] = {}
-        online_hosts = 0
-        total_hosts = 0
-        free_training_gpus = 0
-        total_training_gpus = 0
-        live_hold_gpus = 0
-
-        for h in pve_hosts:
-            if not isinstance(h, dict):
-                continue
-            total_hosts += 1
-            if not h.get("ok"):
-                continue
-            online_hosts += 1
-            if h.get("nodeMode") == "inference_service":
-                continue
-            host_label = str(h.get("nodeId") or h.get("id") or h.get("hostName") or "").strip()
-            for g in h.get("gpus") or []:
-                if not isinstance(g, dict) or g.get("vendor") == "apple":
-                    continue
-                total_training_gpus += 1
-                util = float(g.get("utilPct") or 0.0)
-                vu = float(g.get("vramUsedMib") or 0.0)
-                vt = float(g.get("vramTotalMib") or 0.0)
-                vpct = (vu / vt * 100.0) if vt > 0 else 0.0
-                is_free = util < 15.0 and vpct < 15.0
-                is_hold = (not is_free) and util <= 5.0 and (vpct >= 15.0 or vu >= 2048.0)
-                if is_free:
-                    free_training_gpus += 1
-                    continue
-                if is_hold:
-                    live_hold_gpus += 1
-                vendor = str(g.get("vendor") or "").lower()
-                prefix = "PPU" if vendor == "ppu" else "NPU" if vendor == "ascend" else "GPU"
-                slot_id = f"{prefix} #{g.get('index', 0)}"
-                model_name = str(g.get("name") or prefix).strip()
-                owners = g.get("owners") if isinstance(g.get("owners"), list) else []
-                seen_owners_on_card = set()
-                for raw_ow in owners:
-                    uid_ow, ow_gib = _parse_owner_token(raw_ow)
-                    uid_norm = uid_ow.lower()
-                    if not uid_norm or uid_norm in seen_owners_on_card:
-                        continue
-                    seen_owners_on_card.add(uid_norm)
-                    if is_hold:
-                        hold_cards_by_uid[uid_norm] = hold_cards_by_uid.get(uid_norm, 0) + 1
-                    slot_list = slots_by_uid.setdefault(uid_norm, [])
-                    if len(slot_list) < 16:
-                        slot_list.append(
-                            {
-                                "host": host_label,
-                                "slot": slot_id,
-                                "model": model_name,
-                                "utilPct": round(util, 1),
-                                "vramGib": round(ow_gib if ow_gib > 0 else (vu / 1024.0), 1),
-                                "isHold": is_hold,
-                            }
-                        )
-
-        windows_raw = (raw_cc.get("windows") if isinstance(raw_cc, dict) else None) or {}
-        present_uids_lower = set()
-        slim_users: List[Dict[str, Any]] = []
-        for u in raw_users:
-            if not isinstance(u, dict):
-                continue
-            u_copy = dict(u)
-            uid_str = str(u.get("userId") or u.get("user") or "").strip()
-            uid_low = uid_str.lower()
-            if uid_low:
-                present_uids_lower.add(uid_low)
-            raw_billing = u.get("billing") if isinstance(u.get("billing"), dict) else {}
-            merged_billing: Dict[str, Any] = dict(raw_billing)
-            if uid_str and isinstance(windows_raw, dict):
-                for wk, wobj in windows_raw.items():
-                    if wk not in merged_billing and isinstance(wobj, dict):
-                        by_u = wobj.get("byUser")
-                        if isinstance(by_u, dict) and uid_str in by_u:
-                            merged_billing[wk] = by_u[uid_str]
-            if merged_billing:
-                u_copy["billing"] = merged_billing
-            if uid_low in slots_by_uid:
-                u_copy["liveGpuSlots"] = slots_by_uid[uid_low]
-            if uid_low in hold_cards_by_uid:
-                u_copy["liveHoldCards"] = hold_cards_by_uid[uid_low]
-            slim_users.append(u_copy)
-
-        slim_cc: Optional[Dict[str, Any]] = None
-        if isinstance(raw_cc, dict):
-            slim_cc = dict(raw_cc)
-            if isinstance(windows_raw, dict):
-                slim_windows: Dict[str, Any] = {}
-                for wk, wobj in windows_raw.items():
-                    if not isinstance(wobj, dict):
-                        continue
-                    w_copy = dict(wobj)
-                    by_u = wobj.get("byUser")
-                    if isinstance(by_u, dict):
-                        # Retain only orphan billing records not already embedded in userResources[*].billing
-                        orphans = {
-                            k: v for k, v in by_u.items() if str(k).strip().lower() not in present_uids_lower
-                        }
-                        if orphans:
-                            w_copy["byUser"] = orphans
-                        else:
-                            w_copy.pop("byUser", None)
-                    slim_windows[wk] = w_copy
-                slim_cc["windows"] = slim_windows
-
-        return {
-            "ok": True,
-            "available": True,
-            "source": base_payload.get("source", "none"),
-            "updated_at": base_payload.get("updated_at"),
-            "collected_at": base_payload.get("collected_at"),
-            "collector_host": base_payload.get("collector_host", ""),
-            "age_sec": base_payload.get("age_sec"),
-            "stale_threshold_sec": base_payload.get("stale_threshold_sec"),
-            "is_stale": bool(base_payload.get("is_stale", False)),
-            "snapshot": {
-                "clusterSummary": {
-                    "onlineHosts": online_hosts,
-                    "totalHosts": total_hosts,
-                    "freeTrainingGpus": free_training_gpus,
-                    "totalTrainingGpus": total_training_gpus,
-                    "liveHoldGpus": live_hold_gpus,
-                },
-                "userResources": slim_users,
-                "cloudCost": slim_cc,
-            },
-        }
-
-    def _collect_compute_status(self) -> Dict[str, Any]:
-        providers_cfg = self._config.get("providers") or {}
-        cs_prov = providers_cfg.get("computeStatus") or {}
-        if not isinstance(cs_prov, dict):
-            cs_prov = {}
-
-        url = str(cs_prov.get("url") or "").strip()
-        file_path = str(cs_prov.get("filePath") or "").strip()
-        timeout_sec = float(cs_prov.get("timeoutSec", 3.5))
-        stale_threshold_sec = float(cs_prov.get("staleThresholdSec", 600.0))
-
+    def _fetch_provider_json_snapshot(
+        self,
+        prov_cfg: Dict[str, Any],
+        *,
+        default_timeout: float,
+        default_stale: float,
+        label: str,
+    ) -> Tuple[Optional[Dict[str, Any]], str, str, str, Optional[float], float, bool]:
+        url = str(prov_cfg.get("url") or "").strip()
+        file_path = str(prov_cfg.get("filePath") or "").strip()
+        timeout_sec = float(prov_cfg.get("timeoutSec", default_timeout))
+        stale_threshold_sec = float(prov_cfg.get("staleThresholdSec", default_stale))
         now_utc = datetime.datetime.now(datetime.timezone.utc)
-        updated_at = now_utc.astimezone().isoformat(timespec="seconds")
+        updated_at = now_utc.replace(microsecond=0).isoformat()
 
         raw_payload: Optional[Dict[str, Any]] = None
         source_kind = "none"
         last_error = ""
 
-        if cs_prov.get("enabled", bool(url or file_path)):
+        if prov_cfg.get("enabled", bool(url or file_path)):
             if url:
                 try:
                     fetched = self._http_pool.get_json(url, timeout=timeout_sec)
@@ -665,7 +448,7 @@ class PortalCollector:
                         raw_payload = fetched
                         source_kind = "url"
                     else:
-                        last_error = "Upstream compute snapshot root is not a JSON object"
+                        last_error = f"Upstream {label} root is not a JSON object"
                 except Exception as exc:
                     last_error = str(exc)[:160]
 
@@ -675,25 +458,55 @@ class PortalCollector:
                     if p.is_file():
                         st_size = p.stat().st_size
                         if st_size > 8 * 1024 * 1024:
-                            last_error = "Local compute snapshot file exceeds 8 MiB limit"
+                            last_error = f"Local {label} file exceeds 8 MiB limit"
                         else:
                             parsed = json.loads(p.read_text(encoding="utf-8"))
                             if isinstance(parsed, dict):
                                 raw_payload = parsed
                                 source_kind = "file"
                             else:
-                                last_error = "Local compute snapshot root is not a JSON object"
+                                last_error = f"Local {label} root is not a JSON object"
                     elif not last_error:
-                        last_error = "Compute snapshot file not yet generated"
+                        last_error = f"{label.capitalize()} file not yet generated"
                 except Exception as exc:
                     if not last_error:
                         last_error = str(exc)[:160]
         else:
-            last_error = "Compute status provider not configured"
+            last_error = f"{label.capitalize()} provider not configured"
 
+        if raw_payload is None:
+            return None, source_kind, updated_at, last_error, None, stale_threshold_sec, False
+
+        collected_at_raw = str(raw_payload.get("collectedAt") or "").strip()
+        age_sec: Optional[float] = None
+        is_stale = False
+        if collected_at_raw:
+            try:
+                iso_norm = collected_at_raw[:-1] + "+00:00" if collected_at_raw.endswith("Z") else collected_at_raw
+                dt_parsed = datetime.datetime.fromisoformat(iso_norm)
+                if dt_parsed.tzinfo is None:
+                    dt_parsed = dt_parsed.replace(tzinfo=datetime.timezone.utc)
+                age_sec = round(max(0.0, (now_utc - dt_parsed.astimezone(datetime.timezone.utc)).total_seconds()), 1)
+                is_stale = age_sec > stale_threshold_sec
+            except ValueError:
+                age_sec = None
+        return raw_payload, source_kind, updated_at, last_error, age_sec, stale_threshold_sec, is_stale
+
+    def _collect_compute_status(self) -> Dict[str, Any]:
+        providers_cfg = self._config.get("providers") or {}
+        cs_prov = providers_cfg.get("computeStatus") or {}
+        raw_payload, source_kind, updated_at, last_error, age_sec, stale_threshold_sec, is_stale = (
+            self._fetch_provider_json_snapshot(
+                cs_prov,
+                default_timeout=3.5,
+                default_stale=600.0,
+                label="compute snapshot",
+            )
+        )
         if raw_payload is None:
             return {
                 "ok": True,
+                "schemaVersion": 2,
                 "available": False,
                 "source": "none",
                 "updated_at": updated_at,
@@ -706,79 +519,62 @@ class PortalCollector:
                 "snapshot": None,
             }
 
-        collected_at_raw = str(raw_payload.get("collectedAt") or "").strip()
-        age_sec: Optional[float] = None
-        is_stale = False
-        if collected_at_raw:
-            try:
-                iso_norm = (
-                    collected_at_raw[:-1] + "+00:00"
-                    if collected_at_raw.endswith("Z")
-                    else collected_at_raw
-                )
-                dt_parsed = datetime.datetime.fromisoformat(iso_norm)
-                if dt_parsed.tzinfo is None:
-                    dt_parsed = dt_parsed.replace(tzinfo=datetime.timezone.utc)
-                age_sec = round(max(0.0, (now_utc - dt_parsed.astimezone(datetime.timezone.utc)).total_seconds()), 1)
-                is_stale = age_sec > stale_threshold_sec
-            except ValueError:
-                age_sec = None
-
-        raw_hosts = raw_payload.get("pveHosts")
-        pve_hosts = [h for h in raw_hosts if isinstance(h, dict)] if isinstance(raw_hosts, list) else []
-
-        raw_vols = raw_payload.get("storageVolumes")
-        storage_volumes = [v for v in raw_vols if isinstance(v, dict)] if isinstance(raw_vols, list) else []
-
-        raw_users = raw_payload.get("userResources")
-        user_resources = [u for u in raw_users if isinstance(u, dict)] if isinstance(raw_users, list) else []
-
-        raw_cloud_cost = raw_payload.get("cloudCost")
-        cloud_cost = raw_cloud_cost if isinstance(raw_cloud_cost, dict) else None
-
-        raw_local_nodes = raw_payload.get("localNodes")
-        local_nodes = [n for n in raw_local_nodes if isinstance(n, dict)] if isinstance(raw_local_nodes, list) else []
-
-        foundation_services: List[Dict[str, Any]] = []
-        node_slurm: Dict[str, str] = {}
-        for ln in local_nodes:
-            if ln.get("category") == "service":
-                foundation_services.append(
-                    {
-                        "id": str(ln.get("id") or ""),
-                        "name": str(ln.get("name") or ""),
-                        "ip": str(ln.get("ip") or ""),
-                        "ok": bool(ln.get("ok", True)),
-                        "state": str(ln.get("state") or "operational"),
-                        "summary": str(ln.get("summary") or ""),
-                        "metrics": ln.get("metrics") if isinstance(ln.get("metrics"), dict) else {},
-                    }
-                )
-            nid = str(ln.get("id") or "").strip()
-            metrics = ln.get("metrics")
-            if nid and isinstance(metrics, dict):
-                slurm_val = metrics.get("Slurm 调度") or metrics.get("Slurm")
-                if isinstance(slurm_val, str) and slurm_val.strip():
-                    node_slurm[nid] = slurm_val.strip()
-
+        norm_snap = normalize_compute_snapshot_v2(raw_payload, age_sec=age_sec, is_stale=is_stale)
         return {
             "ok": True,
+            "schemaVersion": 2,
             "available": True,
             "source": source_kind,
             "updated_at": updated_at,
-            "collected_at": collected_at_raw or None,
+            "collected_at": norm_snap.get("collectedAt"),
+            "collector_host": norm_snap.get("collectorHost", ""),
+            "age_sec": age_sec,
+            "stale_threshold_sec": stale_threshold_sec,
+            "is_stale": is_stale,
+            "domains": norm_snap.get("domains"),
+            "snapshot": norm_snap,
+        }
+
+    def _collect_cost_ledger_source(self) -> Dict[str, Any]:
+        providers_cfg = self._config.get("providers") or {}
+        cl_prov = providers_cfg.get("costLedger") or {}
+        raw_payload, source_kind, updated_at, last_error, age_sec, stale_threshold_sec, is_stale = (
+            self._fetch_provider_json_snapshot(
+                cl_prov,
+                default_timeout=4.0,
+                default_stale=1800.0,
+                label="cost ledger",
+            )
+        )
+        if raw_payload is None:
+            return {
+                "ok": True,
+                "schemaVersion": 2,
+                "available": False,
+                "source": "none",
+                "updated_at": updated_at,
+                "collected_at": None,
+                "collector_host": "",
+                "age_sec": None,
+                "stale_threshold_sec": stale_threshold_sec,
+                "is_stale": False,
+                "error": last_error or "Cost ledger temporarily unavailable",
+                "snapshot": None,
+            }
+        collected_at_raw = str(raw_payload.get("collectedAt") or "").strip() or None
+        return {
+            "ok": True,
+            "schemaVersion": 2,
+            "available": True,
+            "source": source_kind,
+            "updated_at": updated_at,
+            "collected_at": collected_at_raw,
             "collector_host": str(raw_payload.get("collectorHost") or ""),
             "age_sec": age_sec,
             "stale_threshold_sec": stale_threshold_sec,
             "is_stale": is_stale,
-            "snapshot": {
-                "pveHosts": pve_hosts,
-                "storageVolumes": storage_volumes,
-                "userResources": user_resources,
-                "foundationServices": foundation_services,
-                "nodeSlurm": node_slurm,
-                "cloudCost": cloud_cost,
-            },
+            "domains": raw_payload.get("domains") if isinstance(raw_payload.get("domains"), dict) else {},
+            "snapshot": raw_payload,
         }
 
     def _collect_infra_telemetry(self) -> Dict[str, Any]:
