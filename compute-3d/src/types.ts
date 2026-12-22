@@ -1,5 +1,6 @@
 export type ThemeMode = 'light' | 'dark';
 export type FilterMode = 'all' | 'free' | 'hold';
+export type ColorMode = 'owner' | 'load';
 export type GpuSlotState = 'free' | 'active' | 'hold' | 'service' | 'reserved' | 'offline';
 export type ResearcherStance = 'active' | 'hold' | 'queued';
 
@@ -169,10 +170,27 @@ export interface PodSlot3D {
   tempC: number | null;
   powerW: number | null;
   ownerId: string;
+  ownerKey: string;
   ownerName: string;
+  ownerColor: string;
   serviceLabel: string;
   localOffset: [number, number, number];
   worldPos: [number, number, number];
+}
+
+export interface TerritoryPatch3D {
+  id: string;
+  nodeId: string;
+  userKey: string;
+  displayName: string;
+  colorHex: string;
+  cardCount: number;
+  holdCount: number;
+  hasHold: boolean;
+  avgUtilPct: number;
+  localCenter: [number, number];
+  localSize: [number, number];
+  flagLocalPos: [number, number, number];
 }
 
 export interface ResearcherAvatar3D {
@@ -186,6 +204,8 @@ export interface ResearcherAvatar3D {
   nodeId: string;
   slotId?: string;
   worldPos: [number, number, number];
+  patrolRangeX?: [number, number];
+  patrolSpeed?: number;
   rotationY: number;
   summaryTag: string;
 }
@@ -216,6 +236,17 @@ export interface AccelPlatform3D {
   canLocateInfra: boolean;
   quickLaunches: QuickLaunchResolvedLink[];
   pods: PodSlot3D[];
+  territories: TerritoryPatch3D[];
+}
+
+export interface CpuNodeUserSlice {
+  userId: string;
+  userKey: string;
+  displayName: string;
+  cpuCores: number;
+  memGib: number;
+  shareRatio: number;
+  colorHex: string;
 }
 
 export interface CpuNode3D {
@@ -236,7 +267,7 @@ export interface CpuNode3D {
   memRatio: number;
   canLocateInfra: boolean;
   quickLaunches: QuickLaunchResolvedLink[];
-  topUsers: Array<{ userId: string; userKey: string; displayName: string; cpuCores: number; memGib: number; colorHex: string }>;
+  topUsers: CpuNodeUserSlice[];
 }
 
 export interface StorageUnit3D {
@@ -254,6 +285,19 @@ export interface StorageUnit3D {
   freeText: string;
   healthTag: string;
   hasOwlPerch: boolean;
+}
+
+export interface LogisticsRoute3D {
+  id: string;
+  userKey: string;
+  ownerLabel: string;
+  targetNodeId: string;
+  targetKind: 'gpu' | 'bigmem' | 'cpu' | 'llm';
+  colorHex: string;
+  intensity: number; // 0..1 drives shuttle speed & count
+  isHold: boolean;
+  points: Array<[number, number, number]>;
+  label: string;
 }
 
 export interface UserConstellationProfile {
@@ -277,6 +321,12 @@ export interface UserConstellationProfile {
   }>;
 }
 
+export type HoverBadgeInfo = {
+  title: string;
+  detail: string;
+  accent?: string;
+} | null;
+
 export interface CommonsSceneGraph {
   collectedAt: string;
   isDemo: boolean;
@@ -293,6 +343,7 @@ export interface CommonsSceneGraph {
     pendingJobs: number;
     writableFreeText: string;
     activeUsersCount: number;
+    avgClusterUtilPct: number;
   };
   accelPlatforms: AccelPlatform3D[];
   llmReactors: AccelPlatform3D[];
@@ -300,6 +351,7 @@ export interface CommonsSceneGraph {
   storageUnits: StorageUnit3D[];
   avatars: ResearcherAvatar3D[];
   users: UserConstellationProfile[];
+  logisticsRoutes: LogisticsRoute3D[];
   loungePos: [number, number, number];
   freeDispatchTargets: Array<{ label: string; pos: [number, number, number] }>;
 }

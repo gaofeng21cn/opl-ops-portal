@@ -18,7 +18,7 @@ import { formatDurationSince } from "./format.js?v=20261223v4";
 import { effectiveTheme, onThemeChange } from "./theme.js?v=20261223v4";
 
 const COMPUTE_VIEW_STORAGE_KEY = "opl_compute_view_mode";
-const COMPUTE_3D_ENTRY_SRC = "web/compute-3d/index.html?v=20261223v4";
+const COMPUTE_3D_ENTRY_SRC = "web/compute-3d/index.html?v=20261223v5";
 
 function resolveInitialComputeViewMode() {
   try {
