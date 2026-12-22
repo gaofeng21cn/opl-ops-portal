@@ -839,7 +839,19 @@ def project_compute_live_payload(redacted_bundle_payload: Dict[str, Any]) -> Dic
             continue
         slim_users.append({k: v for k, v in u.items() if k not in _LIVE_EXCLUDED_USER_KEYS})
 
-    live_nodes = snap.get("nodes") if isinstance(snap.get("nodes"), list) else (snap.get("pveHosts") or [])
+    live_nodes_raw = snap.get("nodes") if isinstance(snap.get("nodes"), list) else (snap.get("pveHosts") or [])
+    live_nodes: List[Dict[str, Any]] = []
+    for raw_n in live_nodes_raw:
+        if not isinstance(raw_n, dict):
+            continue
+        n_copy = dict(raw_n)
+        if isinstance(n_copy.get("gpus"), list):
+            n_copy["gpus"] = [
+                {gk: gv for gk, gv in g.items() if gk != "owners"} if isinstance(g, dict) else g
+                for g in n_copy["gpus"]
+            ]
+        live_nodes.append(n_copy)
+
     live_snap = {
         "schemaVersion": 2,
         "collectedAt": snap.get("collectedAt") or redacted_bundle_payload.get("collected_at"),
@@ -853,10 +865,6 @@ def project_compute_live_payload(redacted_bundle_payload: Dict[str, Any]) -> Dic
         "foundationServices": snap.get("foundationServices") if isinstance(snap.get("foundationServices"), list) else [],
         "storageVolumes": snap.get("storageVolumes") if isinstance(snap.get("storageVolumes"), list) else [],
         "userResources": slim_users,
-        # Phase 1 transition aliases
-        "pveHosts": live_nodes,
-        "nodeSlurm": snap.get("nodeSlurm") if isinstance(snap.get("nodeSlurm"), dict) else {},
-        "slurm": snap.get("scheduler") or {},
     }
 
     return {

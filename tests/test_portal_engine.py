@@ -1780,7 +1780,7 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertEqual(u0["hostUsage"]["gpu-node-01"]["memGib"], 24.0)
                     self.assertEqual(u0["hostUsage"]["gpu-node-01"]["gpuCards"], 1)
                     self.assertEqual(cs_payload["snapshot"]["nodes"][0]["ip"], "已隐藏")
-                    self.assertEqual(cs_payload["snapshot"]["pveHosts"][0]["ip"], "已隐藏")
+                    self.assertNotIn("pveHosts", cs_payload["snapshot"])
 
                     conn.request(
                         "GET",
@@ -1971,11 +1971,15 @@ class PortalEngineTests(unittest.TestCase):
                     snap = live_body["snapshot"]
                     self.assertEqual(snap["schemaVersion"], 2)
                     self.assertNotIn("cloudCost", snap)
+                    self.assertNotIn("pveHosts", snap)
+                    self.assertNotIn("nodeSlurm", snap)
+                    self.assertNotIn("slurm", snap)
                     self.assertEqual(snap["domains"]["compute"]["status"], "ok")
                     self.assertEqual(snap["scheduler"]["summary"]["totalCores"], 352)
                     gpu_node = snap["nodes"][0]
                     self.assertEqual(gpu_node["ip"], "已隐藏")
                     self.assertNotIn("sshCommand", gpu_node)
+                    self.assertTrue(all("owners" not in g for g in gpu_node["gpus"]))
                     # Verify GPU+CPU co-display in pre-aggregated topUsers on gpu-node-01
                     alice_top = next(u for u in gpu_node["topUsers"] if u["account"] == "alice")
                     self.assertEqual(alice_top["gpuCards"], 1)

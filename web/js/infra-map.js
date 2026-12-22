@@ -1,5 +1,5 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v1";
-import { formatMetric } from "./format.js?v=20261222v1";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v2";
+import { formatMetric } from "./format.js?v=20261222v2";
 
 const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
 
