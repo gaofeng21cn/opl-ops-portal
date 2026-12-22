@@ -239,6 +239,53 @@ assert.equal(clusterState.mySummary.holdCards, 1);
 const volState = dedupeVolumes(v2Fixture);
 assert.equal(volState.writableVols.length, 1);
 
+const { computeDiskFleetSig, indexDiskFleet } = await import("../web/js/infra/disk-fleet-panel.js");
+const diskIdx = indexDiskFleet({
+  ok: true,
+  available: true,
+  collected_at: "2026-12-22T12:00:00Z",
+  snapshot: {
+    schemaVersion: 1,
+    collectedAt: "2026-12-22T12:00:00Z",
+    cadence: { interval: "weekly", scheduleLabel: "每周一 08:30 自动巡检" },
+    summary: {
+      nodesTotal: 2,
+      nodesScanned: 2,
+      drivesTotal: 3,
+      replaceNowCount: 1,
+      replacePreventiveCount: 1,
+      watchCount: 0,
+      healthyCount: 1,
+      unacknowledgedActionCount: 1,
+      deltaCount: 1,
+    },
+    actionQueue: [
+      {
+        nodeId: "node-storage-01",
+        driveId: "node-storage-01:Slot 1",
+        slot: "Slot 1",
+        verdict: "replace_now",
+        verdictLabel: "立即更换",
+        reasons: ["Pending uncorrectable sectors: 28"],
+      },
+    ],
+    nodes: [
+      {
+        id: "node-storage-01",
+        worstVerdict: "replace_now",
+        counts: { total: 2, replaceNow: 1, replacePreventive: 1, watch: 0, healthy: 0 },
+        drives: [
+          { id: "node-storage-01:Slot 1", slot: "Slot 1", media: "HDD", verdict: "replace_now", verdictLabel: "立即更换" },
+          { id: "node-storage-01:Slot 2", slot: "Slot 2", media: "HDD", verdict: "replace_preventive", verdictLabel: "预防性更换" },
+        ],
+      },
+    ],
+  },
+});
+assert.equal(diskIdx.available, true);
+assert.equal(diskIdx.driveMap.size, 2);
+assert.ok(computeDiskFleetSig({ available: true, snapshot: { summary: { drivesTotal: 3 } } }).includes("|3|"));
+
 console.log(
   JSON.stringify({
     ok: true,
