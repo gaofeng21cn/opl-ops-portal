@@ -9,6 +9,8 @@
     "init": "node scripts/init.mjs",
     "check:public": "node scripts/public-release-check.mjs",
     "check:web": "node scripts/check-web-syntax.mjs",
+    "typecheck:3d": "tsc -p compute-3d/tsconfig.json --noEmit",
+    "build:3d": "vite build --config compute-3d/vite.config.ts",
     "test": "node scripts/public-release-check.mjs && node scripts/check-web-syntax.mjs && python3 -m unittest discover -s tests -p 'test_*.py' -v",
     "start": "python3 -m opl_ops_portal"
   }

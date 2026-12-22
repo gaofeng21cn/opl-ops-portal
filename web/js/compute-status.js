@@ -1,20 +1,37 @@
-import { renderUnifiedAcceleratorStage } from "./compute/accel-stage.js?v=20261222v7";
-import { renderCpuPartitionsSection } from "./compute/cpu-partitions.js?v=20261222v7";
+import { renderUnifiedAcceleratorStage } from "./compute/accel-stage.js?v=20261222v8";
+import { renderCpuPartitionsSection } from "./compute/cpu-partitions.js?v=20261222v8";
 import {
   renderCollapsibleFoundationStrip,
   renderHeaderBar,
   renderPersonalSpotlight,
   renderTopMetricRail,
-} from "./compute/services-strip.js?v=20261222v7";
+} from "./compute/services-strip.js?v=20261222v8";
 import {
   analyzeCluster,
   computePayloadSig,
   dedupeVolumes,
   normalizeUserKey,
-} from "./compute/state.js?v=20261222v7";
-import { renderStorageGuidanceSection } from "./compute/storage-panel.js?v=20261222v7";
-import { el } from "./cost/format.js?v=20261222v7";
-import { formatDurationSince } from "./format.js?v=20261222v7";
+} from "./compute/state.js?v=20261222v8";
+import { renderStorageGuidanceSection } from "./compute/storage-panel.js?v=20261222v8";
+import { el } from "./cost/format.js?v=20261222v8";
+import { formatDurationSince } from "./format.js?v=20261222v8";
+import { effectiveTheme, onThemeChange } from "./theme.js?v=20261222v8";
+
+const COMPUTE_VIEW_STORAGE_KEY = "opl_compute_view_mode";
+const COMPUTE_3D_ENTRY_SRC = "web/compute-3d/index.html?v=20261222v8";
+
+function resolveInitialComputeViewMode() {
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const qView = (qs.get("computeView") || qs.get("view") || "").trim().toLowerCase();
+    if (qView === "3d" || qView === "2d") return qView;
+    const saved = (localStorage.getItem(COMPUTE_VIEW_STORAGE_KEY) || "").trim().toLowerCase();
+    if (saved === "3d") return "3d";
+  } catch (_e) {
+    // ignore storage/URL errors
+  }
+  return "2d";
+}
 
 export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) {
   const rootEl = document.getElementById("view-compute");
@@ -23,10 +40,33 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
   let payload = null;
   let viewerOverride = null;
   let filterMode = "all";
+  let viewMode = resolveInitialComputeViewMode();
   let lastRenderedSig = "";
   let dirtyWhileHidden = false;
   let ageTickTimer = null;
+  let unsubTheme = null;
+  let msgBound = false;
   const openDetailsIds = new Set();
+
+  // Persistent DOM shell so the 3D WebGL iframe is NEVER detached/reloaded across filter clicks or 15s polls
+  let shellEl = null;
+  let topSlotEl = null;
+  let body2dSlotEl = null;
+  let stage3dSlotEl = null;
+  let iframe3dEl = null;
+  let footerSlotEl = null;
+
+  function ensurePersistentShell() {
+    if (shellEl && rootEl && shellEl.parentElement === rootEl) return;
+    shellEl = el("div", "container compute-container");
+    topSlotEl = el("div", "compute-slot-stack");
+    body2dSlotEl = el("div", "compute-slot-stack");
+    stage3dSlotEl = el("section", "compute-card compute-3d-card");
+    stage3dSlotEl.hidden = true;
+    footerSlotEl = el("div", "compute-slot-stack");
+    shellEl.append(topSlotEl, body2dSlotEl, stage3dSlotEl, footerSlotEl);
+    if (rootEl) rootEl.replaceChildren(shellEl);
+  }
 
   function resolveViewerUsername() {
     try {
@@ -36,6 +76,99 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     if (viewerOverride && viewerOverride.username) return normalizeUserKey(viewerOverride.username);
     const bootViewer = window.__OPL_PORTAL_BOOT__?.viewer;
     return bootViewer && bootViewer.username ? normalizeUserKey(bootViewer.username) : "";
+  }
+
+  function collectLocatableNodeIds(snap) {
+    if (typeof canLocateInfra !== "function" || !snap || !Array.isArray(snap.nodes)) return [];
+    const ids = [];
+    for (const h of snap.nodes) {
+      const id = h && (h.nodeId || h.id || h.hostName);
+      if (id && canLocateInfra(id)) ids.push(String(id));
+    }
+    return ids;
+  }
+
+  function build3dSyncState() {
+    return {
+      source: "opl-compute-portal",
+      type: "opl-compute-sync",
+      payload,
+      cfg,
+      viewer: { username: resolveViewerUsername() },
+      theme: effectiveTheme(),
+      filterMode,
+      locatableNodeIds: collectLocatableNodeIds(payload?.snapshot),
+    };
+  }
+
+  function sync3dFrameState() {
+    const syncState = build3dSyncState();
+    window.__OPL_COMPUTE_3D_BOOT__ = syncState;
+    if (iframe3dEl && iframe3dEl.contentWindow) {
+      try {
+        iframe3dEl.contentWindow.postMessage(syncState, window.location.origin);
+      } catch (_e) {
+        // ignore pre-boot frame state
+      }
+    }
+  }
+
+  function ensure3dStageMounted() {
+    ensurePersistentShell();
+    sync3dFrameState();
+    if (iframe3dEl) return;
+
+    const head = el("div", "compute-3d-head");
+    const left = el("div", "compute-3d-head-left");
+    left.appendChild(el("h3", "section-title", "微缩超算科研大厅 · 3D 实时算力沙盘"));
+    left.appendChild(
+      el(
+        "span",
+        "compute-muted",
+        "拖拽旋转 · 滚轮缩放 · 点击卡槽可一键启动工作台或定位物理 U位 · 点击小人查看跨节点资源星座连线",
+      ),
+    );
+    head.appendChild(left);
+    stage3dSlotEl.appendChild(head);
+
+    const frameWrap = el("div", "compute-3d-frame-wrap");
+    const frame = document.createElement("iframe");
+    frame.className = "compute-3d-frame";
+    frame.title = "微缩超算科研大厅 3D 算力沙盘";
+    frame.loading = "eager";
+    frame.src = COMPUTE_3D_ENTRY_SRC;
+    frame.addEventListener("load", () => {
+      sync3dFrameState();
+    });
+    frameWrap.appendChild(frame);
+    stage3dSlotEl.appendChild(frameWrap);
+    iframe3dEl = frame;
+  }
+
+  function ensureBridgeListeners() {
+    if (!unsubTheme) {
+      unsubTheme = onThemeChange(() => {
+        if (iframe3dEl) sync3dFrameState();
+      });
+    }
+    if (!msgBound) {
+      msgBound = true;
+      window.addEventListener("message", (ev) => {
+        if (!enabled || ev.origin !== window.location.origin) return;
+        const data = ev.data;
+        if (!data || data.source !== "opl-compute-3d") return;
+        if (data.type === "opl-compute-ready") {
+          sync3dFrameState();
+        } else if (data.type === "opl-locate-infra" && data.nodeId && typeof onLocateInfra === "function") {
+          onLocateInfra(String(data.nodeId));
+        } else if (
+          data.type === "opl-set-filter" &&
+          (data.filterMode === "all" || data.filterMode === "free" || data.filterMode === "hold")
+        ) {
+          setFilterMode(data.filterMode);
+        }
+      });
+    }
   }
 
   function computeLiveStaleState() {
@@ -111,16 +244,40 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     render();
   }
 
+  function setViewMode(nextMode) {
+    if (nextMode !== "2d" && nextMode !== "3d") return;
+    if (viewMode === nextMode) return;
+    viewMode = nextMode;
+    try {
+      localStorage.setItem(COMPUTE_VIEW_STORAGE_KEY, nextMode);
+    } catch (_e) {
+      // ignore storage quota errors
+    }
+    render();
+  }
+
   function render() {
     if (!rootEl || !enabled) return;
-    const prevScrollLefts = Array.from(rootEl.querySelectorAll(".compute-table-scroll")).map((n) => n.scrollLeft);
-    const container = el("div", "container compute-container");
+    ensurePersistentShell();
+    ensureBridgeListeners();
+
+    const prevScrollLefts = Array.from(body2dSlotEl.querySelectorAll(".compute-table-scroll")).map(
+      (n) => n.scrollLeft,
+    );
     const syncBadgeSpec = getSyncBadgeSpec();
 
     if (!payload || !payload.available || !payload.snapshot) {
-      container.appendChild(
-        renderHeaderBar({ cfg, stats: null, filterMode, syncBadgeSpec, onSetFilterMode: setFilterMode }),
-      );
+      const topNodes = [
+        renderHeaderBar({
+          cfg,
+          stats: null,
+          filterMode,
+          viewMode,
+          syncBadgeSpec,
+          onSetFilterMode: setFilterMode,
+          onSetViewMode: setViewMode,
+        }),
+      ];
       const emptyCard = el("section", "compute-card");
       emptyCard.appendChild(
         el(
@@ -131,9 +288,13 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
             : "正在加载计算与存储资源状态…",
         ),
       );
-      container.appendChild(emptyCard);
-      rootEl.replaceChildren(container);
-      lastRenderedSig = computePayloadSig(payload);
+      topNodes.push(emptyCard);
+      topSlotEl.replaceChildren(...topNodes);
+      body2dSlotEl.replaceChildren();
+      body2dSlotEl.hidden = true;
+      stage3dSlotEl.hidden = true;
+      footerSlotEl.replaceChildren();
+      lastRenderedSig = `${computePayloadSig(payload)}|filter:${filterMode}|view:${viewMode}`;
       dirtyWhileHidden = false;
       return;
     }
@@ -149,30 +310,49 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       canLocateInfra,
     };
 
-    container.appendChild(renderHeaderBar({ cfg, stats, filterMode, syncBadgeSpec, onSetFilterMode: setFilterMode }));
-
+    const topNodes = [
+      renderHeaderBar({
+        cfg,
+        stats,
+        filterMode,
+        viewMode,
+        syncBadgeSpec,
+        onSetFilterMode: setFilterMode,
+        onSetViewMode: setViewMode,
+      }),
+    ];
     const myEl = renderPersonalSpotlight(stats, cfg);
-    if (myEl) container.appendChild(myEl);
+    if (myEl) topNodes.push(myEl);
+    topNodes.push(renderTopMetricRail(stats, volInfo, cfg));
+    topSlotEl.replaceChildren(...topNodes);
 
-    container.appendChild(renderTopMetricRail(stats, volInfo, cfg));
-
-    const accelEl = renderUnifiedAcceleratorStage(stats, viewOpts);
-    if (accelEl) container.appendChild(accelEl);
-
-    const cpuPartEl = renderCpuPartitionsSection(stats, viewOpts);
-    if (cpuPartEl) container.appendChild(cpuPartEl);
-
-    const storEl = renderStorageGuidanceSection(volInfo, snap.domains?.storage);
-    if (storEl) container.appendChild(storEl);
+    if (viewMode === "3d") {
+      body2dSlotEl.hidden = true;
+      body2dSlotEl.replaceChildren();
+      stage3dSlotEl.hidden = false;
+      ensure3dStageMounted();
+      sync3dFrameState();
+    } else {
+      stage3dSlotEl.hidden = true;
+      body2dSlotEl.hidden = false;
+      const nodes2d = [];
+      const accelEl = renderUnifiedAcceleratorStage(stats, viewOpts);
+      if (accelEl) nodes2d.push(accelEl);
+      const cpuPartEl = renderCpuPartitionsSection(stats, viewOpts);
+      if (cpuPartEl) nodes2d.push(cpuPartEl);
+      const storEl = renderStorageGuidanceSection(volInfo, snap.domains?.storage);
+      if (storEl) nodes2d.push(storEl);
+      body2dSlotEl.replaceChildren(...nodes2d);
+      body2dSlotEl.querySelectorAll(".compute-table-scroll").forEach((n, idx) => {
+        if (prevScrollLefts[idx] > 0) n.scrollLeft = prevScrollLefts[idx];
+      });
+      if (iframe3dEl) sync3dFrameState();
+    }
 
     const svcEl = renderCollapsibleFoundationStrip(snap.foundationServices, bindPersistentDetails);
-    if (svcEl) container.appendChild(svcEl);
+    footerSlotEl.replaceChildren(...(svcEl ? [svcEl] : []));
 
-    rootEl.replaceChildren(container);
-    rootEl.querySelectorAll(".compute-table-scroll").forEach((n, idx) => {
-      if (prevScrollLefts[idx] > 0) n.scrollLeft = prevScrollLefts[idx];
-    });
-    lastRenderedSig = `${computePayloadSig(payload)}|filter:${filterMode}`;
+    lastRenderedSig = `${computePayloadSig(payload)}|filter:${filterMode}|view:${viewMode}`;
     dirtyWhileHidden = false;
   }
 
@@ -187,6 +367,12 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
           clearInterval(ageTickTimer);
           ageTickTimer = null;
         }
+        if (unsubTheme) {
+          unsubTheme();
+          unsubTheme = null;
+        }
+        shellEl = null;
+        iframe3dEl = null;
         if (rootEl) rootEl.textContent = "";
         return;
       }
@@ -199,7 +385,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     updateData(nextPayload, { force = false } = {}) {
       if (!enabled) return;
       if (nextPayload) payload = nextPayload;
-      const nextSig = `${computePayloadSig(payload)}|filter:${filterMode}`;
+      const nextSig = `${computePayloadSig(payload)}|filter:${filterMode}|view:${viewMode}`;
       if (rootEl && rootEl.hidden) {
         if (nextSig !== lastRenderedSig || force) dirtyWhileHidden = true;
         return;
@@ -215,9 +401,12 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     },
     notifyShown() {
       if (!enabled || !rootEl || rootEl.hidden) return;
-      const curSig = `${computePayloadSig(payload)}|filter:${filterMode}`;
+      const curSig = `${computePayloadSig(payload)}|filter:${filterMode}|view:${viewMode}`;
       if (dirtyWhileHidden || !lastRenderedSig || curSig !== lastRenderedSig) render();
-      else updateSyncBadgeInPlace();
+      else {
+        updateSyncBadgeInPlace();
+        if (viewMode === "3d" && iframe3dEl) sync3dFrameState();
+      }
     },
     isEnabled: () => enabled,
   };

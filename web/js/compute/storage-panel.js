@@ -1,5 +1,5 @@
-import { el, fmtStorageGib, parseStorageVolumeDisplay } from "../cost/format.js?v=20261222v7";
-import { stripRedundantHostPrefix } from "./state.js?v=20261222v7";
+import { el, fmtStorageGib, parseStorageVolumeDisplay } from "../cost/format.js?v=20261222v8";
+import { stripRedundantHostPrefix } from "./state.js?v=20261222v8";
 
 export function normalizeStorageGuidance(v, isHighActive) {
   const raw = String(v?.guidance || "").trim();
