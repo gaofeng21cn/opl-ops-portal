@@ -11,6 +11,8 @@ export const GLB_PATHS = {
   coldVault: './models/cold_vault.glb',
   ledgerOwl: './models/ledger_owl.glb',
   xunxunRabbit: './models/xunxun_rabbit.glb',
+  campusTree: './models/campus_tree.glb',
+  dataShuttle: './models/data_shuttle.glb',
 } as const;
 
 export function preloadAllCommonsGlbs(): void {
@@ -21,7 +23,7 @@ export function preloadAllCommonsGlbs(): void {
 
 export function cloneSceneWithShadows(
   source: THREE.Object3D,
-  opts?: { shirtColor?: string; dimFactor?: number },
+  opts?: { shirtColor?: string; shuttleColor?: string; dimFactor?: number },
 ): THREE.Group {
   const root = source.clone(true) as THREE.Group;
   root.traverse((obj) => {
@@ -32,12 +34,20 @@ export function cloneSceneWithShadows(
       if (mesh.material) {
         const cloneMat = (m: THREE.Material) => {
           const cm = m.clone() as THREE.MeshStandardMaterial;
-          if (opts?.shirtColor && (cm.name === 'ResearcherShirt' || cm.name === 'IdBadge')) {
+          if (
+            opts?.shirtColor &&
+            (cm.name === 'ResearcherShirt' || cm.name === 'ResearcherAccent' || cm.name === 'IdBadge')
+          ) {
             cm.color = new THREE.Color(opts.shirtColor);
             if (cm.name === 'IdBadge') {
               cm.emissive = new THREE.Color(opts.shirtColor);
-              cm.emissiveIntensity = 0.45;
+              cm.emissiveIntensity = 0.55;
             }
+          }
+          if (opts?.shuttleColor && cm.name === 'ShuttleAccent') {
+            cm.color = new THREE.Color(opts.shuttleColor);
+            cm.emissive = new THREE.Color(opts.shuttleColor);
+            cm.emissiveIntensity = 1.05;
           }
           if (typeof opts?.dimFactor === 'number' && opts.dimFactor < 1) {
             cm.transparent = true;

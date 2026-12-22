@@ -1,27 +1,42 @@
-import { SceneHtml } from './SceneHtml';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { AccelPlatform3D, FilterMode, PodSlot3D, ThemeMode } from '../types';
-import { fmtCompactGib } from '../data/adapter';
+import { soundFx } from '../audio/soundFx';
+import { normalizeUserKey } from '../data/adapter';
+import { createNodePlaqueTexture, createTerritoryFlagTexture } from '../scene/signage';
+import { getLoadHeatColor, type CampusThemePalette } from '../scene/themePalette';
+import type { AccelPlatform3D, ColorMode, FilterMode, HoverBadgeInfo, PodSlot3D, TerritoryPatch3D } from '../types';
 import { GLB_PATHS, cloneSceneWithShadows } from './glbRegistry';
 
-interface GpuPodUnitProps {
+function GpuPodUnit({
+  pod,
+  theme,
+  colorMode,
+  filterMode,
+  isSelected,
+  isDimmed,
+  paused,
+  reducedMotion,
+  onSelectPod,
+  onHover,
+}: {
   pod: PodSlot3D;
-  theme: ThemeMode;
+  theme: CampusThemePalette;
+  colorMode: ColorMode;
   filterMode: FilterMode;
   isSelected: boolean;
   isDimmed: boolean;
+  paused: boolean;
+  reducedMotion: boolean;
   onSelectPod: (pod: PodSlot3D) => void;
-}
-
-function GpuPodUnit({ pod, theme, filterMode, isSelected, isDimmed, onSelectPod }: GpuPodUnitProps) {
+  onHover: (info: HoverBadgeInfo) => void;
+}) {
   const gltf = useGLTF(GLB_PATHS.accelPodBase);
   const [hovered, setHovered] = useState(false);
 
   const { scene, rotorNode } = useMemo(() => {
-    const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: isDimmed ? 0.30 : 1 });
+    const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: isDimmed ? 0.3 : 1 });
     let rotor: THREE.Object3D | null = null;
     cloned.traverse((o) => {
       if (o.name === 'PodRotor') rotor = o;
@@ -31,97 +46,79 @@ function GpuPodUnit({ pod, theme, filterMode, isSelected, isDimmed, onSelectPod 
 
   const beaconRef = useRef<THREE.Mesh>(null);
   const ringRef = useRef<THREE.Mesh>(null);
-  const energyPulseRef = useRef<THREE.Mesh>(null);
-  const cautionCapRef = useRef<THREE.Mesh>(null);
+  const steamRefs = useRef<Array<THREE.Mesh | null>>([]);
   const podGroupRef = useRef<THREE.Group>(null);
 
-  const palette = useMemo(() => {
-    if (pod.state === 'free') {
-      return {
-        liquid: '#10b981',
-        emissive: '#059669',
-        ring: '#34d399',
-        crown: '#34d399',
-        emissiveIntensity: theme === 'dark' ? 1.15 : 0.78,
-      };
+  // Axis 0: Faction-color territory ownership (default) OR Load/Temp heatmap
+  const liquidColor = useMemo(() => {
+    if (pod.state === 'free') return theme.freeColor;
+    if (pod.state === 'offline') return '#64748b';
+    if (pod.state === 'service') return theme.serviceColor;
+    if (colorMode === 'load') {
+      return getLoadHeatColor(pod.utilPct, pod.tempC);
     }
-    if (pod.state === 'service') {
-      return {
-        liquid: '#38bdf8',
-        emissive: '#0369a1',
-        ring: '#7dd3fc',
-        crown: '#38bdf8',
-        emissiveIntensity: 0.98,
-      };
-    }
-    if (pod.state === 'active' || pod.state === 'hold') {
-      // Color-code liquid column & base halo ring directly by Owner Signature Color
-      // so users can literally count who owns which GPU pods at first glance!
-      const ownerColor = pod.ownerColorHex || '#0284c7';
-      return {
-        liquid: pod.state === 'hold' && !pod.ownerKey ? '#f59e0b' : ownerColor,
-        emissive: ownerColor,
-        ring: ownerColor,
-        crown: pod.isLowUtil ? '#f59e0b' : ownerColor,
-        emissiveIntensity: theme === 'dark' ? 1.18 : 0.82,
-      };
-    }
-    return {
-      liquid: '#64748b',
-      emissive: '#475569',
-      ring: '#94a3b8',
-      crown: '#94a3b8',
-      emissiveIntensity: 0.3,
-    };
-  }, [pod.state, pod.ownerColorHex, pod.ownerKey, pod.isLowUtil, theme]);
+    if (pod.state === 'hold') return theme.holdColor;
+    return pod.ownerColor || theme.serviceColor;
+  }, [pod.state, pod.utilPct, pod.tempC, pod.ownerColor, colorMode, theme]);
 
-  // Axis 1: Static VRAM occupancy encoded as glowing liquid column height inside the quartz sleeve
-  const maxLiquidH = 0.62;
-  const liquidH =
-    pod.state === 'free'
-      ? 0.05
-      : Math.max(0.08, Math.min(maxLiquidH, pod.vramRatio * maxLiquidH));
-  const liquidCenterY = 0.17 + liquidH / 2;
+  const isHot = (pod.state === 'active' || pod.state === 'service') && (pod.utilPct >= 55 || (pod.tempC ?? 0) >= 58);
 
-  useFrame(({ clock }, delta) => {
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime() + pod.index * 0.45;
-    if (rotorNode) {
-      // Axis 2: Compute utilization encoded directly as physical turbine angular velocity
+
+    if (rotorNode && !paused && !reducedMotion) {
       const speed =
         pod.state === 'free'
           ? 0.0
-          : pod.isLowUtil
-            ? 0.28
-            : 1.8 + (pod.utilPct / 100) * 16.0;
-      rotorNode.rotation.y += delta * speed;
+          : pod.state === 'hold'
+            ? 0.18
+            : 2.2 + (pod.utilPct / 100) * 16.0;
+      rotorNode.rotation.y += dt * speed;
     }
-    if (ringRef.current) {
-      const pulse = 0.95 + Math.sin(t * (pod.state === 'free' ? 2.6 : 3.6)) * 0.07;
+
+    if (ringRef.current && !paused && !reducedMotion) {
+      const pulseFreq = pod.state === 'active' ? 2.4 + (pod.utilPct / 100) * 2.6 : pod.state === 'hold' ? 1.8 : 2.2;
+      const pulse = 0.94 + Math.sin(t * pulseFreq) * 0.08;
       ringRef.current.scale.set(pulse, pulse, 1);
     }
-    if (beaconRef.current) {
-      beaconRef.current.position.y = 0.56 + Math.sin(t * 2.5) * 0.05;
+
+    if (beaconRef.current && !paused && !reducedMotion) {
+      beaconRef.current.position.y = 0.54 + Math.sin(t * 2.4) * 0.045;
     }
-    if (energyPulseRef.current && !pod.isLowUtil && pod.utilPct > 5) {
-      // Rising compute energy wave along the VRAM column proportional to GPU compute %
-      const rate = 0.55 + (pod.utilPct / 100) * 1.65;
-      const phase = (t * rate) % 1.0;
-      energyPulseRef.current.position.y = 0.18 + phase * Math.max(0.12, liquidH - 0.03);
-      const mat = energyPulseRef.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = Math.sin(phase * Math.PI) * (isDimmed ? 0.15 : 0.88);
+
+    // Rising energy/heat motes for busy GPUs (highly visible from isometric panorama!)
+    if (isHot && !isDimmed && !paused && !reducedMotion) {
+      steamRefs.current.forEach((m, si) => {
+        if (!m) return;
+        const p = (t * (0.65 + (pod.utilPct / 100) * 0.45) + si * 0.34) % 1;
+        m.visible = true;
+        m.position.set(
+          Math.sin(p * 6 + si * 2) * 0.08,
+          0.95 + p * 0.55,
+          -0.04 + Math.cos(p * 5 + si) * 0.06,
+        );
+        m.scale.setScalar((1 - p) * 0.07 + 0.02);
+        (m.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.72;
+      });
+    } else {
+      steamRefs.current.forEach((m) => {
+        if (m) m.visible = false;
+      });
     }
-    if (cautionCapRef.current && pod.isLowUtil) {
-      const mat = cautionCapRef.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = isDimmed ? 0.15 : 0.55 + Math.sin(t * 4.5) * 0.35;
-    }
+
     if (podGroupRef.current) {
       const liftY = hovered || isSelected ? pod.localOffset[1] + 0.06 : pod.localOffset[1];
-      podGroupRef.current.position.y = THREE.MathUtils.lerp(podGroupRef.current.position.y, liftY, 0.2);
+      podGroupRef.current.position.y = THREE.MathUtils.damp(podGroupRef.current.position.y, liftY, 14, dt);
     }
   });
 
+  const maxLiquidH = 0.61;
+  const liquidH = pod.state === 'free' ? 0.065 : Math.max(0.09, Math.min(maxLiquidH, pod.vramRatio * maxLiquidH));
+  const liquidCenterY = 0.175 + liquidH / 2;
+
   const spotlightFree = filterMode === 'free' && pod.state === 'free';
-  const spotlightHold = filterMode === 'hold' && pod.isLowUtil;
+  const spotlightHold = filterMode === 'hold' && pod.state === 'hold';
 
   return (
     <group
@@ -133,191 +130,267 @@ function GpuPodUnit({ pod, theme, filterMode, isSelected, isDimmed, onSelectPod 
       }}
       onPointerOver={(e) => {
         e.stopPropagation();
+        soundFx.playHoverTick();
         setHovered(true);
         document.body.style.cursor = 'pointer';
+        onHover({
+          title: `${pod.nodeId} · ${pod.prefixLabel}`,
+          detail:
+            pod.state === 'free'
+              ? `空闲可申请 · ${Math.round(pod.vramTotalGib)} GiB`
+              : `${pod.ownerName || pod.serviceLabel || '占用中'} · 显存 ${pod.vramUsedGib.toFixed(0)}/${pod.vramTotalGib.toFixed(0)}G · 算力 ${Math.round(pod.utilPct)}%${pod.tempC != null ? ` · ${pod.tempC}°C` : ''}`,
+          accent: liquidColor,
+        });
       }}
       onPointerOut={() => {
         setHovered(false);
         document.body.style.cursor = 'auto';
+        onHover(null);
       }}
     >
       <primitive object={scene} />
 
-      {/* Translucent Precision Quartz Sleeve */}
+      {/* Translucent Quartz VRAM Glass Sleeve */}
       <mesh position={[0, 0.48, -0.04]}>
-        <cylinderGeometry args={[0.172, 0.172, 0.65, 20]} />
+        <cylinderGeometry args={[0.174, 0.174, 0.64, 22]} />
         <meshPhysicalMaterial
-          color={theme === 'dark' ? '#cbd5e1' : '#f8fafc'}
+          color="#ffffff"
           transparent
-          opacity={isDimmed ? 0.07 : theme === 'dark' ? 0.21 : 0.28}
-          roughness={0.12}
-          metalness={0.05}
+          opacity={isDimmed ? 0.06 : 0.22}
+          roughness={0.1}
           depthWrite={false}
         />
       </mesh>
 
-      {/* Live Glowing VRAM Liquid Column (Height = VRAM %, Color = Owner Signature Color) */}
+      {/* Live Glowing VRAM Liquid Column (Height = VRAM Occupancy, Color = Owner or Heatmap) */}
       <mesh position={[0, liquidCenterY, -0.04]}>
-        <cylinderGeometry args={[0.146, 0.146, liquidH, 20]} />
+        <cylinderGeometry args={[0.148, 0.148, liquidH, 22]} />
         <meshStandardMaterial
-          color={palette.liquid}
-          emissive={palette.emissive}
-          emissiveIntensity={isDimmed ? 0.15 : palette.emissiveIntensity}
-          roughness={0.20}
-          metalness={0.14}
+          color={liquidColor}
+          emissive={liquidColor}
+          emissiveIntensity={isDimmed ? 0.12 : theme.mode === 'dark' ? 1.15 : 0.55}
+          roughness={0.2}
+          metalness={0.08}
           transparent={isDimmed}
-          opacity={isDimmed ? 0.30 : 0.96}
+          opacity={isDimmed ? 0.32 : 0.96}
         />
       </mesh>
 
-      {/* Rising Compute Energy Ring for Active Running GPUs */}
-      {(pod.state === 'active' || pod.state === 'service') && !pod.isLowUtil && pod.utilPct > 5 && (
-        <mesh ref={energyPulseRef} position={[0, 0.25, -0.04]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.148, 0.184, 20]} />
-          <meshBasicMaterial
-            color="#ffffff"
-            transparent
-            opacity={0.75}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
+      {/* Subtle Hold Frost Cap to contrast idle VRAM against active load */}
+      {pod.state === 'hold' && !isDimmed && (
+        <mesh position={[0, 0.175 + liquidH + 0.012, -0.04]}>
+          <cylinderGeometry args={[0.152, 0.152, 0.025, 18]} />
+          <meshStandardMaterial color="#fef3c7" emissive="#fbbf24" emissiveIntensity={0.45} roughness={0.35} />
         </mesh>
       )}
 
-      {/* Top Crown Identity / Low-Util Amber Caution Ring */}
-      {pod.state !== 'free' && pod.state !== 'offline' && (
-        <mesh
-          ref={cautionCapRef}
-          position={[0, 0.81, -0.04]}
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <ringGeometry args={[0.11, pod.isLowUtil ? 0.195 : 0.172, 20]} />
-          <meshBasicMaterial
-            color={palette.crown}
-            transparent
-            opacity={isDimmed ? 0.15 : 0.92}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      )}
-
-      {/* Base Ownership / Availability Halo Ring */}
+      {/* Ground Status Halo Ring */}
       <mesh ref={ringRef} position={[0, 0.016, -0.02]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.23, isSelected || hovered ? 0.33 : 0.295, 24]} />
+        <ringGeometry args={[0.23, isSelected || hovered ? 0.31 : 0.275, 24]} />
         <meshBasicMaterial
-          color={isSelected ? '#facc15' : palette.ring}
+          color={isSelected ? '#facc15' : liquidColor}
           transparent
-          opacity={isDimmed ? 0.14 : isSelected || hovered ? 1.0 : 0.86}
+          opacity={isDimmed ? 0.12 : isSelected || hovered ? 0.96 : 0.72}
           side={THREE.DoubleSide}
         />
       </mesh>
 
-      {/* Open Emerald Docking Beacon on Free Available Pods */}
+      {/* Rising Heat/Compute Motes on High-Load Pods */}
+      {[0, 1, 2].map((si) => (
+        <mesh
+          key={si}
+          ref={(el) => {
+            steamRefs.current[si] = el;
+          }}
+          visible={false}
+        >
+          <sphereGeometry args={[1, 8, 8]} />
+          <meshBasicMaterial
+            color={colorMode === 'load' ? liquidColor : '#ffffff'}
+            transparent
+            opacity={0.65}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
+
+      {/* Free Mint Docking Beacon */}
       {pod.state === 'free' && !isDimmed && (
-        <mesh ref={beaconRef} position={[0, 0.56, -0.04]}>
-          <cylinderGeometry args={[0.045, 0.14, spotlightFree ? 1.08 : 0.46, 16, 1, true]} />
+        <mesh ref={beaconRef} position={[0, 0.54, -0.04]}>
+          <cylinderGeometry args={[0.045, 0.14, spotlightFree ? 1.0 : 0.42, 16, 1, true]} />
           <meshBasicMaterial
-            color="#34d399"
+            color={theme.freeGlow}
             transparent
-            opacity={spotlightFree ? 0.40 : 0.22}
+            opacity={spotlightFree ? 0.36 : 0.14}
             side={THREE.DoubleSide}
             depthWrite={false}
           />
         </mesh>
       )}
 
-      {/* Amber Vertical Caution Beam on Low-Util / Hold Pods */}
-      {(spotlightHold || (pod.isLowUtil && !isDimmed)) && (
+      {/* Hold Amber Caution Beam */}
+      {spotlightHold && !isDimmed && (
         <mesh position={[0, 0.72, -0.04]}>
-          <cylinderGeometry args={[0.05, 0.14, spotlightHold ? 1.15 : 0.52, 16, 1, true]} />
-          <meshBasicMaterial
-            color="#fbbf24"
-            transparent
-            opacity={spotlightHold ? 0.36 : 0.18}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-          />
+          <cylinderGeometry args={[0.06, 0.15, 1.15, 16, 1, true]} />
+          <meshBasicMaterial color={theme.holdGlow} transparent opacity={0.3} side={THREE.DoubleSide} depthWrite={false} />
         </mesh>
-      )}
-
-      {/* Hover / Selected Micro-Tooltip directly on Pod */}
-      {(hovered || isSelected) && (
-        <SceneHtml position={[0, 1.14, 0]} center distanceFactor={14} zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
-          <div className="c3d-pod-tooltip">
-            <strong>
-              {pod.prefixLabel}
-              {pod.ownerName ? ` · ${pod.ownerName}` : pod.state === 'free' ? ' · 空闲' : ''}
-            </strong>
-            <span>
-              {pod.state === 'free'
-                ? `可直连申请 · ${Math.round(pod.vramTotalGib)}G 显存`
-                : `显存 ${pod.vramUsedGib.toFixed(0)}/${pod.vramTotalGib.toFixed(0)}G · 算力 ${pod.utilPct.toFixed(0)}%${
-                    pod.isLowUtil ? ' (空转≤5%)' : ''
-                  }`}
-            </span>
-          </div>
-        </SceneHtml>
       )}
     </group>
   );
 }
 
-interface AccelPlatformDeckProps {
-  platform: AccelPlatform3D;
-  theme: ThemeMode;
-  filterMode: FilterMode;
-  selectedNodeId: string | null;
-  selectedPodId: string | null;
-  focusedUserKey: string | null;
-  onSelectPlatform: (platform: AccelPlatform3D) => void;
-  onSelectPod: (platform: AccelPlatform3D, pod: PodSlot3D) => void;
+function TerritoryPad({
+  patch,
+  isDimmed,
+  isFocused,
+  onSelectUser,
+}: {
+  patch: TerritoryPatch3D;
+  isDimmed: boolean;
+  isFocused: boolean;
   onSelectUser: (userKey: string) => void;
-  onHoverUser?: (userKey: string | null) => void;
+}) {
+  const flagTex = useMemo(
+    () => createTerritoryFlagTexture(patch.displayName, patch.cardCount, patch.colorHex, patch.hasHold),
+    [patch.displayName, patch.cardCount, patch.colorHex, patch.hasHold],
+  );
+
+  useEffect(() => {
+    return () => {
+      flagTex.dispose();
+    };
+  }, [flagTex]);
+
+  return (
+    <group>
+      {/* Seamless Faction-Colored Ground Carpet Linking Contiguous Cards Owned by Same Researcher */}
+      <RoundedBox
+        args={[patch.localSize[0], 0.022, patch.localSize[1]]}
+        radius={0.04}
+        smoothness={2}
+        position={[patch.localCenter[0], 0.148, patch.localCenter[1]]}
+        receiveShadow
+      >
+        <meshStandardMaterial
+          color={patch.colorHex}
+          emissive={patch.colorHex}
+          emissiveIntensity={isFocused ? 0.45 : 0.16}
+          transparent
+          opacity={isDimmed ? 0.08 : isFocused ? 0.56 : 0.34}
+          roughness={0.55}
+        />
+      </RoundedBox>
+
+      {/* Miniature Physical Faction Pennant Flag on Corner Pole (zero DOM) */}
+      <group
+        position={patch.flagLocalPos}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectUser(patch.userKey);
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = 'auto';
+        }}
+      >
+        <mesh position={[0, 0.56, 0]}>
+          <cylinderGeometry args={[0.014, 0.018, 1.12, 8]} />
+          <meshStandardMaterial color="#e2e8f0" roughness={0.3} metalness={0.6} />
+        </mesh>
+        <mesh position={[0.42, 0.96, 0]} rotation={[0, -0.35, 0]}>
+          <planeGeometry args={[0.88, 0.29]} />
+          <meshBasicMaterial
+            map={flagTex}
+            transparent
+            opacity={isDimmed ? 0.25 : 0.98}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
 }
 
 export function AccelPlatformDeck({
   platform,
   theme,
+  colorMode,
   filterMode,
   selectedNodeId,
   selectedPodId,
   focusedUserKey,
+  paused,
+  reducedMotion,
   onSelectPlatform,
   onSelectPod,
   onSelectUser,
-  onHoverUser,
-}: AccelPlatformDeckProps) {
+  onHover,
+}: {
+  platform: AccelPlatform3D;
+  theme: CampusThemePalette;
+  colorMode: ColorMode;
+  filterMode: FilterMode;
+  selectedNodeId: string | null;
+  selectedPodId: string | null;
+  focusedUserKey: string | null;
+  paused: boolean;
+  reducedMotion: boolean;
+  onSelectPlatform: (platform: AccelPlatform3D) => void;
+  onSelectPod: (platform: AccelPlatform3D, pod: PodSlot3D) => void;
+  onSelectUser: (userKey: string) => void;
+  onHover: (info: HoverBadgeInfo) => void;
+}) {
   const [w, d] = platform.deckSize;
   const isNodeSelected = selectedNodeId === platform.nodeId;
 
   const userOccupiesPlatform = useMemo(() => {
     if (!focusedUserKey) return true;
-    return platform.pods.some((p) => p.ownerKey === focusedUserKey);
+    return platform.pods.some((p) => normalizeUserKey(p.ownerId) === focusedUserKey);
   }, [platform.pods, focusedUserKey]);
 
   const matchesFilter =
     filterMode === 'all' ||
     (filterMode === 'free' && platform.freeCards > 0) ||
-    (filterMode === 'hold' && (platform.holdCards > 0 || platform.lowUtilCards > 0));
+    (filterMode === 'hold' && platform.holdCards > 0);
 
   const platformDimmed = !userOccupiesPlatform || !matchesFilter;
 
   const railColor = !platform.ok
     ? '#ef4444'
     : platform.freeCards > 0
-      ? '#10b981'
-      : platform.holdCards > 0 || platform.lowUtilCards > 0
-        ? '#f59e0b'
-        : platform.ownerShares.length === 1
-          ? platform.ownerShares[0].colorHex
-          : '#0284c7';
+      ? theme.freeColor
+      : platform.holdCards > 0
+        ? theme.holdColor
+        : theme.serviceColor;
+
+  const tagText = !platform.ok
+    ? '离线'
+    : platform.freeCards > 0
+      ? `空 ${platform.freeCards} 卡`
+      : platform.holdCards > 0
+        ? `打盹 ${platform.holdCards}`
+        : `满载 ${platform.avgUtilPct}%`;
+
+  const plaqueTex = useMemo(
+    () => createNodePlaqueTexture(platform.nodeId, railColor, theme, tagText),
+    [platform.nodeId, railColor, theme, tagText],
+  );
+
+  useEffect(() => {
+    return () => {
+      plaqueTex.dispose();
+    };
+  }, [plaqueTex]);
 
   return (
     <group position={platform.position}>
-      {/* Precision Anodized Aluminum / Obsidian Platform Deck */}
+      {/* Ceramic Campus Platform Deck */}
       <RoundedBox
         args={[w, 0.14, d]}
-        radius={0.05}
+        radius={0.07}
         smoothness={3}
         position={[0, 0.07, 0]}
         receiveShadow
@@ -328,116 +401,91 @@ export function AccelPlatformDeck({
         }}
       >
         <meshStandardMaterial
-          color={theme === 'dark' ? '#161b26' : '#e5e9f0'}
-          roughness={theme === 'dark' ? 0.38 : 0.44}
-          metalness={theme === 'dark' ? 0.55 : 0.25}
+          color={theme.deckTop}
+          roughness={0.55}
+          metalness={0.06}
           transparent={platformDimmed}
-          opacity={platformDimmed ? 0.38 : 1}
+          opacity={platformDimmed ? 0.44 : 1}
         />
       </RoundedBox>
 
-      {/* Swiss-Grid Front Status Rail Strip */}
-      <mesh position={[0, 0.09, d / 2 + 0.006]}>
-        <boxGeometry args={[w - 0.16, 0.048, 0.026]} />
+      {/* Subtle Front Status Rail Strip */}
+      <mesh position={[0, 0.085, d / 2 + 0.008]}>
+        <boxGeometry args={[w - 0.24, 0.045, 0.025]} />
         <meshStandardMaterial
           color={railColor}
           emissive={railColor}
-          emissiveIntensity={platformDimmed ? 0.18 : isNodeSelected ? 1.4 : 0.9}
+          emissiveIntensity={platformDimmed ? 0.12 : isNodeSelected ? 1.4 : 0.72}
         />
       </mesh>
 
+      {/* Seamless Faction Territory Carpets + Corner Pennant Flags */}
+      {colorMode === 'owner' &&
+        platform.territories.map((patch) => {
+          const tFocused = focusedUserKey === patch.userKey;
+          const tDimmed = (focusedUserKey !== null && !tFocused) || (filterMode === 'hold' && !patch.hasHold) || filterMode === 'free';
+          return (
+            <TerritoryPad
+              key={patch.id}
+              patch={patch}
+              isDimmed={tDimmed}
+              isFocused={tFocused}
+              onSelectUser={onSelectUser}
+            />
+          );
+        })}
+
       {/* Discrete GPU / PPU Docking Pods */}
       {platform.pods.map((pod) => {
-        const podMatchesUser = !focusedUserKey || pod.ownerKey === focusedUserKey;
+        const podMatchesUser = !focusedUserKey || normalizeUserKey(pod.ownerId) === focusedUserKey;
         const podMatchesFilter =
           filterMode === 'all' ||
           (filterMode === 'free' && pod.state === 'free') ||
-          (filterMode === 'hold' && pod.isLowUtil);
+          (filterMode === 'hold' && pod.state === 'hold');
         return (
           <GpuPodUnit
             key={pod.id}
             pod={pod}
             theme={theme}
+            colorMode={colorMode}
             filterMode={filterMode}
             isSelected={selectedPodId === pod.id}
             isDimmed={!podMatchesUser || !podMatchesFilter}
+            paused={paused}
+            reducedMotion={reducedMotion}
             onSelectPod={(p) => onSelectPod(platform, p)}
+            onHover={onHover}
           />
         );
       })}
 
-      {/* Quantitative Two-Row Museum-Apron Plaque: Node Capacity + Per-Owner Card/VRAM Breakdown */}
-      <SceneHtml
-        position={[0, 0.16, d / 2 + 0.42]}
-        center
-        distanceFactor={16}
-        zIndexRange={[16, 0]}
+      {/* Physical Museum-Style Tilted Node Plaque (Zero DOM!) */}
+      <group
+        position={[0, 0.25, d / 2 + 0.28]}
+        rotation={[-0.72, 0, 0]}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectPlatform(platform);
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = 'auto';
+        }}
       >
-        <div className={`c3d-platform-card ${isNodeSelected ? 'is-selected' : ''} ${platformDimmed ? 'is-dimmed' : ''}`}>
-          <button
-            type="button"
-            className="c3d-platform-head"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectPlatform(platform);
-            }}
-          >
-            <span className="c3d-plaque-dot" style={{ background: railColor }} />
-            <span className="c3d-plaque-id">{platform.nodeId}</span>
-            <span className="c3d-plaque-spec">{platform.specSummary}</span>
-            {platform.freeCards > 0 ? (
-              <span className="c3d-plaque-tag is-free">空 {platform.freeCards}/{platform.totalCards}卡</span>
-            ) : platform.lowUtilCards > 0 ? (
-              <span className="c3d-plaque-tag is-hold">
-                已用 {fmtCompactGib(platform.usedVramGib)} · {platform.lowUtilCards}空转
-              </span>
-            ) : (
-              <span className="c3d-plaque-tag is-busy">
-                满载 {fmtCompactGib(platform.usedVramGib)}/{fmtCompactGib(platform.totalVramGib)}
-              </span>
-            )}
-          </button>
-
-          {(platform.ownerShares.length > 0 || platform.freeCards > 0) && (
-            <div className="c3d-owner-strip">
-              {platform.ownerShares.map((sh) => (
-                <button
-                  key={sh.userKey}
-                  type="button"
-                  className={`c3d-owner-chip ${focusedUserKey === sh.userKey ? 'is-focused' : ''}`}
-                  onMouseEnter={() => onHoverUser?.(sh.userKey)}
-                  onMouseLeave={() => onHoverUser?.(null)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectUser(sh.userKey);
-                  }}
-                >
-                  <span className="c3d-owner-dot" style={{ background: sh.colorHex }} />
-                  <span className="c3d-owner-name">{sh.displayName}</span>
-                  <span className="c3d-owner-val">
-                    {sh.cards}卡·{fmtCompactGib(sh.vramGib)}
-                  </span>
-                  {sh.lowUtilCards > 0 && <span className="c3d-owner-warn">zZ×{sh.lowUtilCards}</span>}
-                </button>
-              ))}
-              {platform.freeCards > 0 && (
-                <span className="c3d-owner-free">● 可领 {platform.freeCards}卡</span>
-              )}
-            </div>
-          )}
-        </div>
-      </SceneHtml>
+        <mesh castShadow>
+          <boxGeometry args={[2.16, 0.49, 0.05]} />
+          <meshStandardMaterial color={isNodeSelected ? '#facc15' : theme.plaqueBorder} roughness={0.45} />
+        </mesh>
+        <mesh position={[0, 0, 0.029]}>
+          <planeGeometry args={[2.08, 0.45]} />
+          <meshBasicMaterial map={plaqueTex} transparent opacity={platformDimmed ? 0.45 : 1} />
+        </mesh>
+      </group>
     </group>
   );
-}
-
-interface LlmReactorDomeUnitProps {
-  reactor: AccelPlatform3D;
-  theme: ThemeMode;
-  filterMode: FilterMode;
-  isSelected: boolean;
-  isDimmed: boolean;
-  onSelectReactor: (reactor: AccelPlatform3D) => void;
 }
 
 export function LlmReactorDomeUnit({
@@ -446,13 +494,26 @@ export function LlmReactorDomeUnit({
   filterMode,
   isSelected,
   isDimmed,
+  paused,
+  reducedMotion,
   onSelectReactor,
-}: LlmReactorDomeUnitProps) {
+  onHover,
+}: {
+  reactor: AccelPlatform3D;
+  theme: CampusThemePalette;
+  filterMode: FilterMode;
+  isSelected: boolean;
+  isDimmed: boolean;
+  paused: boolean;
+  reducedMotion: boolean;
+  onSelectReactor: (reactor: AccelPlatform3D) => void;
+  onHover: (info: HoverBadgeInfo) => void;
+}) {
   const gltf = useGLTF(GLB_PATHS.llmReactorDome);
-  const dim = isDimmed || (filterMode === 'hold') || (filterMode === 'free' && reactor.freeCards === 0);
+  const dim = isDimmed || filterMode !== 'all';
 
   const { scene, coreNode, outerRing, innerRing } = useMemo(() => {
-    const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: dim ? 0.34 : 1 });
+    const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: dim ? 0.36 : 1 });
     let c: THREE.Object3D | null = null;
     let rOut: THREE.Object3D | null = null;
     let rIn: THREE.Object3D | null = null;
@@ -471,39 +532,55 @@ export function LlmReactorDomeUnit({
 
   const wave1Ref = useRef<THREE.Mesh>(null);
   const wave2Ref = useRef<THREE.Mesh>(null);
+  const tokenRefs = useRef<Array<THREE.Mesh | null>>([]);
 
-  useFrame(({ clock }, delta) => {
+  const plaqueTex = useMemo(
+    () => createNodePlaqueTexture(reactor.serviceSummary, theme.serviceColor, theme, `公共推理 · ${reactor.totalCards}卡`),
+    [reactor.serviceSummary, reactor.totalCards, theme],
+  );
+
+  useEffect(() => {
+    return () => {
+      plaqueTex.dispose();
+    };
+  }, [plaqueTex]);
+
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime();
-    const speedFactor = reactor.serviceCards > 0 ? 0.8 + (reactor.avgUtilPct / 100) * 1.85 : 0.25;
-    if (coreNode) {
-      coreNode.rotation.y += delta * 1.1 * speedFactor;
-      coreNode.rotation.x += delta * 0.55 * speedFactor;
-      coreNode.position.y = 0.96 + Math.sin(t * 2.2) * 0.055;
+    if (!paused && !reducedMotion) {
+      const speedFactor = 0.8 + (reactor.avgUtilPct / 100) * 1.9;
+      if (coreNode) {
+        coreNode.rotation.y += dt * 1.15 * speedFactor;
+        coreNode.rotation.x += dt * 0.55 * speedFactor;
+        coreNode.position.y = 1.00 + Math.sin(t * 2.2) * 0.055;
+      }
+      if (outerRing) {
+        outerRing.rotation.z += dt * 0.85 * speedFactor;
+        outerRing.rotation.y -= dt * 0.45 * speedFactor;
+      }
+      if (innerRing) {
+        innerRing.rotation.x -= dt * 1.3 * speedFactor;
+        innerRing.rotation.y += dt * 0.72 * speedFactor;
+      }
+      [wave1Ref.current, wave2Ref.current].forEach((mesh, idx) => {
+        if (!mesh) return;
+        const phase = (t * 0.52 + idx * 0.5) % 1.0;
+        const s = 0.6 + phase * 1.25;
+        mesh.scale.set(s, s, 1);
+        (mesh.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * (dim ? 0.1 : 0.44);
+      });
+      // Rising token sparks drifting out of the observatory dome
+      tokenRefs.current.forEach((m, idx) => {
+        if (!m) return;
+        const p = (t * 0.48 + idx * 0.25) % 1;
+        const ang = idx * 1.57 + t * 0.8;
+        m.position.set(Math.cos(ang) * (0.25 + p * 0.3), 1.35 + p * 1.05, Math.sin(ang) * (0.25 + p * 0.3));
+        m.scale.setScalar((1 - p) * 0.065 + 0.02);
+        (m.material as THREE.MeshBasicMaterial).opacity = (1 - p) * (dim ? 0.12 : 0.85);
+      });
     }
-    if (outerRing) {
-      outerRing.rotation.z += delta * 0.85 * speedFactor;
-      outerRing.rotation.y -= delta * 0.45 * speedFactor;
-    }
-    if (innerRing) {
-      innerRing.rotation.x -= delta * 1.25 * speedFactor;
-      innerRing.rotation.y += delta * 0.75 * speedFactor;
-    }
-    [wave1Ref.current, wave2Ref.current].forEach((mesh, idx) => {
-      if (!mesh) return;
-      const phase = (t * 0.55 + idx * 0.5) % 1.0;
-      const s = 0.5 + phase * 1.35;
-      mesh.scale.set(s, s, 1);
-      const mat = mesh.material as THREE.MeshBasicMaterial;
-      mat.opacity = reactor.serviceCards > 0 ? (1 - phase) * (dim ? 0.10 : 0.48) : 0.0;
-    });
   });
-
-  const statusTagText =
-    reactor.serviceCards > 0 && reactor.freeCards > 0
-      ? `公共服务 ${reactor.serviceCards}卡 · 空闲 ${reactor.freeCards}卡`
-      : reactor.serviceCards > 0
-        ? `公共推理 ${reactor.serviceCards}/${reactor.totalCards}卡 · ${fmtCompactGib(reactor.usedVramGib)} · 算力${reactor.avgUtilPct}%`
-        : `预留空闲 ${reactor.totalCards}卡`;
 
   return (
     <group
@@ -515,85 +592,69 @@ export function LlmReactorDomeUnit({
       onPointerOver={(e) => {
         e.stopPropagation();
         document.body.style.cursor = 'pointer';
+        onHover({
+          title: reactor.nodeId,
+          detail: `${reactor.serviceSummary} · 常驻 ${reactor.totalCards} 卡 · 平均算力 ${reactor.avgUtilPct}%`,
+          accent: theme.serviceColor,
+        });
       }}
       onPointerOut={() => {
         document.body.style.cursor = 'auto';
+        onHover(null);
       }}
     >
       <primitive object={scene} />
 
-      {/* Radial Per-GPU Status Pillars inside the Glass Dome (shows exact 8-card service/free/VRAM state) */}
-      {reactor.pods.map((pod, idx) => {
-        const count = Math.max(1, reactor.pods.length);
-        const angle = (idx / count) * Math.PI * 2;
-        const radius = 0.76;
-        const px = Math.cos(angle) * radius;
-        const pz = Math.sin(angle) * radius;
-        const colH = pod.state === 'free' ? 0.08 : 0.12 + pod.vramRatio * 0.34;
-        const segColor =
-          pod.state === 'free' ? '#10b981' : pod.state === 'service' ? '#38bdf8' : '#64748b';
-        return (
-          <mesh key={pod.id} position={[px, 0.24 + colH / 2, pz]}>
-            <cylinderGeometry args={[0.068, 0.068, colH, 12]} />
-            <meshStandardMaterial
-              color={segColor}
-              emissive={segColor}
-              emissiveIntensity={dim ? 0.18 : 1.1}
-              transparent={dim}
-              opacity={dim ? 0.32 : 0.92}
-            />
-          </mesh>
-        );
-      })}
-
-      {/* Translucent Sky-Cobalt Glass Dome Encasing the Public LLM Reactor */}
-      <mesh position={[0, 0.26, 0]}>
-        <sphereGeometry args={[1.06, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
+      {/* Translucent Observatory Glass Dome */}
+      <mesh position={[0, 0.27, 0]}>
+        <sphereGeometry args={[1.04, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
         <meshPhysicalMaterial
-          color={theme === 'dark' ? '#38bdf8' : '#7dd3fc'}
-          emissive="#0284c7"
-          emissiveIntensity={dim ? 0.08 : theme === 'dark' ? 0.28 : 0.16}
+          color={theme.mode === 'dark' ? '#38bdf8' : '#e0f2fe'}
+          emissive={theme.serviceColor}
+          emissiveIntensity={dim ? 0.04 : theme.mode === 'dark' ? 0.26 : 0.08}
           transparent
-          opacity={dim ? 0.12 : theme === 'dark' ? 0.26 : 0.30}
+          opacity={dim ? 0.12 : theme.mode === 'dark' ? 0.28 : 0.34}
           roughness={0.08}
-          metalness={0.08}
           clearcoat={1}
           side={THREE.DoubleSide}
           depthWrite={false}
         />
       </mesh>
 
-      {/* Shared Inference Broadcast Pulse Rings */}
-      <mesh ref={wave1Ref} position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      {/* Expanding API Inference Pulse Rings */}
+      <mesh ref={wave1Ref} position={[0, 0.042, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.92, 1.02, 36]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.4} side={THREE.DoubleSide} />
+        <meshBasicMaterial color={theme.serviceGlow} transparent opacity={0.4} side={THREE.DoubleSide} />
       </mesh>
-      <mesh ref={wave2Ref} position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh ref={wave2Ref} position={[0, 0.042, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.92, 1.02, 36]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.4} side={THREE.DoubleSide} />
+        <meshBasicMaterial color={theme.serviceGlow} transparent opacity={0.4} side={THREE.DoubleSide} />
       </mesh>
 
-      {/* Public LLM Service Dome Plaque (100% live dynamic serviceSummary from PR #36 / #318) */}
-      <SceneHtml position={[0, 1.66, 0]} center distanceFactor={16} zIndexRange={[16, 0]}>
-        <button
-          type="button"
-          className={`c3d-platform-card is-reactor ${isSelected ? 'is-selected' : ''} ${dim ? 'is-dimmed' : ''}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelectReactor(reactor);
+      {/* Floating Token Particles */}
+      {[0, 1, 2, 3].map((idx) => (
+        <mesh
+          key={idx}
+          ref={(el) => {
+            tokenRefs.current[idx] = el;
           }}
         >
-          <div className="c3d-reactor-top">
-            <span
-              className="c3d-plaque-dot"
-              style={{ background: reactor.serviceCards > 0 ? '#38bdf8' : '#94a3b8' }}
-            />
-            <span className="c3d-plaque-id">{reactor.nodeId}</span>
-            <span className="c3d-plaque-tag is-service">{statusTagText}</span>
-          </div>
-          <div className="c3d-reactor-svc">{reactor.serviceSummary}</div>
-        </button>
-      </SceneHtml>
+          <octahedronGeometry args={[1, 0]} />
+          <meshBasicMaterial color={theme.serviceGlow} transparent opacity={0.7} depthWrite={false} />
+        </mesh>
+      ))}
+
+      {/* Physical Tilted Plaque */}
+      <group position={[0, 0.28, 1.56]} rotation={[-0.72, 0, 0]}>
+        <mesh castShadow>
+          <boxGeometry args={[2.32, 0.52, 0.05]} />
+          <meshStandardMaterial color={isSelected ? '#facc15' : theme.plaqueBorder} roughness={0.45} />
+        </mesh>
+        <mesh position={[0, 0, 0.029]}>
+          <planeGeometry args={[2.24, 0.48]} />
+          <meshBasicMaterial map={plaqueTex} transparent opacity={dim ? 0.45 : 1} />
+        </mesh>
+      </group>
     </group>
   );
 }

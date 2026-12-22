@@ -1,21 +1,25 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { ContactShadows, OrbitControls, RoundedBox } from '@react-three/drei';
+import { useEffect, useRef } from 'react';
+import { ContactShadows, OrbitControls } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { CampusBase } from '../scene/CampusBase';
+import { CampusLogisticsLoop, type FollowedShuttlePose } from '../scene/CampusLogisticsLoop';
+import type { CampusThemePalette } from '../scene/themePalette';
 import type {
   AccelPlatform3D,
+  ColorMode,
   CommonsSceneGraph,
   CpuNode3D,
   FilterMode,
+  HoverBadgeInfo,
   PodSlot3D,
   StorageUnit3D,
-  ThemeMode,
   UserConstellationProfile,
 } from '../types';
 import { AccelPlatformDeck, LlmReactorDomeUnit } from './AccelBayStage';
-import { CpuBladeGroupPlaque, CpuNodeUnit, SlurmWaitingLounge } from './CpuWingStage';
+import { CpuNodeUnit, SlurmWaitingLounge } from './CpuWingStage';
 import { ResearcherAvatar } from './ResearcherAvatar';
 import { StorageVaultWall, XunxunCorridorPatrol } from './StorageVaultWall';
 import { UserConstellationArcs } from './UserConstellationArcs';
@@ -23,7 +27,11 @@ import { preloadAllCommonsGlbs } from './glbRegistry';
 
 preloadAllCommonsGlbs();
 
-function StudioEnvironment({ theme }: { theme: ThemeMode }) {
+export const DEFAULT_CAMPUS_CAM_POS: [number, number, number] = [15.4, 16.0, 18.2];
+export const DEFAULT_CAMPUS_CAM_TARGET: [number, number, number] = [-0.15, 0.72, -0.1];
+export const DEFAULT_CAMPUS_CAM_ZOOM = 40;
+
+function CampusEnvironment({ theme }: { theme: CampusThemePalette }) {
   const { gl, scene } = useThree();
 
   useEffect(() => {
@@ -31,256 +39,336 @@ function StudioEnvironment({ theme }: { theme: ThemeMode }) {
     const envScene = new RoomEnvironment();
     const envRT = pmrem.fromScene(envScene, 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = theme === 'dark' ? 0.55 : 0.72;
+    envScene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material?.dispose();
+      }
+    });
+    pmrem.dispose();
     return () => {
-      scene.environment = null;
+      if (scene.environment === envRT.texture) scene.environment = null;
       envRT.dispose();
-      envScene.dispose();
-      pmrem.dispose();
     };
-  }, [gl, scene, theme]);
+  }, [gl, scene]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    if ('environmentIntensity' in scene) {
+      scene.environmentIntensity = THREE.MathUtils.damp(
+        scene.environmentIntensity ?? theme.envIntensity,
+        theme.envIntensity,
+        5,
+        dt,
+      );
+    }
+  });
 
   return null;
 }
 
-function AtmosphericMotes({ theme }: { theme: ThemeMode }) {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-  const count = 36;
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const seeds = useMemo(
-    () =>
-      Array.from({ length: count }, (_, i) => ({
-        x: ((i * 7.3) % 22) - 11,
-        y: 0.7 + ((i * 1.9) % 3.4),
-        z: ((i * 5.1) % 13) - 6.5,
-        speed: 0.25 + (i % 5) * 0.08,
-        phase: i * 0.7,
-      })),
-    [],
-  );
+function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
+  const { scene } = useThree();
+  const bgTarget = useRef(new THREE.Color(theme.bg));
 
-  useFrame(({ clock }) => {
-    if (!meshRef.current) return;
-    const t = clock.getElapsedTime();
-    seeds.forEach((s, idx) => {
-      dummy.position.set(
-        s.x + Math.sin(t * s.speed + s.phase) * 0.35,
-        s.y + Math.cos(t * s.speed * 1.2 + s.phase) * 0.22,
-        s.z + Math.sin(t * s.speed * 0.8 + s.phase) * 0.28,
-      );
-      const scale = 0.022 + Math.sin(t * 1.6 + s.phase) * 0.008;
-      dummy.scale.setScalar(Math.max(0.01, scale));
-      dummy.updateMatrix();
-      meshRef.current!.setMatrixAt(idx, dummy.matrix);
-    });
-    meshRef.current.instanceMatrix.needsUpdate = true;
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    bgTarget.current.set(theme.bg);
+    if (scene.background instanceof THREE.Color) {
+      scene.background.lerp(bgTarget.current, Math.min(1, dt * 6));
+    } else {
+      scene.background = bgTarget.current.clone();
+    }
   });
 
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, count]}>
-      <sphereGeometry args={[1, 8, 6]} />
-      <meshBasicMaterial
-        color={theme === 'dark' ? '#7dd3fc' : '#0284c7'}
-        transparent
-        opacity={theme === 'dark' ? 0.38 : 0.22}
+    <>
+      <ambientLight color={theme.ambientColor} intensity={theme.ambientIntensity} />
+      <hemisphereLight args={[theme.hemiSky, theme.hemiGround, theme.hemiIntensity]} />
+      <directionalLight
+        position={[14, 22, 13]}
+        intensity={theme.keyIntensity}
+        color={theme.keyColor}
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-15}
+        shadow-camera-right={15}
+        shadow-camera-top={13}
+        shadow-camera-bottom={-13}
+        shadow-bias={-0.0004}
       />
-    </instancedMesh>
+      <directionalLight position={[-13, 11, -10]} intensity={theme.rimIntensity} color={theme.rimColor} />
+      <directionalLight position={[-8, 10, 15]} intensity={theme.fillIntensity} color={theme.fillColor} />
+    </>
   );
 }
 
 export interface CameraPresetTarget {
   pos: [number, number, number];
   lookAt: [number, number, number];
+  zoomMul?: number;
   nonce: number;
 }
 
-interface CommonsSceneProps {
-  graph: CommonsSceneGraph;
-  theme: ThemeMode;
-  filterMode: FilterMode;
-  selectedNodeId: string | null;
-  selectedPodId: string | null;
-  selectedStorageId: string | null;
-  focusedUser: UserConstellationProfile | null;
+function CameraController({
+  cameraTarget,
+  followedShuttleId,
+  followedPoseRef,
+  reducedMotion,
+  paused,
+  onBreakFollow,
+}: {
   cameraTarget: CameraPresetTarget | null;
-  onSelectPlatform: (p: AccelPlatform3D) => void;
-  onSelectPod: (p: AccelPlatform3D, pod: PodSlot3D) => void;
-  onSelectCpuNode: (n: CpuNode3D) => void;
-  onSelectStorage: (u: StorageUnit3D) => void;
-  onSelectUser: (userKey: string) => void;
-  onHoverUser?: (userKey: string | null) => void;
-  onClearSelection: () => void;
+  followedShuttleId: string | null;
+  followedPoseRef: React.MutableRefObject<FollowedShuttlePose>;
+  reducedMotion: boolean;
+  paused: boolean;
+  onBreakFollow: () => void;
+}) {
+  const { camera, size, pointer } = useThree();
+  const controlsRef = useRef<OrbitControlsImpl>(null);
+  const desiredPos = useRef(new THREE.Vector3(...DEFAULT_CAMPUS_CAM_POS));
+  const desiredTarget = useRef(new THREE.Vector3(...DEFAULT_CAMPUS_CAM_TARGET));
+  const desiredZoom = useRef(DEFAULT_CAMPUS_CAM_ZOOM);
+  const flyingRef = useRef(false);
+  const userOrbitingRef = useRef(false);
+  const parallaxRef = useRef(new THREE.Vector2(0, 0));
+  const lastSizeRef = useRef('');
+
+  const responsiveBaseZoom =
+    size.width < 640
+      ? Math.max(16, Math.min(size.width / 22, size.height / 25))
+      : Math.min(48, Math.max(26, Math.min(size.width / 28.5, size.height / 16.8)));
+
+  useEffect(() => {
+    const key = `${size.width}x${size.height}`;
+    if (key !== lastSizeRef.current && !cameraTarget && !followedShuttleId) {
+      lastSizeRef.current = key;
+      desiredZoom.current = responsiveBaseZoom;
+      const ortho = camera as THREE.OrthographicCamera;
+      if ('zoom' in ortho) {
+        ortho.zoom = responsiveBaseZoom;
+        ortho.updateProjectionMatrix();
+      }
+    }
+  }, [size.width, size.height, responsiveBaseZoom, camera, cameraTarget, followedShuttleId]);
+
+  useEffect(() => {
+    if (!cameraTarget) return;
+    desiredPos.current.set(...cameraTarget.pos);
+    desiredTarget.current.set(...cameraTarget.lookAt);
+    desiredZoom.current = responsiveBaseZoom * (cameraTarget.zoomMul ?? 1);
+    flyingRef.current = true;
+    userOrbitingRef.current = false;
+  }, [cameraTarget, responsiveBaseZoom]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const ortho = camera as THREE.OrthographicCamera;
+
+    // Mode A: Follow a moving maglev data shuttle
+    if (followedShuttleId && followedPoseRef.current.active) {
+      const p = followedPoseRef.current;
+      desiredTarget.current.set(p.x, p.y, p.z);
+      desiredPos.current.set(p.x + 8.5, 9.8, p.z + 9.4);
+      desiredZoom.current = responsiveBaseZoom * 1.9;
+
+      camera.position.lerp(desiredPos.current, 1 - Math.exp(-dt * 4.2));
+      if (controlsRef.current) {
+        controlsRef.current.target.lerp(desiredTarget.current, 1 - Math.exp(-dt * 5.0));
+        controlsRef.current.update();
+      }
+      if ('zoom' in ortho) {
+        ortho.zoom = THREE.MathUtils.damp(ortho.zoom, desiredZoom.current, 4.5, dt);
+        ortho.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    // Mode B: Smooth fly to focus / reset
+    if (flyingRef.current) {
+      camera.position.lerp(desiredPos.current, 1 - Math.exp(-dt * 5.0));
+      if (controlsRef.current) {
+        controlsRef.current.target.lerp(desiredTarget.current, 1 - Math.exp(-dt * 5.0));
+        controlsRef.current.update();
+      }
+      if ('zoom' in ortho) {
+        ortho.zoom = THREE.MathUtils.damp(ortho.zoom, desiredZoom.current, 5.0, dt);
+        ortho.updateProjectionMatrix();
+      }
+      if (
+        camera.position.distanceTo(desiredPos.current) < 0.06 &&
+        Math.abs((ortho.zoom ?? 0) - desiredZoom.current) < 0.25
+      ) {
+        flyingRef.current = false;
+      }
+      return;
+    }
+
+    // Mode C: Subtle handheld toybox parallax when idle in panorama
+    if (!userOrbitingRef.current && !reducedMotion && !paused && controlsRef.current) {
+      const nx = THREE.MathUtils.damp(parallaxRef.current.x, pointer.x * 0.28, 3.8, dt);
+      const ny = THREE.MathUtils.damp(parallaxRef.current.y, pointer.y * 0.18, 3.8, dt);
+      const dx = nx - parallaxRef.current.x;
+      const dy = ny - parallaxRef.current.y;
+      parallaxRef.current.set(nx, ny);
+      if (Math.abs(dx) > 1e-5 || Math.abs(dy) > 1e-5) {
+        camera.position.x += dx;
+        camera.position.y += dy * 0.6;
+        camera.position.z -= dx * 0.4;
+        controlsRef.current.update();
+      }
+    }
+  });
+
+  return (
+    <OrbitControls
+      ref={controlsRef}
+      makeDefault
+      target={DEFAULT_CAMPUS_CAM_TARGET}
+      enableDamping
+      dampingFactor={0.08}
+      minZoom={18}
+      maxZoom={140}
+      minPolarAngle={0.38}
+      maxPolarAngle={1.18}
+      minAzimuthAngle={-0.38}
+      maxAzimuthAngle={1.48}
+      onStart={() => {
+        flyingRef.current = false;
+        userOrbitingRef.current = true;
+        if (followedShuttleId) onBreakFollow();
+      }}
+    />
+  );
 }
 
 export function CommonsScene({
   graph,
   theme,
+  colorMode,
   filterMode,
   selectedNodeId,
   selectedPodId,
   selectedStorageId,
   focusedUser,
   cameraTarget,
+  followedShuttleId,
+  paused,
+  reducedMotion,
   onSelectPlatform,
   onSelectPod,
   onSelectCpuNode,
   onSelectStorage,
   onSelectUser,
-  onHoverUser,
+  onToggleFollowShuttle,
+  onHover,
   onClearSelection,
-}: CommonsSceneProps) {
-  const controlsRef = useRef<OrbitControlsImpl>(null);
-  const animGoalRef = useRef<{ pos: THREE.Vector3; look: THREE.Vector3; framesLeft: number } | null>(null);
-
-  useEffect(() => {
-    if (!cameraTarget) return;
-    animGoalRef.current = {
-      pos: new THREE.Vector3(...cameraTarget.pos),
-      look: new THREE.Vector3(...cameraTarget.lookAt),
-      framesLeft: 42,
-    };
-  }, [cameraTarget]);
-
-  useFrame(({ camera }) => {
-    const goal = animGoalRef.current;
-    if (!goal || !controlsRef.current) return;
-    camera.position.lerp(goal.pos, 0.14);
-    controlsRef.current.target.lerp(goal.look, 0.16);
-    controlsRef.current.update();
-    goal.framesLeft -= 1;
-    if (goal.framesLeft <= 0 || camera.position.distanceTo(goal.pos) < 0.06) {
-      animGoalRef.current = null;
-    }
+}: {
+  graph: CommonsSceneGraph;
+  theme: CampusThemePalette;
+  colorMode: ColorMode;
+  filterMode: FilterMode;
+  selectedNodeId: string | null;
+  selectedPodId: string | null;
+  selectedStorageId: string | null;
+  focusedUser: UserConstellationProfile | null;
+  cameraTarget: CameraPresetTarget | null;
+  followedShuttleId: string | null;
+  paused: boolean;
+  reducedMotion: boolean;
+  onSelectPlatform: (p: AccelPlatform3D) => void;
+  onSelectPod: (p: AccelPlatform3D, pod: PodSlot3D) => void;
+  onSelectCpuNode: (n: CpuNode3D) => void;
+  onSelectStorage: (u: StorageUnit3D) => void;
+  onSelectUser: (userKey: string) => void;
+  onToggleFollowShuttle: (id: string | null) => void;
+  onHover: (info: HoverBadgeInfo) => void;
+  onClearSelection: () => void;
+}) {
+  const followedPoseRef = useRef<FollowedShuttlePose>({
+    active: false,
+    x: 0,
+    y: 0.25,
+    z: 0,
+    angle: 0,
   });
 
   const activeFlowRatio =
     graph.summary.dispatchCardsTotal > 0
       ? Math.max(
-          0.15,
+          0.18,
           (graph.summary.dispatchCardsTotal - graph.summary.dispatchCardsFree) /
             graph.summary.dispatchCardsTotal,
         )
       : 0.4;
 
+  const isDark = theme.mode === 'dark';
+
   return (
     <>
-      <color attach="background" args={[theme === 'dark' ? '#0b0e14' : '#f1f4f9']} />
-      <fog attach="fog" args={[theme === 'dark' ? '#0b0e14' : '#f1f4f9', 26, 48]} />
-      <StudioEnvironment theme={theme} />
-
-      <ambientLight intensity={theme === 'dark' ? 0.48 : 0.78} />
-      <directionalLight
-        position={[11, 18, 13]}
-        intensity={theme === 'dark' ? 1.35 : 1.65}
-        color={theme === 'dark' ? '#e0f2fe' : '#ffffff'}
-        castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
-        shadow-camera-left={-15}
-        shadow-camera-right={15}
-        shadow-camera-top={12}
-        shadow-camera-bottom={-12}
-        shadow-bias={-0.0003}
-      />
-      <directionalLight
-        position={[-12, 10, -8]}
-        intensity={theme === 'dark' ? 0.55 : 0.45}
-        color={theme === 'dark' ? '#38bdf8' : '#bae6fd'}
+      <color attach="background" args={[theme.bg]} />
+      <CampusEnvironment theme={theme} />
+      <CampusLightingRig theme={theme} />
+      <CameraController
+        cameraTarget={cameraTarget}
+        followedShuttleId={followedShuttleId}
+        followedPoseRef={followedPoseRef}
+        reducedMotion={reducedMotion}
+        paused={paused}
+        onBreakFollow={() => onToggleFollowShuttle(null)}
       />
 
-      <OrbitControls
-        ref={controlsRef}
-        makeDefault
-        target={[0.1, 0.5, 0.55]}
-        enableDamping
-        dampingFactor={0.08}
-        minDistance={6.5}
-        maxDistance={30}
-        minPolarAngle={0.28}
-        maxPolarAngle={Math.PI * 0.46}
+      <CampusBase theme={theme} onClearSelection={onClearSelection} />
+
+      <CampusLogisticsLoop
+        routes={graph.logisticsRoutes}
+        theme={theme}
+        focusedUserKey={focusedUser?.userKey || null}
+        avgClusterUtilPct={graph.summary.avgClusterUtilPct}
+        followedShuttleId={followedShuttleId}
+        followedPoseRef={followedPoseRef}
+        paused={paused}
+        reducedMotion={reducedMotion}
+        onToggleFollowShuttle={(id) => onToggleFollowShuttle(followedShuttleId === id ? null : id)}
+        onHover={onHover}
       />
 
-      {/* Precision Architectural Diorama Base Plinth */}
-      <group
-        onClick={(e) => {
-          e.stopPropagation();
-          onClearSelection();
-        }}
-      >
-        <RoundedBox
-          args={[26.2, 0.36, 16.4]}
-          radius={0.10}
-          smoothness={4}
-          position={[0.1, -0.18, 0.0]}
-          receiveShadow
-        >
-          <meshStandardMaterial
-            color={theme === 'dark' ? '#11151e' : '#f8fafc'}
-            roughness={theme === 'dark' ? 0.52 : 0.60}
-            metalness={theme === 'dark' ? 0.30 : 0.08}
-          />
-        </RoundedBox>
-
-        {/* Outer Titanium / Obsidian Bezel Frame */}
-        <RoundedBox
-          args={[26.6, 0.30, 16.8]}
-          radius={0.12}
-          smoothness={4}
-          position={[0.1, -0.23, 0.0]}
-        >
-          <meshStandardMaterial
-            color={theme === 'dark' ? '#1e2534' : '#cbd5e1'}
-            roughness={0.42}
-            metalness={0.5}
-          />
-        </RoundedBox>
-
-        {/* Subtle Swiss Architectural Floor Grid */}
-        <gridHelper
-          args={[
-            25,
-            25,
-            theme === 'dark' ? '#1e293b' : '#cbd5e1',
-            theme === 'dark' ? '#161e2c' : '#e2e8f0',
-          ]}
-          position={[0.1, 0.004, 0.0]}
-        />
-      </group>
-
-      {/* Zone A: Rear Shared Storage Silos, Cold Archive Vaults & Ledger Owl Guardian */}
+      {/* Zone A: Rear Raised Data Harbor Terrace */}
       <StorageVaultWall
         units={graph.storageUnits}
         theme={theme}
         filterMode={filterMode}
         selectedStorageId={selectedStorageId}
         focusedUserKey={focusedUser?.userKey || null}
+        paused={paused}
+        reducedMotion={reducedMotion}
         onSelectStorage={onSelectStorage}
+        onHover={onHover}
       />
 
-      {/* Central Optical Corridor Mascot: Xunxun Rabbit Bounding Patrol */}
-      <XunxunCorridorPatrol activeFlow={activeFlowRatio} />
+      <XunxunCorridorPatrol
+        activeFlow={activeFlowRatio}
+        paused={paused}
+        reducedMotion={reducedMotion}
+        onHover={onHover}
+      />
 
-      {/* Zone B: Left Wing Slurm CPU & BigMem Liquid-Cooled Monoliths + Blade Row Summaries + Waiting Lounge */}
-      {graph.cpuNodes.map((node, idx) => (
+      {/* Zone B: Left Wing BigMem Glass Research Towers & Blade Racks */}
+      {graph.cpuNodes.map((node) => (
         <CpuNodeUnit
           key={node.nodeId}
           node={node}
-          index={idx}
           theme={theme}
+          colorMode={colorMode}
           filterMode={filterMode}
           isSelected={selectedNodeId === node.nodeId}
           focusedUserKey={focusedUser?.userKey || null}
+          paused={paused}
+          reducedMotion={reducedMotion}
           onSelectCpuNode={onSelectCpuNode}
-        />
-      ))}
-
-      {graph.cpuBladeGroups.map((grp) => (
-        <CpuBladeGroupPlaque
-          key={grp.id}
-          group={grp}
-          filterMode={filterMode}
-          focusedUserKey={focusedUser?.userKey || null}
-          onSelectUser={onSelectUser}
+          onHover={onHover}
         />
       ))}
 
@@ -290,26 +378,31 @@ export function CommonsScene({
         pendingJobs={graph.summary.pendingJobs}
         freeTargets={graph.freeDispatchTargets}
         theme={theme}
+        paused={paused}
+        reducedMotion={reducedMotion}
       />
 
-      {/* Zone C: Center-Right Interactive GPU / PPU Accelerator Docking Bays */}
+      {/* Zone C: Center AI Accelerator Bays */}
       {graph.accelPlatforms.map((platform) => (
         <AccelPlatformDeck
           key={platform.nodeId}
           platform={platform}
           theme={theme}
+          colorMode={colorMode}
           filterMode={filterMode}
           selectedNodeId={selectedNodeId}
           selectedPodId={selectedPodId}
           focusedUserKey={focusedUser?.userKey || null}
+          paused={paused}
+          reducedMotion={reducedMotion}
           onSelectPlatform={onSelectPlatform}
           onSelectPod={onSelectPod}
           onSelectUser={onSelectUser}
-          onHoverUser={onHoverUser}
+          onHover={onHover}
         />
       ))}
 
-      {/* Zone D: Far-Right Public LLM Inference Service Glass Dome Reactors */}
+      {/* Zone D: Far-Right Observatory LLM Dome */}
       {graph.llmReactors.map((reactor) => (
         <LlmReactorDomeUnit
           key={reactor.nodeId}
@@ -318,31 +411,36 @@ export function CommonsScene({
           filterMode={filterMode}
           isSelected={selectedNodeId === reactor.nodeId}
           isDimmed={focusedUser !== null}
+          paused={paused}
+          reducedMotion={reducedMotion}
           onSelectReactor={onSelectPlatform}
+          onHover={onHover}
         />
       ))}
 
-      {/* Articulated Researchers with Always-On Quantitative Work Badges */}
+      {/* Expressive Patrolling & Dozing Researchers */}
       {graph.avatars.map((av) => (
         <ResearcherAvatar
           key={av.id}
           avatar={av}
           focusedUserKey={focusedUser?.userKey || null}
           filterMode={filterMode}
+          isDark={isDark}
+          paused={paused}
+          reducedMotion={reducedMotion}
           onSelectUser={onSelectUser}
+          onHover={onHover}
         />
       ))}
 
-      {/* Cross-Node User Resource Constellation Arcs */}
-      <UserConstellationArcs profile={focusedUser} />
+      <UserConstellationArcs profile={focusedUser} paused={paused} reducedMotion={reducedMotion} />
 
-      <AtmosphericMotes theme={theme} />
       <ContactShadows
-        position={[0, 0.002, 0]}
-        opacity={theme === 'dark' ? 0.45 : 0.24}
+        position={[0, -0.02, 0]}
+        opacity={theme.shadowOpacity}
         scale={28}
-        blur={1.8}
-        far={5}
+        blur={2.0}
+        far={7}
       />
     </>
   );

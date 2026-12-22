@@ -1,21 +1,30 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
-import { Compass, RotateCcw, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
+import { Pause, Play, RotateCcw, Sparkles, Video, Volume2, VolumeX } from 'lucide-react';
+import * as THREE from 'three';
 import { soundFx } from './audio/soundFx';
-import { CommonsScene, type CameraPresetTarget } from './components/CommonsScene';
+import {
+  CommonsScene,
+  DEFAULT_CAMPUS_CAM_POS,
+  DEFAULT_CAMPUS_CAM_TARGET,
+  DEFAULT_CAMPUS_CAM_ZOOM,
+  type CameraPresetTarget,
+} from './components/CommonsScene';
 import { InspectorDrawer, type InspectorSelection } from './components/InspectorDrawer';
-import { buildCommonsSceneGraph, fmtCompactGib, fmtStorageGib, normalizeUserKey } from './data/adapter';
+import { buildCommonsSceneGraph, fmtStorageGib, normalizeUserKey } from './data/adapter';
 import { DEMO_COMPUTE_ENVELOPE, DEMO_PORTAL_CFG } from './data/demoSnapshot';
+import { getCampusTheme } from './scene/themePalette';
 import type {
   AccelPlatform3D,
+  ColorMode,
   ComputeLiveEnvelope,
   ComputePortalCfg,
   CpuNode3D,
   FilterMode,
+  HoverBadgeInfo,
   PodSlot3D,
   StorageUnit3D,
   ThemeMode,
-  UserConstellationProfile,
 } from './types';
 
 interface ParentSyncPayload {
@@ -55,9 +64,7 @@ function readInitialBootState(): {
   let parentBoot: ParentSyncPayload | undefined;
   if (!forceDemo) {
     try {
-      if (window.__OPL_COMPUTE_3D_BOOT__) {
-        parentBoot = window.__OPL_COMPUTE_3D_BOOT__;
-      } else if (window.parent && window.parent !== window && window.parent.__OPL_COMPUTE_3D_BOOT__) {
+      if (window.parent && window.parent !== window && window.parent.__OPL_COMPUTE_3D_BOOT__) {
         parentBoot = window.parent.__OPL_COMPUTE_3D_BOOT__;
       }
     } catch {
@@ -105,68 +112,49 @@ function readInitialBootState(): {
   };
 }
 
-const CAMERA_PRESETS: Record<
-  'overview' | 'accel' | 'hold' | 'cpu' | 'storage' | 'llm',
-  { label: string; pos: [number, number, number]; lookAt: [number, number, number] }
-> = {
-  overview: { label: '全景大厅', pos: [0.1, 15.2, 20.4], lookAt: [0.0, 0.50, 0.45] },
-  accel: { label: 'AI 加速舱', pos: [2.3, 8.2, 11.8], lookAt: [2.05, 0.65, 1.35] },
-  hold: { label: '低算力巡检', pos: [2.0, 6.2, 10.2], lookAt: [2.0, 0.65, 1.5] },
-  cpu: { label: 'CPU 与大内存', pos: [-8.2, 8.6, 11.2], lookAt: [-7.5, 0.75, 1.4] },
-  storage: { label: '存储与冷归档', pos: [-0.4, 7.2, 4.4], lookAt: [-0.2, 0.95, -5.4] },
-  llm: { label: '大模型穹顶', pos: [11.4, 6.2, 8.6], lookAt: [9.05, 0.85, 0.85] },
-};
-
-function formatUserPrimaryMetric(u: UserConstellationProfile): string {
-  const totalCards = u.activeCards + u.holdCards;
-  if (totalCards > 0) {
-    return `${totalCards}卡 · ${fmtCompactGib(u.totalVramGib)}`;
-  }
-  return `${Math.round(u.cpuCores)}核 · ${fmtCompactGib(u.memGib)}`;
-}
-
-function formatUserSecondaryMetric(u: UserConstellationProfile): string {
-  const totalCards = u.activeCards + u.holdCards;
-  const parts: string[] = [];
-  if (totalCards > 0) {
-    if (u.cpuCores >= 16) parts.push(`${Math.round(u.cpuCores)}核`);
-    else if (u.memGib >= 64) parts.push(`${fmtCompactGib(u.memGib)}内存`);
-    if (u.storageGib >= 512) parts.push(`${fmtCompactGib(u.storageGib)}盘`);
-  } else {
-    if (u.hostCount > 0) parts.push(`${u.hostCount}节点`);
-    if (u.storageGib >= 512) parts.push(`${fmtCompactGib(u.storageGib)}盘`);
-  }
-  return parts.join(' · ');
-}
-
 export function App() {
   const initial = useMemo(() => readInitialBootState(), []);
   const [envelope, setEnvelope] = useState<ComputeLiveEnvelope>(initial.envelope);
   const [cfg, setCfg] = useState<ComputePortalCfg>(initial.cfg);
   const [viewerUsername, setViewerUsername] = useState<string>(initial.viewerUsername);
-  const [theme, setTheme] = useState<ThemeMode>(initial.theme);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(initial.theme);
+  const [colorMode, setColorMode] = useState<ColorMode>('owner');
   const [filterMode, setFilterMode] = useState<FilterMode>(initial.filterMode);
   const [locatableIds, setLocatableIds] = useState<Set<string>>(initial.locatableIds);
   const [isDemo, setIsDemo] = useState<boolean>(initial.isDemo);
 
-  const [pinnedUserKey, setPinnedUserKey] = useState<string | null>(initial.initialFocusUser);
+  const [focusedUserKey, setFocusedUserKey] = useState<string | null>(initial.initialFocusUser);
   const [hoveredUserKey, setHoveredUserKey] = useState<string | null>(null);
   const [selection, setSelection] = useState<InspectorSelection>(null);
-  const [activePreset, setActivePreset] = useState<keyof typeof CAMERA_PRESETS>('overview');
   const [cameraTarget, setCameraTarget] = useState<CameraPresetTarget | null>(null);
+  const [followedShuttleId, setFollowedShuttleId] = useState<string | null>(null);
+  const [hoverBadge, setHoverBadge] = useState<HoverBadgeInfo>(null);
+  const [paused, setPaused] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+
+  const theme = useMemo(() => getCampusTheme(themeMode), [themeMode]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
+    document.documentElement.dataset.theme = themeMode;
+    document.documentElement.style.colorScheme = themeMode;
+  }, [themeMode]);
 
-  // Listen for live parent `#compute` updates via postMessage
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin) return;
       const data = ev.data as ParentSyncPayload | undefined;
       if (!data || data.source !== 'opl-compute-portal' || data.type !== 'opl-compute-sync') return;
-      if (data.theme === 'light' || data.theme === 'dark') setTheme(data.theme);
+      if (data.theme === 'light' || data.theme === 'dark') setThemeMode(data.theme);
       if (data.filterMode === 'all' || data.filterMode === 'free' || data.filterMode === 'hold') {
         setFilterMode(data.filterMode);
       }
@@ -198,75 +186,114 @@ export function App() {
     [envelope, cfg, viewerUsername, locatableIds, isDemo],
   );
 
-  const effectiveFocusedUserKey = pinnedUserKey || hoveredUserKey;
+  // Hovering a user chip previews their full cross-node spotlight instantly!
+  const effectiveUserKey = focusedUserKey || hoveredUserKey;
   const focusedUser = useMemo(
-    () =>
-      effectiveFocusedUserKey
-        ? graph.users.find((u) => u.userKey === effectiveFocusedUserKey) || null
-        : null,
-    [graph.users, effectiveFocusedUserKey],
+    () => (effectiveUserKey ? graph.users.find((u) => u.userKey === effectiveUserKey) || null : null),
+    [graph.users, effectiveUserKey],
   );
 
-  const flyToPreset = useCallback((key: keyof typeof CAMERA_PRESETS) => {
-    const p = CAMERA_PRESETS[key];
-    setActivePreset(key);
-    setCameraTarget((prev) => ({
-      pos: p.pos,
-      lookAt: p.lookAt,
-      nonce: (prev?.nonce || 0) + 1,
-    }));
+  const flyTo = useCallback((pos: [number, number, number], lookAt: [number, number, number], zoomMul = 1) => {
+    setFollowedShuttleId(null);
+    setCameraTarget((prev) => ({ pos, lookAt, zoomMul, nonce: (prev?.nonce || 0) + 1 }));
   }, []);
 
-  useEffect(() => {
-    if (filterMode === 'hold') {
-      flyToPreset('hold');
-    } else if (filterMode === 'free') {
-      flyToPreset('accel');
-    }
-  }, [filterMode, flyToPreset]);
-
-  const handleToggleUser = useCallback((userKey: string) => {
-    setPinnedUserKey((prev) => {
-      const next = prev === userKey ? null : userKey;
-      if (next) soundFx.playSelect('constellation');
-      return next;
-    });
-  }, []);
-
-  const handleSelectPlatform = useCallback((platform: AccelPlatform3D) => {
-    soundFx.playSelect(platform.freeCards > 0 ? 'free' : 'active');
-    setSelection({ kind: 'platform', platform });
-  }, []);
-
-  const handleSelectPod = useCallback((platform: AccelPlatform3D, pod: PodSlot3D) => {
-    soundFx.playSelect(pod.state === 'free' ? 'free' : pod.isLowUtil ? 'hold' : 'active');
-    setSelection({ kind: 'pod', platform, pod });
-  }, []);
-
-  const handleSelectCpuNode = useCallback((node: CpuNode3D) => {
-    soundFx.playSelect('active');
-    setSelection({ kind: 'cpu', node });
-  }, []);
-
-  const handleSelectStorage = useCallback((unit: StorageUnit3D) => {
-    soundFx.playSelect('active');
-    setSelection({ kind: 'storage', unit });
-  }, []);
-
-  const handleLocateInfra = useCallback((nodeId: string) => {
+  const handleResetView = useCallback(() => {
+    setFocusedUserKey(null);
+    setHoveredUserKey(null);
+    setSelection(null);
+    setFollowedShuttleId(null);
+    setFilterMode('all');
+    flyTo(DEFAULT_CAMPUS_CAM_POS, DEFAULT_CAMPUS_CAM_TARGET, 1);
     if (window.parent && window.parent !== window) {
       window.parent.postMessage(
-        { source: 'opl-compute-3d', type: 'opl-locate-infra', nodeId },
+        { source: 'opl-compute-3d', type: 'opl-set-filter', filterMode: 'all' },
         window.location.origin,
       );
     }
-  }, []);
+  }, [flyTo]);
+
+  useEffect(() => {
+    if (filterMode === 'hold') {
+      flyTo([12.2, 11.2, 14.5], [1.4, 0.55, 1.3], 1.45);
+    } else if (filterMode === 'free') {
+      flyTo([13.2, 12.8, 15.2], [1.65, 0.55, 0.8], 1.32);
+    }
+  }, [filterMode, flyTo]);
 
   const handleFilterChange = useCallback((nextMode: FilterMode) => {
     setFilterMode(nextMode);
     if (window.parent && window.parent !== window) {
       window.parent.postMessage(
         { source: 'opl-compute-3d', type: 'opl-set-filter', filterMode: nextMode },
+        window.location.origin,
+      );
+    }
+  }, []);
+
+  const handleToggleUser = useCallback((userKey: string) => {
+    setFocusedUserKey((prev) => {
+      const next = prev === userKey ? null : userKey;
+      if (next) soundFx.playSelect('constellation');
+      return next;
+    });
+  }, []);
+
+  const handleSelectPlatform = useCallback(
+    (platform: AccelPlatform3D) => {
+      soundFx.playSelect(platform.freeCards > 0 ? 'free' : 'active');
+      setSelection({ kind: 'platform', platform });
+      flyTo([platform.position[0] + 10, 11.5, platform.position[2] + 11], [platform.position[0], 0.5, platform.position[2]], 1.55);
+    },
+    [flyTo],
+  );
+
+  const handleSelectPod = useCallback(
+    (platform: AccelPlatform3D, pod: PodSlot3D) => {
+      soundFx.playSelect(pod.state === 'free' ? 'free' : pod.state === 'hold' ? 'hold' : 'active');
+      setSelection({ kind: 'pod', platform, pod });
+      flyTo([pod.worldPos[0] + 8.5, 9.8, pod.worldPos[2] + 9.5], [pod.worldPos[0], 0.5, pod.worldPos[2]], 1.85);
+    },
+    [flyTo],
+  );
+
+  const handleSelectCpuNode = useCallback(
+    (node: CpuNode3D) => {
+      soundFx.playSelect('active');
+      setSelection({ kind: 'cpu', node });
+      flyTo([node.position[0] + 9.5, 11.2, node.position[2] + 10.5], [node.position[0], 0.7, node.position[2]], 1.65);
+    },
+    [flyTo],
+  );
+
+  const handleSelectStorage = useCallback(
+    (unit: StorageUnit3D) => {
+      soundFx.playSelect('active');
+      setSelection({ kind: 'storage', unit });
+      flyTo([unit.position[0] + 9.5, 11.2, unit.position[2] + 10.5], [unit.position[0], 0.85, unit.position[2]], 1.6);
+    },
+    [flyTo],
+  );
+
+  const handleToggleTour = useCallback(() => {
+    setSelection(null);
+    setFollowedShuttleId((prev) => {
+      if (prev) {
+        flyTo(DEFAULT_CAMPUS_CAM_POS, DEFAULT_CAMPUS_CAM_TARGET, 1);
+        return null;
+      }
+      const firstRoute = graph.logisticsRoutes.find((r) => !r.isHold) || graph.logisticsRoutes[0];
+      if (!firstRoute) return null;
+      setPaused(false);
+      soundFx.playSelect('constellation');
+      return `${firstRoute.id}#0`;
+    });
+  }, [graph.logisticsRoutes, flyTo]);
+
+  const handleLocateInfra = useCallback((nodeId: string) => {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        { source: 'opl-compute-3d', type: 'opl-locate-infra', nodeId },
         window.location.origin,
       );
     }
@@ -281,185 +308,214 @@ export function App() {
   const selectedPodId = selection?.kind === 'pod' ? selection.pod.id : null;
   const selectedStorageId = selection?.kind === 'storage' ? selection.unit.id : null;
 
-  const lowUtilCount = Math.max(graph.summary.dispatchCardsHold, graph.summary.dispatchCardsLowUtil);
-
   return (
-    <div className={`c3d-root theme-${theme}`}>
+    <div className={`c3d-root theme-${themeMode}`}>
       <Canvas
-        shadows
+        orthographic
+        shadows="percentage"
         dpr={[1, 2]}
-        camera={{ position: CAMERA_PRESETS.overview.pos, fov: 32, near: 0.2, far: 90 }}
+        style={{ touchAction: 'none' }}
+        gl={{
+          antialias: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: theme.toneExposure,
+        }}
+        camera={{
+          position: DEFAULT_CAMPUS_CAM_POS,
+          zoom: DEFAULT_CAMPUS_CAM_ZOOM,
+          near: -60,
+          far: 120,
+        }}
+        onPointerMissed={() => {
+          setSelection(null);
+          setFocusedUserKey(null);
+          setFollowedShuttleId(null);
+        }}
       >
         <Suspense fallback={null}>
           <CommonsScene
             graph={graph}
             theme={theme}
+            colorMode={colorMode}
             filterMode={filterMode}
             selectedNodeId={selectedNodeId}
             selectedPodId={selectedPodId}
             selectedStorageId={selectedStorageId}
             focusedUser={focusedUser}
             cameraTarget={cameraTarget}
+            followedShuttleId={followedShuttleId}
+            paused={paused}
+            reducedMotion={reducedMotion}
             onSelectPlatform={handleSelectPlatform}
             onSelectPod={handleSelectPod}
             onSelectCpuNode={handleSelectCpuNode}
             onSelectStorage={handleSelectStorage}
             onSelectUser={handleToggleUser}
-            onHoverUser={setHoveredUserKey}
+            onToggleFollowShuttle={setFollowedShuttleId}
+            onHover={setHoverBadge}
             onClearSelection={() => {
               setSelection(null);
-              setPinnedUserKey(null);
+              setFocusedUserKey(null);
+              setFollowedShuttleId(null);
             }}
           />
         </Suspense>
       </Canvas>
 
-      {/* Top-Left Cognitive Legend & Camera Zone Presets */}
+      {/* Top-Left Compact Segmented Controls (>=86% canvas left completely open) */}
       <div className="c3d-hud-topleft">
-        <div className="c3d-legend-bar">
+        <div className="c3d-seg-group" role="tablist" aria-label="着色视角">
           <button
             type="button"
-            className={`c3d-legend-chip ${filterMode === 'free' ? 'is-active' : ''}`}
-            onClick={() => handleFilterChange(filterMode === 'free' ? 'all' : 'free')}
-            title="点击聚焦有空闲可直连的加速卡槽"
+            role="tab"
+            aria-selected={colorMode === 'owner'}
+            className={`c3d-seg-btn ${colorMode === 'owner' ? 'is-active' : ''}`}
+            onClick={() => setColorMode('owner')}
           >
-            <span className="c3d-swatch is-free" />
-            <span>空闲绿坞 ({graph.summary.dispatchCardsFree}/{graph.summary.dispatchCardsTotal}卡)</span>
+            阵营领地
           </button>
-          <span className="c3d-legend-item">
-            <span className="c3d-swatch is-owner-rainbow" />
-            <span>液柱颜色=占用人 · 液位=显存 · 转速=算力</span>
-          </span>
           <button
             type="button"
-            className={`c3d-legend-chip ${filterMode === 'hold' ? 'is-active' : ''}`}
-            onClick={() => handleFilterChange(filterMode === 'hold' ? 'all' : 'hold')}
-            title="点击聚焦占显存但算力≤5%的空转/打盹卡槽"
+            role="tab"
+            aria-selected={colorMode === 'load'}
+            className={`c3d-seg-btn ${colorMode === 'load' ? 'is-active' : ''}`}
+            onClick={() => setColorMode('load')}
           >
-            <span className="c3d-swatch is-hold" />
-            <span>低算力占卡 zZ ({lowUtilCount})</span>
+            负载热力
           </button>
-          <span className="c3d-legend-item">
-            <span className="c3d-swatch is-service" />
-            <span>公共推理穹顶 ({graph.summary.serviceCardsTotal}卡)</span>
-          </span>
         </div>
 
-        <div className="c3d-preset-bar" role="toolbar" aria-label="区域镜头切换">
-          <Compass size={13} className="c3d-preset-icon" />
-          {(Object.keys(CAMERA_PRESETS) as Array<keyof typeof CAMERA_PRESETS>).map((key) => (
-            <button
-              key={key}
-              type="button"
-              className={`c3d-preset-btn ${activePreset === key ? 'is-active' : ''}`}
-              onClick={() => flyToPreset(key)}
-            >
-              {CAMERA_PRESETS[key].label}
-            </button>
-          ))}
+        <div className="c3d-seg-group" role="tablist" aria-label="状态筛选">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterMode === 'all'}
+            className={`c3d-seg-btn ${filterMode === 'all' ? 'is-active' : ''}`}
+            onClick={() => handleFilterChange('all')}
+          >
+            全部
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterMode === 'free'}
+            className={`c3d-seg-btn is-free ${filterMode === 'free' ? 'is-active' : ''}`}
+            onClick={() => handleFilterChange(filterMode === 'free' ? 'all' : 'free')}
+          >
+            <span className="c3d-dot is-free" />
+            空闲 {graph.summary.dispatchCardsFree}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterMode === 'hold'}
+            className={`c3d-seg-btn is-hold ${filterMode === 'hold' ? 'is-active' : ''}`}
+            onClick={() => handleFilterChange(filterMode === 'hold' ? 'all' : 'hold')}
+          >
+            <span className="c3d-dot is-hold" />
+            打盹 {graph.summary.dispatchCardsHold}
+          </button>
         </div>
       </div>
 
-      {/* Top-Right Micro Controls */}
+      {/* Top-Right Compact Utility Buttons */}
       <div className="c3d-hud-topright">
-        {(pinnedUserKey || selection || filterMode !== 'all' || activePreset !== 'overview') && (
+        <button
+          type="button"
+          className={`c3d-icon-btn ${followedShuttleId ? 'is-active' : ''}`}
+          title="跟拍数据运载小车巡游"
+          onClick={handleToggleTour}
+        >
+          <Video size={14} />
+          <span>{followedShuttleId ? '结束跟拍' : '跟拍巡游'}</span>
+        </button>
+
+        <button
+          type="button"
+          className="c3d-icon-btn"
+          aria-label={paused ? '继续动画' : '暂停动画'}
+          title={paused ? '继续动画' : '暂停动画'}
+          onClick={() => setPaused((p) => !p)}
+        >
+          {paused ? <Play size={14} /> : <Pause size={14} />}
+        </button>
+
+        {(focusedUserKey || selection || filterMode !== 'all' || followedShuttleId) && (
           <button
             type="button"
             className="c3d-icon-btn"
-            title="重置全景与筛选"
-            onClick={() => {
-              setPinnedUserKey(null);
-              setHoveredUserKey(null);
-              setSelection(null);
-              handleFilterChange('all');
-              flyToPreset('overview');
-            }}
+            aria-label="重置视图"
+            title="重置全景视图"
+            onClick={handleResetView}
           >
             <RotateCcw size={14} />
-            <span>重置视图</span>
           </button>
         )}
+
         <button
           type="button"
           className={`c3d-icon-btn ${soundOn ? 'is-active' : ''}`}
-          title={soundOn ? '关闭微缩大厅音效' : '开启微缩大厅交互音效'}
+          aria-label={soundOn ? '静音' : '开启音效'}
+          title={soundOn ? '关闭交互音效' : '开启交互音效'}
           onClick={() => setSoundOn(soundFx.toggle())}
         >
           {soundOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
         </button>
       </div>
 
-      {/* Focused User Constellation Breakdown Banner */}
-      {focusedUser && (
-        <div
-          className="c3d-constellation-banner"
-          style={{ borderColor: focusedUser.colorHex }}
-        >
-          <Sparkles size={14} style={{ color: focusedUser.colorHex }} />
-          <strong>{focusedUser.isViewer ? `★ 我 (${focusedUser.displayName})` : focusedUser.displayName}</strong>
-          <span>
-            {focusedUser.activeCards + focusedUser.holdCards > 0
-              ? `加速卡 ${focusedUser.activeCards + focusedUser.holdCards} 张 (${
-                  focusedUser.gpuNodesSummary ? `${focusedUser.gpuNodesSummary} · ` : ''
-                }显存 ${fmtCompactGib(focusedUser.totalVramGib)}${
-                  focusedUser.lowUtilCards > 0 ? ` · ${focusedUser.lowUtilCards}卡≤5%` : ''
-                }) · `
-              : ''}
-            {focusedUser.cpuCores > 0
-              ? `CPU ${Math.round(focusedUser.cpuCores)} 核 · 内存 ${fmtCompactGib(focusedUser.memGib)} · `
-              : ''}
-            {focusedUser.storageGib > 0 ? `存储 ${fmtStorageGib(focusedUser.storageGib)}` : ''}
-          </span>
-          {pinnedUserKey && (
-            <button
-              type="button"
-              className="c3d-banner-clear"
-              onClick={() => setPinnedUserKey(null)}
-            >
-              退出锁定
-            </button>
-          )}
+      {/* Single Transient Top-Center Hover / Focus Pill (Zero permanent 3D text clutter!) */}
+      {(hoverBadge || focusedUserKey) && (
+        <div className="c3d-top-pill" role="status">
+          {hoverBadge ? (
+            <>
+              <span className="c3d-dot" style={{ background: hoverBadge.accent || theme.serviceColor }} />
+              <strong>{hoverBadge.title}</strong>
+              <span className="c3d-top-pill-sub">{hoverBadge.detail}</span>
+            </>
+          ) : focusedUser ? (
+            <>
+              <Sparkles size={13} style={{ color: focusedUser.colorHex }} />
+              <strong>{focusedUser.isViewer ? `★ 我 · ${focusedUser.displayName}` : focusedUser.displayName}</strong>
+              <span className="c3d-top-pill-sub">
+                {focusedUser.activeCards > 0 ? `运行 ${focusedUser.activeCards} 卡 · ` : ''}
+                {focusedUser.holdCards > 0 ? `打盹 ${focusedUser.holdCards} 卡 · ` : ''}
+                {focusedUser.cpuCores > 0 ? `CPU ${Math.round(focusedUser.cpuCores)} 核 · ` : ''}
+                {focusedUser.storageGib > 0 ? `${fmtStorageGib(focusedUser.storageGib)}` : ''}
+              </span>
+              <button type="button" className="c3d-top-pill-clear" onClick={() => setFocusedUserKey(null)}>
+                清除
+              </button>
+            </>
+          ) : null}
         </div>
       )}
 
-      {/* Bottom Quantitative Active Usage Leaderboard Bar ("谁在用 · 用了多少") */}
+      {/* Bottom Compact Researcher Faction Swatch Bar */}
       {graph.users.length > 0 && (
-        <div className="c3d-user-dock" role="region" aria-label="谁在用与实时算力占用榜单">
-          <span className="c3d-dock-label">
-            <Users size={13} />
-            <span>谁在用 · 用了多少:</span>
-          </span>
+        <div className="c3d-user-dock" role="region" aria-label="研究员阵营色谱">
           <div className="c3d-dock-scroll">
             {graph.users.slice(0, 8).map((u) => {
-              const isPinned = pinnedUserKey === u.userKey;
-              const isHovered = hoveredUserKey === u.userKey;
-              const sec = formatUserSecondaryMetric(u);
+              const active = focusedUserKey === u.userKey;
+              const weight = Math.min(100, Math.max(12, (u.activeCards + u.holdCards) * 10 + u.cpuCores / 10));
               return (
                 <button
                   key={u.userKey}
                   type="button"
-                  className={`c3d-user-pill ${isPinned || isHovered ? 'is-active' : ''} ${
-                    u.lowUtilCards > 0 ? 'has-hold' : ''
-                  }`}
-                  style={
-                    isPinned || isHovered
-                      ? { borderColor: u.colorHex, boxShadow: `0 0 0 1px ${u.colorHex}` }
-                      : undefined
-                  }
+                  className={`c3d-user-pill ${active ? 'is-active' : ''}`}
                   onMouseEnter={() => setHoveredUserKey(u.userKey)}
                   onMouseLeave={() => setHoveredUserKey(null)}
                   onClick={() => handleToggleUser(u.userKey)}
-                  title="悬停预览跨节点资源连线，点击锁定"
                 >
                   <span className="c3d-user-dot" style={{ background: u.colorHex }} />
-                  <span className="c3d-user-name">
-                    {u.isViewer ? `★我·${u.displayName}` : u.displayName}
+                  <span className="c3d-user-name">{u.isViewer ? `★ ${u.displayName}` : u.displayName}</span>
+                  <span className="c3d-user-bar">
+                    <span style={{ width: `${weight}%`, background: u.colorHex }} />
                   </span>
-                  <span className="c3d-user-primary">{formatUserPrimaryMetric(u)}</span>
-                  {u.lowUtilCards > 0 && (
-                    <span className="c3d-user-low">zZ×{u.lowUtilCards}</span>
-                  )}
-                  {sec && <span className="c3d-user-meta">{sec}</span>}
+                  <span className="c3d-user-meta">
+                    {u.activeCards + u.holdCards > 0
+                      ? `${u.activeCards + u.holdCards}卡${u.holdCards > 0 ? '·zZ' : ''}`
+                      : `${Math.round(u.cpuCores)}核`}
+                  </span>
                 </button>
               );
             })}
@@ -467,7 +523,6 @@ export function App() {
         </div>
       )}
 
-      {/* Right-Hand Hardware & Slot Quick-Launch Inspector */}
       <InspectorDrawer
         selection={selection}
         onClose={() => setSelection(null)}

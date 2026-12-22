@@ -27,6 +27,11 @@ class SoundEngine {
     return this.ctx;
   }
 
+  playHoverTick(): void {
+    if (!this.enabled) return;
+    this.playChime([740.0], 0.014);
+  }
+
   playSelect(kind: 'free' | 'hold' | 'active' | 'constellation' = 'active'): void {
     if (!this.enabled) return;
     if (kind === 'free') this.playChime([587.33, 880.0], 0.04);

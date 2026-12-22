@@ -2697,8 +2697,10 @@ class PortalEngineTests(unittest.TestCase):
                     "cold_vault.glb",
                     "ledger_owl.glb",
                     "xunxun_rabbit.glb",
+                    "campus_tree.glb",
+                    "data_shuttle.glb",
                 ):
-                    conn.request("GET", f"/ops-portal/web/compute-3d/models/{glb_name}?v=20261222v8")
+                    conn.request("GET", f"/ops-portal/web/compute-3d/models/{glb_name}?v=20261223v6")
                     r_glb = conn.getresponse()
                     glb_bytes = r_glb.read()
                     self.assertEqual(r_glb.status, 200, glb_name)
@@ -2710,14 +2712,14 @@ class PortalEngineTests(unittest.TestCase):
 
                 conn.request(
                     "GET",
-                    "/ops-portal/web/compute-3d/models/xunxun_rabbit.glb?v=20261223v3",
+                    "/ops-portal/web/compute-3d/models/data_shuttle.glb?v=20261223v6",
                     headers={"If-None-Match": etag},
                 )
                 r_304 = conn.getresponse()
                 self.assertEqual(r_304.read(), b"")
                 self.assertEqual(r_304.status, 304)
 
-                # Verify v2 quantitative attribution & dynamic serviceSummary contract (zero hardcoded :8001)
+                # Verify campus diorama contract & dynamic serviceSummary alignment (zero hardcoded :8001)
                 import re
 
                 m_entry = re.search(r'\./assets/(index-[A-Za-z0-9_-]+\.js)', html_body)
@@ -2727,8 +2729,8 @@ class PortalEngineTests(unittest.TestCase):
                 bundle_js = r_bundle.read().decode("utf-8")
                 self.assertEqual(r_bundle.status, 200)
                 self.assertNotIn(":8001", bundle_js)
-                self.assertIn("谁在用 · 用了多少:", bundle_js)
-                self.assertIn("c3d-owner-strip", bundle_js)
+                self.assertIn("阵营领地", bundle_js)
+                self.assertIn("负载热力", bundle_js)
                 self.assertIn("当前无常驻服务加载", bundle_js)
             finally:
                 conn.close()
