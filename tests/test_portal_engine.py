@@ -600,6 +600,155 @@ class PortalEngineTests(unittest.TestCase):
             srv_dis.server_close()
             col_dis.close()
 
+    def test_public_overview_auto_mode_and_service_summary_redaction(self) -> None:
+        mock_state = _MockMonitoringState()
+        mock_state.scalars.update(
+            {
+                "count(up{job=\"cluster_nodes\"} == 1)": 4.0,
+                "count(up{job=\"cluster_nodes\"})": 4.0,
+                "sum(gpu_total_auto)": 8.0,
+                "count(gpu_free_auto)": 6.0,
+                "100 * avg(gpu_util_auto)": 75.0,
+                "100 * sum(gpu_vram_auto)": 90.0,
+                "max(infer_active_auto)": 1.0,
+            }
+        )
+        mock_srv, mock_port = _start_mock_monitoring(mock_state)
+        try:
+            import tempfile
+            from pathlib import Path
+            with tempfile.TemporaryDirectory() as td:
+                cs_file = Path(td) / "compute-status.json"
+                cs_file.write_text(
+                    json.dumps(
+                        {
+                            "schemaVersion": 2,
+                            "collectedAt": "2026-12-23T00:00:00Z",
+                            "collectorHost": "mgt-ha",
+                            "derivedState": "operational",
+                            "domains": {
+                                "compute": {"status": "ok", "collectedAt": "2026-12-23T00:00:00Z", "staleAfterSec": 180, "error": ""},
+                                "scheduler": {"status": "ok", "collectedAt": "2026-12-23T00:00:00Z", "staleAfterSec": 180, "error": ""},
+                                "storage": {"status": "ok", "collectedAt": "2026-12-23T00:00:00Z", "staleAfterSec": 1200, "error": ""},
+                            },
+                            "scheduler": {
+                                "kind": "slurm",
+                                "ok": True,
+                                "state": "operational",
+                                "summary": {
+                                    "totalNodes": 1,
+                                    "onlineNodes": 1,
+                                    "allocCores": 0,
+                                    "idleCores": 64,
+                                    "totalCores": 64,
+                                    "runningJobs": 0,
+                                    "pendingJobs": 0,
+                                    "preemptibleJobs": 0,
+                                    "userThrottledJobs": 0,
+                                },
+                                "partitions": [],
+                                "nodes": {},
+                            },
+                            "hardwareGroups": [],
+                            "nodes": [
+                                {
+                                    "nodeId": "accel-01",
+                                    "hostName": "accel-01",
+                                    "displayName": "accel-01",
+                                    "hardwareGroup": "hw-accel",
+                                    "roleLabel": "8×96GB",
+                                    "nodeMode": "inference_service",
+                                    "serviceSummary": "DemoLLM-Flash · 2×TP4 EngineX (198.51.100.12:8001)",
+                                    "ok": True,
+                                    "state": "operational",
+                                    "cpuUtilPct1m": 12.0,
+                                    "cpuCores": 64,
+                                    "memoryUsedGib": 120.0,
+                                    "memoryTotalGib": 512.0,
+                                    "memoryPct": 23.4,
+                                    "scheduler": {},
+                                    "gpus": [],
+                                }
+                            ],
+                            "storageVolumes": [],
+                            "userResources": [],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                cfg = validate_portal_config(
+                    {
+                        "providers": {
+                            "prometheus": {"enabled": True, "baseUrl": f"http://127.0.0.1:{mock_port}"},
+                            "computeStatus": {"enabled": True, "filePath": str(cs_file)},
+                        },
+                        "upstreams": {
+                            "prometheus": {"label": "Prometheus", "port": mock_port, "required": True},
+                        },
+                        "publicOverview": {
+                            "cluster": {
+                                "nodesOnlineQuery": "count(up{job=\"cluster_nodes\"} == 1)",
+                                "nodesTotalQuery": "count(up{job=\"cluster_nodes\"})",
+                            },
+                            "gpus": [
+                                {
+                                    "id": "accel-auto",
+                                    "label": "Accel Auto",
+                                    "nodeId": "accel-01",
+                                    "partition": "gpu-auto",
+                                    "mode": "auto",
+                                    "inferenceActiveQuery": "max(infer_active_auto)",
+                                    "totalQuery": "sum(gpu_total_auto)",
+                                    "freeQuery": "count(gpu_free_auto)",
+                                    "utilPctQuery": "100 * avg(gpu_util_auto)",
+                                    "vramUsedPctQuery": "100 * sum(gpu_vram_auto)",
+                                }
+                            ],
+                        },
+                        "views": [{"id": "overview", "navLabel": "Overview"}],
+                    }
+                )
+                srv_a, col_a = create_portal_server(
+                    host="127.0.0.1",
+                    port=0,
+                    portal_config=cfg,
+                    capabilities={
+                        "publicOverview": True,
+                        "publicOverviewCacheTtlSec": 0.0,
+                        "computeStatus": True,
+                        "computeStatusCacheTtlSec": 0.0,
+                    },
+                )
+                t_a = threading.Thread(target=srv_a.serve_forever, daemon=True)
+                t_a.start()
+                base = f"http://127.0.0.1:{srv_a.server_address[1]}"
+                try:
+                    with urllib.request.urlopen(f"{base}/api/public-overview", timeout=3) as r:
+                        p_inf = json.loads(r.read().decode("utf-8"))
+                    g_inf = p_inf["gpus"][0]
+                    self.assertEqual(g_inf["mode"], "inference")
+                    self.assertIsNone(g_inf["free"])
+                    self.assertIsNone(g_inf["busy"])
+                    self.assertEqual(g_inf["service_summary"], "DemoLLM-Flash · 2×TP4 EngineX")
+                    self.assertNotIn("198.51.100.12", json.dumps(p_inf, ensure_ascii=False))
+
+                    # Flip inferenceActiveQuery -> 0.0: pool auto-transitions back to Slurm mode
+                    mock_state.scalars["max(infer_active_auto)"] = 0.0
+                    with urllib.request.urlopen(f"{base}/api/public-overview", timeout=3) as r:
+                        p_slurm = json.loads(r.read().decode("utf-8"))
+                    g_slurm = p_slurm["gpus"][0]
+                    self.assertEqual(g_slurm["mode"], "slurm")
+                    self.assertEqual(g_slurm["free"], 6)
+                    self.assertEqual(g_slurm["busy"], 2)
+                    self.assertIsNone(g_slurm["service_summary"])
+                finally:
+                    srv_a.shutdown()
+                    srv_a.server_close()
+                    col_a.close()
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
     def test_infra_map_companion_file_and_live_vector_telemetry(self) -> None:
         import tempfile
         from pathlib import Path
@@ -637,6 +786,8 @@ class PortalEngineTests(unittest.TestCase):
         }
         mock_srv, mock_port = _start_mock_monitoring(mock_state)
         try:
+            import tempfile
+            from pathlib import Path
             with tempfile.TemporaryDirectory() as td:
                 tdir = Path(td)
                 companion = {

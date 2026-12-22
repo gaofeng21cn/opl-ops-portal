@@ -1,4 +1,4 @@
-import { el, getUserDisplayParts, parseStorageVolumeDisplay } from "../cost/format.js?v=20261222v8";
+import { el, getUserDisplayParts, parseStorageVolumeDisplay } from "../cost/format.js?v=20261223v1";
 
 export const MASKED_IP_LABEL = "已隐藏";
 export const ROOT_VOLUME_LABEL = "系统根盘";
@@ -206,11 +206,11 @@ export function computePayloadSig(p) {
   const hSig = hosts
     .map(
       (h) =>
-        `${h.id || h.nodeId}:${h.ok ? 1 : 0}:${h.cpuUtilPct1m ?? h.cpuPct ?? ""}:${h.memAvailMib ?? ""}:${(h.gpus || [])
+        `${h.id || h.nodeId}:${h.ok ? 1 : 0}:${h.nodeMode || ""}:${h.serviceSummary || ""}:${h.cpuUtilPct1m ?? h.cpuPct ?? ""}:${h.memAvailMib ?? ""}:${(h.gpus || [])
           .map(
             (g) =>
               `${g.state || ""}/${g.utilPct ?? ""}/${g.vramUsedMib ?? ""}/${(g.ownerDetails || [])
-                .map((od) => od.userId || od.serviceName || "")
+                .map((od) => `${od.userId || ""}:${od.serviceName || ""}`)
                 .join("+")}`,
           )
           .join(",")}`,
@@ -469,11 +469,17 @@ export function analyzeCluster(snap, cfg, viewerUid = "") {
           .sort((a, b) => b.scopedCpuCores - a.scopedCpuCores || b.scopedMemGib - a.scopedMemGib)
           .slice(0, 4);
 
+    const trimmedSummary = typeof h.serviceSummary === "string" ? h.serviceSummary.trim() : "";
+    const hasRichSummary = Boolean(trimmedSummary && !GENERIC_SERVICE_OWNERS.has(trimmedSummary));
     const liveServiceSummary =
-      liveServiceOwners.size > 0
-        ? [...liveServiceOwners].join(" + ")
-        : serviceCards > 0
-          ? h.serviceSummary || "公共服务专用"
+      serviceCards > 0
+        ? hasRichSummary
+          ? trimmedSummary
+          : liveServiceOwners.size > 0
+            ? [...liveServiceOwners].join(" + ")
+            : "公共服务专用"
+        : liveServiceOwners.size > 0
+          ? [...liveServiceOwners].join(" + ")
           : "当前无常驻服务加载";
 
     let tierRank = 5;
