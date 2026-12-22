@@ -1,11 +1,11 @@
-import { createAlertsDrawer } from "./alerts-drawer.js?v=20261222v2";
-import { renderCodeRichText } from "./format.js?v=20261222v2";
-import { createFrameRouter } from "./frame-router.js?v=20261222v2";
-import { createKpiSection } from "./kpi-cards.js?v=20261222v2";
-import { createServiceNavigation } from "./service-cards.js?v=20261222v2";
-import { onThemeChange, toggleTheme } from "./theme.js?v=20261222v2";
+import { createAlertsDrawer } from "./alerts-drawer.js?v=20261222v3";
+import { renderCodeRichText } from "./format.js?v=20261222v3";
+import { createFrameRouter } from "./frame-router.js?v=20261222v3";
+import { createKpiSection } from "./kpi-cards.js?v=20261222v3";
+import { createServiceNavigation } from "./service-cards.js?v=20261222v3";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261222v3";
 
-const INFRA_CSS_HREF = "web/styles/infra.css?v=20261222v2";
+const INFRA_CSS_HREF = "web/styles/infra.css?v=20261222v3";
 const POST_LOGIN_HASH_KEY = "opl_post_login_hash";
 
 let portalConfig = null;
@@ -34,6 +34,7 @@ const etags = {
   summary: "",
   alerts: "",
   infra: "",
+  diskFleet: "",
   compute: "",
   infraMap: "",
 };
@@ -42,6 +43,7 @@ const cached = {
   summary: null,
   alerts: null,
   infra: null,
+  diskFleet: null,
   compute: null,
   infraMap: null,
 };
@@ -106,7 +108,7 @@ async function ensureInfraView() {
   infraModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureInfraStylesheet(),
-      import("./infra-map.js?v=20261222v2"),
+      import("./infra-map.js?v=20261222v3"),
     ]);
     const view = mod.createInfraMapView();
     if (portalConfig) {
@@ -119,8 +121,8 @@ async function ensureInfraView() {
       if (cached.infraMap?.infraMap && view.needsMapLoad()) {
         view.hydrateMapData(cached.infraMap.infraMap);
       }
-      if (cached.infra || cached.alerts) {
-        view.updateTelemetry(cached.infra, cached.alerts);
+      if (cached.infra || cached.alerts || cached.diskFleet) {
+        view.updateTelemetry(cached.infra, cached.alerts, cached.diskFleet);
       }
     }
     infraView = view;
@@ -136,7 +138,7 @@ async function ensureComputeView() {
   if (computeView) return computeView;
   if (computeModulePromise) return computeModulePromise;
   computeModulePromise = (async () => {
-    const mod = await import("./compute-status.js?v=20261222v2");
+    const mod = await import("./compute-status.js?v=20261222v3");
     const view = mod.createComputeStatusView({
       canLocateInfra: (nodeId) => canLocateInfraEntity(nodeId),
       onLocateInfra: async (nodeId) => {
@@ -525,6 +527,10 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
       const fetchAlerts = capabilities.nativeAlertDrawer !== false;
       const curKind = router.getCurrentViewKind();
       const fetchInfra = hasInfraView && curKind === "infra-map";
+      const fetchDiskFleet =
+        fetchInfra &&
+        capabilities.diskFleet !== false &&
+        portalConfig?.providers?.diskFleet?.enabled !== false;
       const fetchCompute = hasComputeView && curKind === "compute-status" && !skipCompute;
 
       if (fetchInfra) {
@@ -538,16 +544,20 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
         fetchConditionalJson("api/summary", "summary", { force }),
         fetchAlerts ? fetchConditionalJson("api/alerts", "alerts", { force }) : Promise.resolve(null),
         fetchInfra ? fetchConditionalJson("api/infra", "infra", { force }).catch(() => null) : Promise.resolve(null),
+        fetchDiskFleet
+          ? fetchConditionalJson("api/disk-fleet", "diskFleet", { force }).catch(() => null)
+          : Promise.resolve(null),
         fetchCompute
           ? fetchConditionalJson("api/compute-live", "compute", { force }).catch(() => null)
           : Promise.resolve(null),
       ];
-      const [sumRes, alertsRes, infraRes, computeRes] = await Promise.all(reqs);
+      const [sumRes, alertsRes, infraRes, diskFleetRes, computeRes] = await Promise.all(reqs);
       if (!sumRes || !sumRes.ok) throw new Error(`HTTP ${sumRes?.status || 0}`);
 
       const summary = sumRes.data;
       const alertsData = alertsRes && alertsRes.ok ? alertsRes.data : cached.alerts;
       const infraData = infraRes && infraRes.ok ? infraRes.data : cached.infra;
+      const diskFleetData = diskFleetRes && diskFleetRes.ok ? diskFleetRes.data : cached.diskFleet;
 
       consecutiveFailures = 0;
 
@@ -573,9 +583,11 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
       if (
         infraView &&
         infraView.isEnabled() &&
-        ((infraRes && infraRes.ok && !infraRes.notModified) || (alertsRes && alertsRes.ok && !alertsRes.notModified))
+        ((infraRes && infraRes.ok && !infraRes.notModified) ||
+          (alertsRes && alertsRes.ok && !alertsRes.notModified) ||
+          (diskFleetRes && diskFleetRes.ok && !diskFleetRes.notModified))
       ) {
-        infraView.updateTelemetry(infraData, alertsData);
+        infraView.updateTelemetry(infraData, alertsData, diskFleetData);
       }
 
       if (computeRes && computeRes.ok && hasComputeView) {

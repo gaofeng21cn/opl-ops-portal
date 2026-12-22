@@ -1,5 +1,13 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v2";
-import { formatMetric } from "./format.js?v=20261222v2";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v3";
+import { formatMetric } from "./format.js?v=20261222v3";
+import {
+  computeDiskFleetSig,
+  indexDiskFleet,
+  renderDiskFleetOverviewCard,
+  renderDiskFleetStage,
+  renderDriveInspector,
+  renderNodeDiskSummarySection,
+} from "./infra/disk-fleet-panel.js?v=20261222v3";
 
 const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
 
@@ -91,14 +99,19 @@ export function createInfraMapView() {
   let cfg = {};
   let enabled = false;
   let mapLoaded = false;
-  let mode = "racks"; // "racks" | "wiring"
+  let mode = "racks"; // "racks" | "wiring" | "disks"
   let rackScale = "proportional"; // "proportional" | "compact"
   let activePlane = "all";
   let activeGroupFilter = "";
+  let diskVerdictFilter = "all";
+  let diskMediaFilter = "all";
+  let selectedDriveKey = "";
   let searchQuery = "";
   let selectedId = "";
   let telemetry = null;
   let alertsPayload = null;
+  let diskFleetPayload = null;
+  let diskFleetIdx = indexDiskFleet(null);
   let alertNames = {};
   let pendingFocus = null;
   let dirtyWhileHidden = false;
@@ -121,7 +134,7 @@ export function createInfraMapView() {
     return hasFullMapData(infraCfg) || Boolean(infraMeta && infraMeta.enabled);
   }
 
-  function computeTelemetrySig(t, a) {
+  function computeTelemetrySig(t, a, df) {
     const tNodes = t?.nodes ? Object.entries(t.nodes) : [];
     const nSig = tNodes
       .map(([nid, rec]) => {
@@ -137,7 +150,7 @@ export function createInfraMapView() {
     const aSig = aList
       .map((it) => `${it.alertname || ""}:${it.node || ""}:${it.acknowledged ? 1 : 0}:${it.silenced ? 1 : 0}`)
       .join(",");
-    return `${t?.telemetry_ok ? 1 : 0}|${nSig}||${aSig}`;
+    return `${t?.telemetry_ok ? 1 : 0}|${nSig}||${aSig}||${computeDiskFleetSig(df)}`;
   }
 
   function indexEntities() {
@@ -346,15 +359,56 @@ export function createInfraMapView() {
     return count;
   }
 
-  function selectEntity(id, switchModeTo = "") {
-    if (!id || !entityMap.has(id)) return;
-    selectedId = id;
-    if (switchModeTo && (switchModeTo === "racks" || switchModeTo === "wiring")) {
-      mode = switchModeTo;
+  function syncSelectedDriveForNode(nodeId) {
+    const nd = diskFleetIdx.nodeMap.get(nodeId);
+    if (!nd || !Array.isArray(nd.drives) || nd.drives.length === 0) return;
+    const curHit = selectedDriveKey ? diskFleetIdx.driveMap.get(selectedDriveKey) : null;
+    if (curHit && curHit.node.id === nodeId) return;
+    const preferred =
+      nd.drives.find((d) => d.verdict === "replace_now") ||
+      nd.drives.find((d) => d.verdict === "replace_preventive") ||
+      nd.drives.find((d) => d.verdict === "watch") ||
+      nd.drives[0];
+    if (preferred) {
+      selectedDriveKey = preferred.id || `${nd.id}:${preferred.slot}`;
+    }
+  }
+
+  function selectDrive(driveKey, nodeId = "", switchToDisks = false) {
+    if (driveKey) selectedDriveKey = driveKey;
+    if (nodeId && entityMap.has(nodeId)) {
+      selectedId = nodeId;
+    }
+    if (switchToDisks) {
+      mode = "disks";
+      diskVerdictFilter = "all";
+      diskMediaFilter = "all";
     }
     render();
     requestAnimationFrame(() => {
-      const target = rootEl?.querySelector(`[data-entity-card="${CSS.escape(id)}"]`);
+      const target =
+        (driveKey && rootEl?.querySelector(`[data-drive-card="${CSS.escape(driveKey)}"]`)) ||
+        (nodeId && rootEl?.querySelector(`[data-disk-node-card="${CSS.escape(nodeId)}"]`));
+      if (target) target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    });
+  }
+
+  function selectEntity(id, switchModeTo = "") {
+    if (!id || !entityMap.has(id)) return;
+    selectedId = id;
+    if (switchModeTo && (switchModeTo === "racks" || switchModeTo === "wiring" || switchModeTo === "disks")) {
+      mode = switchModeTo;
+    }
+    if (mode === "disks") {
+      syncSelectedDriveForNode(id);
+    }
+    render();
+    requestAnimationFrame(() => {
+      const selector =
+        mode === "disks"
+          ? `[data-disk-node-card="${CSS.escape(id)}"]`
+          : `[data-entity-card="${CSS.escape(id)}"]`;
+      const target = rootEl?.querySelector(selector);
       if (target) target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
     });
   }
@@ -399,6 +453,26 @@ export function createInfraMapView() {
         addPill(labels.statTraffic || "实时总吞吐", formatMetric(sumBps, "bps"));
       }
     }
+    if (diskFleetIdx.available) {
+      const ds = diskFleetIdx.summary || {};
+      const nowC = Number(ds.replaceNowCount) || 0;
+      const prevC = Number(ds.replacePreventiveCount) || 0;
+      const dotTone = nowC > 0 ? "down" : prevC > 0 ? "warn" : "up";
+      const statusPart =
+        nowC > 0 || prevC > 0
+          ? `${ds.drivesTotal || 0} 块 · ${nowC} 立即换 / ${prevC} 预防换`
+          : `${ds.drivesTotal || 0} 块全部健康`;
+      const diskPill = el("button", "infra-stat-pill is-clickable");
+      diskPill.type = "button";
+      diskPill.appendChild(el("span", `dot ${dotTone}`));
+      diskPill.appendChild(el("span", "infra-stat-lbl", labels.statDisks || "纳管物理盘"));
+      diskPill.appendChild(el("strong", "infra-stat-val", statusPart));
+      diskPill.addEventListener("click", () => {
+        mode = "disks";
+        render();
+      });
+      strip.appendChild(diskPill);
+    }
     return strip;
   }
 
@@ -436,7 +510,26 @@ export function createInfraMapView() {
       }
     });
 
-    modeGroup.append(btnRacks, btnWiring);
+    const urgentTotal =
+      (Number(diskFleetIdx.summary?.replaceNowCount) || 0) +
+      (Number(diskFleetIdx.summary?.replacePreventiveCount) || 0);
+    const disksTabLabel =
+      (labels.modeDisks || "硬盘健康与换盘台账") +
+      (diskFleetIdx.available && urgentTotal > 0 ? ` (${urgentTotal})` : "");
+    const btnDisks = el(
+      "button",
+      `infra-seg-btn ${mode === "disks" ? "is-active" : ""}`,
+      disksTabLabel,
+    );
+    btnDisks.type = "button";
+    btnDisks.addEventListener("click", () => {
+      if (mode !== "disks") {
+        mode = "disks";
+        render();
+      }
+    });
+
+    modeGroup.append(btnRacks, btnWiring, btnDisks);
     left.appendChild(modeGroup);
 
     if (mode === "racks") {
@@ -464,7 +557,7 @@ export function createInfraMapView() {
       });
       scaleGroup.append(btnProp, btnComp);
       left.appendChild(scaleGroup);
-    } else {
+    } else if (mode === "wiring") {
       const planes =
         Array.isArray(cfg.planes) && cfg.planes.length > 0
           ? cfg.planes
@@ -497,7 +590,10 @@ export function createInfraMapView() {
     const input = document.createElement("input");
     input.type = "search";
     input.className = "infra-search-input";
-    input.placeholder = labels.searchPlaceholder || "搜索节点 / IP / 端口 (eth-0-35, 1/0/18)...";
+    input.placeholder =
+      mode === "disks"
+        ? labels.diskSearchPlaceholder || "搜索主机 / 槽位 / 型号 / 序列号 SN / 备件号..."
+        : labels.searchPlaceholder || "搜索节点 / IP / 端口 (eth-0-35, 1/0/18)...";
     input.value = searchQuery;
     input.addEventListener("input", (e) => {
       const caret = e.target.selectionStart;
@@ -1503,6 +1599,19 @@ export function createInfraMapView() {
     }
 
     if (kind === "node") {
+      const diskSec = renderNodeDiskSummarySection(diskFleetIdx, item.id, {
+        onOpenNodeDisks: (nid) => {
+          diskVerdictFilter = "all";
+          diskMediaFilter = "all";
+          searchQuery = nid;
+          selectEntity(nid, "disks");
+        },
+        onSelectDrive: selectDrive,
+      });
+      if (diskSec) {
+        aside.appendChild(diskSec);
+      }
+
       const wSec = el("div", "insp-section");
       wSec.appendChild(el("div", "insp-sec-label", "网线连接、交换机端口与实时带宽"));
 
@@ -1646,20 +1755,72 @@ export function createInfraMapView() {
     container.appendChild(renderSummaryStrip());
     container.appendChild(renderToolbar());
 
+    if (mode !== "disks" && diskFleetIdx.available) {
+      const diskBanner = renderDiskFleetOverviewCard(diskFleetIdx, {
+        onOpenDisksMode: (nextFilter = "all") => {
+          mode = "disks";
+          diskVerdictFilter = nextFilter || "all";
+          render();
+        },
+        onSelectDrive: selectDrive,
+      });
+      if (diskBanner) container.appendChild(diskBanner);
+    }
+
     const workspace = el("div", "infra-workspace");
     const stage = el("div", "infra-stage-main");
     if (mode === "racks") {
       stage.appendChild(renderRacksStage());
-    } else {
+      workspace.appendChild(stage);
+      workspace.appendChild(renderInspector());
+    } else if (mode === "wiring") {
       stage.appendChild(renderWiringStage());
+      workspace.appendChild(stage);
+      workspace.appendChild(renderInspector());
+    } else {
+      stage.appendChild(
+        renderDiskFleetStage(
+          diskFleetIdx,
+          {
+            verdictFilter: diskVerdictFilter,
+            mediaFilter: diskMediaFilter,
+            searchQuery,
+            selectedDriveKey,
+            selectedNodeId: selectedId,
+          },
+          {
+            onVerdictFilterChange: (nextFilter) => {
+              diskVerdictFilter = nextFilter;
+              render();
+            },
+            onMediaFilterChange: (nextMedia) => {
+              diskMediaFilter = nextMedia;
+              render();
+            },
+            onSelectDrive: selectDrive,
+            onSelectNodeRack: (nid) => {
+              if (searchQuery === nid) searchQuery = "";
+              selectEntity(nid, "racks");
+            },
+          },
+        ),
+      );
+      workspace.appendChild(stage);
+      workspace.appendChild(
+        renderDriveInspector(diskFleetIdx, selectedDriveKey, {
+          onJumpNodeRack: (nid) => {
+            if (searchQuery === nid) searchQuery = "";
+            selectEntity(nid, "racks");
+          },
+          onSelectDrive: selectDrive,
+        }),
+      );
     }
-    workspace.appendChild(stage);
-    workspace.appendChild(renderInspector());
 
     container.appendChild(workspace);
     rootEl.replaceChildren(container);
     dirtyWhileHidden = false;
-    lastTelemSig = computeTelemetrySig(telemetry, alertsPayload);
+    lastTelemSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload);
   }
 
   function configure(infraCfg = {}, isCapEnabled = true, customAlertNames = {}, infraMeta = null) {
@@ -1680,7 +1841,7 @@ export function createInfraMapView() {
       if (rootEl) rootEl.textContent = "";
       return;
     }
-    if (cfg.defaultMode === "wiring" || cfg.defaultMode === "racks") {
+    if (cfg.defaultMode === "wiring" || cfg.defaultMode === "racks" || cfg.defaultMode === "disks") {
       mode = cfg.defaultMode;
     }
     if (mapLoaded) {
@@ -1694,7 +1855,7 @@ export function createInfraMapView() {
     cfg = fullInfraCfg && typeof fullInfraCfg === "object" ? fullInfraCfg : {};
     mapLoaded = hasFullMapData(cfg);
     if (!mapLoaded) return false;
-    if (!pendingFocus && (cfg.defaultMode === "wiring" || cfg.defaultMode === "racks")) {
+    if (!pendingFocus && (cfg.defaultMode === "wiring" || cfg.defaultMode === "racks" || cfg.defaultMode === "disks")) {
       mode = cfg.defaultMode;
     }
     indexEntities();
@@ -1710,15 +1871,19 @@ export function createInfraMapView() {
     return true;
   }
 
-  function updateTelemetry(nextTelemetry, nextAlerts) {
+  function updateTelemetry(nextTelemetry, nextAlerts, nextDiskFleet) {
     if (!enabled) return;
     if (nextTelemetry) telemetry = nextTelemetry;
     if (nextAlerts) {
       alertsPayload = nextAlerts;
       rebuildAlertsIndex();
     }
+    if (nextDiskFleet) {
+      diskFleetPayload = nextDiskFleet;
+      diskFleetIdx = indexDiskFleet(diskFleetPayload);
+    }
     if (!mapLoaded) return;
-    const nextSig = computeTelemetrySig(telemetry, alertsPayload);
+    const nextSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload);
     if (rootEl && rootEl.hidden) {
       if (nextSig !== lastTelemSig) {
         dirtyWhileHidden = true;
@@ -1737,7 +1902,7 @@ export function createInfraMapView() {
       render();
       return;
     }
-    const curSig = computeTelemetrySig(telemetry, alertsPayload);
+    const curSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload);
     if (dirtyWhileHidden || !lastTelemSig || curSig !== lastTelemSig || !rootEl.querySelector(".infra-workspace")) {
       render();
     }
@@ -1752,7 +1917,7 @@ export function createInfraMapView() {
     focusEntity: (id, targetMode = "racks") => {
       if (!mapLoaded) {
         pendingFocus = { id, targetMode };
-        if (targetMode === "racks" || targetMode === "wiring") {
+        if (targetMode === "racks" || targetMode === "wiring" || targetMode === "disks") {
           mode = targetMode;
         }
         render();

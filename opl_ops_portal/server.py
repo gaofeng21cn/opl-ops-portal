@@ -515,6 +515,17 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bundle(collector.get_infra_telemetry_bundle(), send_body=False)
                 return
 
+            if raw_path == "/api/disk-fleet" or raw_path.endswith("/api/disk-fleet"):
+                if not collector.capabilities.get("diskFleet", True):
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                viewer = self._resolve_viewer()
+                if collector.infra_map_enabled and not collector.can_access_infra_map(is_admin=viewer["isAdmin"]):
+                    self._send_bytes(403, "text/plain; charset=utf-8", b"Forbidden\n", send_body=False)
+                    return
+                self._send_bundle(collector.get_disk_fleet_bundle(is_admin=viewer["isAdmin"]), send_body=False)
+                return
+
             if raw_path == "/api/cost-ledger" or raw_path.endswith("/api/cost-ledger"):
                 if not collector.compute_status_enabled:
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
@@ -623,6 +634,17 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
                     return
                 self._send_bundle(collector.get_infra_telemetry_bundle())
+                return
+
+            if raw_path == "/api/disk-fleet" or raw_path.endswith("/api/disk-fleet"):
+                if not collector.capabilities.get("diskFleet", True):
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                viewer = self._resolve_viewer()
+                if collector.infra_map_enabled and not collector.can_access_infra_map(is_admin=viewer["isAdmin"]):
+                    self._send_bytes(403, "text/plain; charset=utf-8", b"Forbidden\n")
+                    return
+                self._send_bundle(collector.get_disk_fleet_bundle(is_admin=viewer["isAdmin"]))
                 return
 
             if raw_path == "/api/cost-ledger" or raw_path.endswith("/api/cost-ledger"):

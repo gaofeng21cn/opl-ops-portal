@@ -2015,7 +2015,230 @@ class PortalEngineTests(unittest.TestCase):
                 srv.server_close()
                 col.close()
 
+    def test_disk_fleet_endpoint_normalization_etag_and_rbac(self) -> None:
+        from datetime import datetime, timezone
+        import gzip
+        import http.client
+        from pathlib import Path
+        import tempfile
+
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        raw_disk_fleet = {
+            "schemaVersion": 1,
+            "collectedAt": now_iso,
+            "collectorHost": "198.51.100.86",
+            "cadence": {"interval": "weekly", "scheduleLabel": "每周一 08:30 自动巡检"},
+            "nodes": [
+                {
+                    "id": "node-storage-01",
+                    "rackId": "R-01",
+                    "uLabel": "23-24U",
+                    "role": "归档存储节点",
+                    "serverModel": "2U 24-Bay Storage",
+                    "controllerSummary": "SAS3108 RAID6 (BMC 198.51.100.21)",
+                    "scanOk": True,
+                    "hotsparesReady": 0,
+                    "drives": [
+                        {
+                            "id": "node-storage-01:Slot 1",
+                            "slot": "Slot 1",
+                            "device": "megaraid,1",
+                            "protocol": "ATA",
+                            "media": "HDD",
+                            "model": "MG07ACA12TEY",
+                            "serial": "X940A0D5F9SG",
+                            "capacityBytes": 12000138625024,
+                            "role": "RAID6 VD0",
+                            "smartPassed": True,
+                            "tempC": 37,
+                            "powerOnHours": 38420,
+                            "reallocated": 232,
+                            "pendingUncorrectable": 28,
+                            "mediaUnc": 1902,
+                            "recentUnc7d": True,
+                            "verdict": "replace_now",
+                            "verdictLabel": "立即更换",
+                            "acknowledged": True,
+                            "rmaBadge": "RMA 已报修",
+                            "partNumber": "0753F0",
+                            "reasons": ["驻留不可纠正扇区 28 > 0", "累计介质 UNC 1902 (24h 内新增)"],
+                            "sop": "请先在空槽 Slot 23 插入新盘设为热备，通过 BMC 198.51.100.21 发起在线 Copyback。",
+                        },
+                        {
+                            "id": "node-storage-01:Slot 23",
+                            "slot": "Slot 23",
+                            "media": "BAY",
+                            "model": "Empty Hot-Spare Bay",
+                            "role": "RAID6 Global Hot Spare",
+                            "verdict": "replace_preventive",
+                            "verdictLabel": "待补热备盘",
+                            "reasons": ["23 盘 RAID6 缺失全局热备盘"],
+                        },
+                        {
+                            "id": "node-storage-01:Slot 2",
+                            "slot": "Slot 2",
+                            "device": "megaraid,2",
+                            "media": "HDD",
+                            "model": "MG07ACA12TEY",
+                            "serial": "X940A0E1F9SG",
+                            "capacityBytes": 12000138625024,
+                            "smartPassed": True,
+                            "tempC": 36,
+                            "verdict": "healthy",
+                        },
+                    ],
+                },
+                {
+                    "id": "node-gpu-01",
+                    "rackId": "R-02",
+                    "uLabel": "5-8U",
+                    "role": "AI 计算节点",
+                    "scanOk": True,
+                    "drives": [
+                        {
+                            "id": "node-gpu-01:NVMe 0",
+                            "slot": "NVMe 0",
+                            "device": "/dev/nvme0n1",
+                            "media": "nvme",
+                            "model": "ENTERPRISE NVME 3.84TB",
+                            "serial": "S64FNE0R901234",
+                            "capacityLabel": "3.84 TB",
+                            "smartPassed": True,
+                            "wearPct": 4,
+                            "availSparePct": 100,
+                            "verdict": "healthy",
+                        }
+                    ],
+                },
+            ],
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            df_file = Path(td) / "disk-fleet.json"
+            df_file.write_text(json.dumps(raw_disk_fleet), encoding="utf-8")
+
+            # 1. AdminOnly infra view blocks non-admin on /api/disk-fleet (403) and strips url/filePath from /api/config
+            admin_only_cfg = validate_portal_config(
+                {
+                    "adminUsers": ["ops-admin"],
+                    "providers": {
+                        "prometheus": {"enabled": False},
+                        "alertmanager": {"enabled": False},
+                        "diskFleet": {"enabled": True, "filePath": str(df_file)},
+                    },
+                    "infraMap": {
+                        "racks": [{"id": "R-01", "name": "R-01", "totalU": 42}],
+                        "nodes": [{"id": "node-storage-01", "name": "node-storage-01", "rackId": "R-01", "uStart": 23, "uEnd": 24}],
+                    },
+                    "views": [
+                        {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                        {"id": "infra", "navLabel": "Infra", "kind": "infra-map", "adminOnly": True},
+                    ],
+                }
+            )
+            srv, col = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=admin_only_cfg,
+                capabilities={"infraMap": True, "diskFleet": True, "diskFleetCacheTtlSec": 30.0},
+            )
+            client_df_prov = col.get_client_config(is_admin=True)["providers"]["diskFleet"]
+            self.assertNotIn("filePath", client_df_prov)
+            self.assertNotIn("url", client_df_prov)
+            self.assertTrue(client_df_prov["enabled"])
+
+            t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+            t_srv.start()
+            port = srv.server_address[1]
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                try:
+                    conn.request("GET", "/ops-portal/api/disk-fleet", headers={"X-Forwarded-User": "regular-user"})
+                    r_403 = conn.getresponse()
+                    r_403.read()
+                    self.assertEqual(r_403.status, 403)
+
+                    conn.request(
+                        "GET",
+                        "/ops-portal/api/disk-fleet",
+                        headers={"Accept-Encoding": "gzip", "X-Forwarded-User": "ops-admin"},
+                    )
+                    r_adm = conn.getresponse()
+                    adm_gz = r_adm.read()
+                    self.assertEqual(r_adm.status, 200)
+                    self.assertEqual(r_adm.getheader("Content-Encoding"), "gzip")
+                    df_etag = r_adm.getheader("ETag")
+                    self.assertTrue(df_etag and df_etag.startswith('"'))
+
+                    adm_body = json.loads(gzip.decompress(adm_gz).decode("utf-8"))
+                    self.assertTrue(adm_body["available"])
+                    snap = adm_body["snapshot"]
+                    self.assertEqual(snap["summary"]["nodesTotal"], 2)
+                    self.assertEqual(snap["summary"]["drivesTotal"], 3)
+                    self.assertEqual(snap["summary"]["missingHotspareBays"], 1)
+                    self.assertEqual(snap["summary"]["replaceNowCount"], 1)
+                    self.assertEqual(snap["summary"]["replacePreventiveCount"], 1)
+                    self.assertEqual(snap["summary"]["healthyCount"], 2)
+                    self.assertEqual(snap["summary"]["byMedia"], {"hdd": 2, "ssd": 0, "nvme": 1})
+                    self.assertEqual(len(snap["actionQueue"]), 2)
+                    self.assertEqual(snap["actionQueue"][0]["verdict"], "replace_now")
+                    self.assertEqual(snap["actionQueue"][0]["serial"], "X940A0D5F9SG")
+
+                    # Conditional ETag -> 304 Not Modified
+                    conn.request(
+                        "GET",
+                        "/ops-portal/api/disk-fleet",
+                        headers={"If-None-Match": df_etag, "X-Forwarded-User": "ops-admin"},
+                    )
+                    r_304 = conn.getresponse()
+                    self.assertEqual(r_304.read(), b"")
+                    self.assertEqual(r_304.status, 304)
+
+                    # HEAD supported
+                    conn.request("HEAD", "/api/disk-fleet", headers={"X-Forwarded-User": "ops-admin"})
+                    r_head = conn.getresponse()
+                    self.assertEqual(r_head.read(), b"")
+                    self.assertEqual(r_head.status, 200)
+                finally:
+                    conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                col.close()
+
+            # 2. Public infra view masks serial numbers and internal IPv4s for non-admin viewers
+            public_infra_cfg = copy_cfg = dict(admin_only_cfg)
+            copy_cfg["views"] = [
+                {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                {"id": "infra", "navLabel": "Infra", "kind": "infra-map", "adminOnly": False},
+            ]
+            srv_pub, col_pub = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=public_infra_cfg,
+                capabilities={"infraMap": True, "diskFleet": True},
+            )
+            t_pub = threading.Thread(target=srv_pub.serve_forever, daemon=True)
+            t_pub.start()
+            try:
+                conn2 = http.client.HTTPConnection("127.0.0.1", srv_pub.server_address[1], timeout=3)
+                try:
+                    conn2.request("GET", "/api/disk-fleet", headers={"X-Forwarded-User": "regular-user"})
+                    r_v = conn2.getresponse()
+                    v_body = json.loads(r_v.read().decode("utf-8"))
+                    self.assertEqual(r_v.status, 200)
+                    v_raw_str = json.dumps(v_body, ensure_ascii=False)
+                    self.assertNotIn("198.51.100.21", v_raw_str)
+                    self.assertNotIn("198.51.100.86", v_raw_str)
+                    self.assertNotIn("X940A0D5F9SG", v_raw_str)
+                    self.assertEqual(v_body["snapshot"]["actionQueue"][0]["serial"], "X94****9SG")
+                finally:
+                    conn2.close()
+            finally:
+                srv_pub.shutdown()
+                srv_pub.server_close()
+                col_pub.close()
+
 
 if __name__ == "__main__":
     unittest.main()
-
