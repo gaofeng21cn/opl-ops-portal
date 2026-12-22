@@ -24,11 +24,13 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "infraMap": True,
     "computeStatus": True,
     "diskFleet": True,
+    "opticalFleet": True,
     "snapshotCacheTtlSec": 2.5,
     "publicOverviewCacheTtlSec": 30.0,
     "computeStatusCacheTtlSec": 15.0,
     "costLedgerCacheTtlSec": 30.0,
     "diskFleetCacheTtlSec": 30.0,
+    "opticalFleetCacheTtlSec": 30.0,
 }
 
 VALID_VIEW_KINDS = {"native", "iframe", "infra-map", "compute-status"}
@@ -168,29 +170,30 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         raise ConfigValidationError("Provider 'costLedger.staleThresholdSec' must be a number between 10 and 86400.")
     cl_prov["staleThresholdSec"] = float(cl_stale)
 
-    df_prov = providers.setdefault("diskFleet", {"enabled": False})
-    if not isinstance(df_prov, dict):
-        raise ConfigValidationError("Provider 'diskFleet' must be an object.")
-    df_url = df_prov.get("url")
-    if df_url is not None:
-        http_prefixes = ("ht" + "tp://", "ht" + "tps://")
-        if not isinstance(df_url, str) or (df_url.strip() and not df_url.strip().startswith(http_prefixes)):
-            raise ConfigValidationError("Provider 'diskFleet.url' must be a valid HTTP(S) URL string.")
-        df_prov["url"] = df_url.strip()
-    df_file = df_prov.get("filePath")
-    if df_file is not None:
-        if not isinstance(df_file, str) or "\x00" in df_file:
-            raise ConfigValidationError("Provider 'diskFleet.filePath' must be a valid file path string.")
-        df_prov["filePath"] = df_file.strip()
-    df_prov.setdefault("enabled", bool(df_prov.get("url") or df_prov.get("filePath")))
-    df_timeout = df_prov.setdefault("timeoutSec", 4.0)
-    if not isinstance(df_timeout, (int, float)) or isinstance(df_timeout, bool) or not (0.2 <= float(df_timeout) <= 30.0):
-        raise ConfigValidationError("Provider 'diskFleet.timeoutSec' must be a number between 0.2 and 30.")
-    df_prov["timeoutSec"] = float(df_timeout)
-    df_stale = df_prov.setdefault("staleThresholdSec", 691200.0)
-    if not isinstance(df_stale, (int, float)) or isinstance(df_stale, bool) or not (60.0 <= float(df_stale) <= 2592000.0):
-        raise ConfigValidationError("Provider 'diskFleet.staleThresholdSec' must be a number between 60 and 2592000.")
-    df_prov["staleThresholdSec"] = float(df_stale)
+    for weekly_name in ("diskFleet", "opticalFleet"):
+        wf_prov = providers.setdefault(weekly_name, {"enabled": False})
+        if not isinstance(wf_prov, dict):
+            raise ConfigValidationError(f"Provider '{weekly_name}' must be an object.")
+        wf_url = wf_prov.get("url")
+        if wf_url is not None:
+            http_prefixes = ("ht" + "tp://", "ht" + "tps://")
+            if not isinstance(wf_url, str) or (wf_url.strip() and not wf_url.strip().startswith(http_prefixes)):
+                raise ConfigValidationError(f"Provider '{weekly_name}.url' must be a valid HTTP(S) URL string.")
+            wf_prov["url"] = wf_url.strip()
+        wf_file = wf_prov.get("filePath")
+        if wf_file is not None:
+            if not isinstance(wf_file, str) or "\x00" in wf_file:
+                raise ConfigValidationError(f"Provider '{weekly_name}.filePath' must be a valid file path string.")
+            wf_prov["filePath"] = wf_file.strip()
+        wf_prov.setdefault("enabled", bool(wf_prov.get("url") or wf_prov.get("filePath")))
+        wf_timeout = wf_prov.setdefault("timeoutSec", 4.0)
+        if not isinstance(wf_timeout, (int, float)) or isinstance(wf_timeout, bool) or not (0.2 <= float(wf_timeout) <= 30.0):
+            raise ConfigValidationError(f"Provider '{weekly_name}.timeoutSec' must be a number between 0.2 and 30.")
+        wf_prov["timeoutSec"] = float(wf_timeout)
+        wf_stale = wf_prov.setdefault("staleThresholdSec", 691200.0)
+        if not isinstance(wf_stale, (int, float)) or isinstance(wf_stale, bool) or not (60.0 <= float(wf_stale) <= 2592000.0):
+            raise ConfigValidationError(f"Provider '{weekly_name}.staleThresholdSec' must be a number between 60 and 2592000.")
+        wf_prov["staleThresholdSec"] = float(wf_stale)
 
     views = out.setdefault("views", [{"id": "overview", "navLabel": "Overview", "kind": "native"}])
     if not isinstance(views, list) or len(views) == 0:
@@ -357,10 +360,15 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(df_ttl, (int, float)) or isinstance(df_ttl, bool) or df_ttl < 0 or df_ttl > 900:
         raise ConfigValidationError("'diskFleetCacheTtlSec' must be a number between 0 and 900.")
     merged["diskFleetCacheTtlSec"] = float(df_ttl)
+    of_ttl = merged.get("opticalFleetCacheTtlSec", 30.0)
+    if not isinstance(of_ttl, (int, float)) or isinstance(of_ttl, bool) or of_ttl < 0 or of_ttl > 900:
+        raise ConfigValidationError("'opticalFleetCacheTtlSec' must be a number between 0 and 900.")
+    merged["opticalFleetCacheTtlSec"] = float(of_ttl)
     merged["publicOverview"] = bool(merged.get("publicOverview", True))
     merged["infraMap"] = bool(merged.get("infraMap", True))
     merged["computeStatus"] = bool(merged.get("computeStatus", True))
     merged["diskFleet"] = bool(merged.get("diskFleet", True))
+    merged["opticalFleet"] = bool(merged.get("opticalFleet", True))
     return merged
 
 
@@ -465,5 +473,15 @@ def load_runtime_configs(
     if df_file_override:
         portal_cfg["providers"]["diskFleet"]["filePath"] = df_file_override.strip()
         portal_cfg["providers"]["diskFleet"]["enabled"] = True
+
+    of_url_override = os.environ.get("OPL_PORTAL_OPTICAL_FLEET_URL")
+    if of_url_override:
+        portal_cfg["providers"]["opticalFleet"]["url"] = of_url_override.strip()
+        portal_cfg["providers"]["opticalFleet"]["enabled"] = True
+
+    of_file_override = os.environ.get("OPL_PORTAL_OPTICAL_FLEET_FILE")
+    if of_file_override:
+        portal_cfg["providers"]["opticalFleet"]["filePath"] = of_file_override.strip()
+        portal_cfg["providers"]["opticalFleet"]["enabled"] = True
 
     return portal_cfg, capabilities

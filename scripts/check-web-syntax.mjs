@@ -414,10 +414,13 @@ assert.equal(lanes[3].emptyBayCount, 1);
 assert.equal(classifyDriveHardwareTier(sampleNode.drives[0]), "BOSS");
 assert.equal(isHotspareDrive(sampleNode.drives[3]), true);
 
-// Verify Swiss Switch Patch-Panel transceiver classification, chassis role tiering & inventory aggregation
+// Verify Swiss Switch Patch-Panel transceiver classification, chassis role tiering, inventory & optical DOM indexing
 const {
+  canonicalizeSwitchPortKey,
   classifyPortTransceiver,
   classifySwitchChassisRole,
+  computeOpticalFleetSig,
+  indexOpticalFleet,
   summarizeWiringInventory,
 } = await import("../web/js/infra/wiring-panel.js");
 
@@ -511,6 +514,82 @@ assert.equal(wiringInv.fibersPending, 1);
 assert.equal(wiringInv.jumboBonds, 1);
 assert.equal(wiringInv.interSwitchGbps, 200);
 assert.equal(wiringInv.bmcOnline, 1);
+
+assert.equal(canonicalizeSwitchPortKey("Ten-GE 2/0/18 (agg18)"), "2/0/18");
+assert.equal(canonicalizeSwitchPortKey("HundredGigE1/0/49"), "1/0/49");
+assert.equal(canonicalizeSwitchPortKey("eth-0-55"), "eth-0-55");
+
+const optIdx = indexOpticalFleet({
+  ok: true,
+  available: true,
+  collected_at: "2026-12-22T12:05:00Z",
+  snapshot: {
+    schemaVersion: 1,
+    collectedAt: "2026-12-22T12:05:00Z",
+    summary: {
+      switchesTotal: 2,
+      switchesDirectCount: 1,
+      switchesPeerMirrorCount: 1,
+      linksTotal: 2,
+      actionNowCount: 1,
+      cleanOrReplaceCount: 0,
+      watchCount: 0,
+      healthyCount: 1,
+      aocExemptCount: 1,
+      unacknowledgedActionCount: 0,
+      deltaCount: 0,
+      byMedia: { optical: 1, aoc: 1, dac: 0, pending: 0 },
+    },
+    switches: [
+      {
+        id: "sw-core-main",
+        coverageMode: "direct",
+        ports: [
+          {
+            port: "eth-0-55",
+            canonicalPort: "eth-0-55",
+            mediaKind: "AOC",
+            rxDbm: -0.47,
+            txExemption: "aoc_no_tx_mpd",
+            verdict: "healthy",
+          },
+        ],
+      },
+      {
+        id: "sw-stack-02",
+        coverageMode: "peer_mirror",
+        ports: [
+          {
+            port: "2/0/18",
+            canonicalPort: "2/0/18",
+            mediaKind: "OPTICAL",
+            peerRxDbm: -11.09,
+            verdict: "action_now",
+          },
+        ],
+      },
+    ],
+    links: [
+      {
+        id: "gpu-node-01:ens2f1",
+        nodeId: "gpu-node-01",
+        nic: "ens2f1",
+        switchId: "sw-stack-02",
+        switchPort: "Ten-GE 2/0/18",
+        canonicalSwitchPort: "2/0/18",
+        mediaKind: "OPTICAL",
+        hostRxDbm: -11.09,
+        legSkewDb: 8.79,
+        verdict: "action_now",
+        acknowledged: true,
+      },
+    ],
+  },
+});
+assert.equal(optIdx.available, true);
+assert.equal(optIdx.getSwitchPort("sw-stack-02", "Ten-GE 2/0/18")?.peerRxDbm, -11.09);
+assert.equal(optIdx.getLink("", "", "sw-stack-02", "2/0/18")?.nodeId, "gpu-node-01");
+assert.ok(computeOpticalFleetSig({ available: true, snapshot: { summary: { linksTotal: 2 } } }).includes("|2|"));
 
 console.log(
   JSON.stringify({

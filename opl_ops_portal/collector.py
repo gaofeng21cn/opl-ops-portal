@@ -40,6 +40,10 @@ from .disk_projection import (
     normalize_disk_fleet_snapshot_v1,
     redact_disk_fleet_for_viewer,
 )
+from .optical_projection import (
+    normalize_optical_fleet_snapshot_v1,
+    redact_optical_fleet_for_viewer,
+)
 
 
 class PortalCollector:
@@ -77,11 +81,16 @@ class PortalCollector:
             ttl_sec=float(capabilities.get("diskFleetCacheTtlSec", 30.0)),
             max_entries=6,
         )
+        self._optical_fleet_cache = SnapshotCache(
+            ttl_sec=float(capabilities.get("opticalFleetCacheTtlSec", 30.0)),
+            max_entries=6,
+        )
         self._bundle_lock = threading.Lock()
         self._cost_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._compute_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._compute_live_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._disk_fleet_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
+        self._optical_fleet_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._summary_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._alerts_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._infra_telemetry_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
@@ -95,7 +104,7 @@ class PortalCollector:
             full = copy.deepcopy(raw_cfg)
             full.pop("adminUsers", None)
             if isinstance(full.get("providers"), dict):
-                for priv_prov in ("computeStatus", "costLedger", "diskFleet"):
+                for priv_prov in ("computeStatus", "costLedger", "diskFleet", "opticalFleet"):
                     p_obj = full["providers"].get(priv_prov)
                     if isinstance(p_obj, dict):
                         p_obj.pop("filePath", None)
@@ -183,6 +192,18 @@ class PortalCollector:
             isinstance(df_prov, dict)
             and df_prov.get("enabled")
             and (df_prov.get("url") or df_prov.get("filePath"))
+        )
+
+    @property
+    def optical_fleet_enabled(self) -> bool:
+        if not self._capabilities.get("opticalFleet", True):
+            return False
+        provs = self._config.get("providers") or {}
+        of_prov = provs.get("opticalFleet") or {}
+        return bool(
+            isinstance(of_prov, dict)
+            and of_prov.get("enabled")
+            and (of_prov.get("url") or of_prov.get("filePath"))
         )
 
     @property
@@ -480,6 +501,44 @@ class PortalCollector:
             self._disk_fleet_bundles[admin_flag] = (cache_sig, bundle)
         return bundle
 
+    def get_optical_fleet(self) -> Dict[str, Any]:
+        return self._optical_fleet_cache.get_or_compute("optical_fleet", self._collect_optical_fleet)
+
+    def get_optical_fleet_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
+        base_payload = self.get_optical_fleet()
+        admin_flag = bool(is_admin)
+        cache_sig = (
+            id(base_payload.get("snapshot")),
+            base_payload.get("available"),
+            base_payload.get("collected_at"),
+            base_payload.get("is_stale"),
+            base_payload.get("error"),
+        )
+        with self._bundle_lock:
+            cached = self._optical_fleet_bundles.get(admin_flag)
+            if cached is not None and cached[0] == cache_sig:
+                return cached[1]
+
+        if admin_flag or not base_payload.get("snapshot"):
+            target_payload = base_payload
+        else:
+            target_payload = dict(base_payload)
+            target_payload["collector_host"] = ""
+            target_payload["snapshot"] = redact_optical_fleet_for_viewer(base_payload["snapshot"], mask_serials=True)
+
+        etag_basis = {
+            "role": "a" if admin_flag else "v",
+            "available": target_payload.get("available"),
+            "collected_at": target_payload.get("collected_at"),
+            "is_stale": target_payload.get("is_stale"),
+            "error": target_payload.get("error"),
+            "snapshot": target_payload.get("snapshot"),
+        }
+        bundle = self._encode_http_bundle(target_payload, etag_basis)
+        with self._bundle_lock:
+            self._optical_fleet_bundles[admin_flag] = (cache_sig, bundle)
+        return bundle
+
     def _fetch_provider_json_snapshot(
         self,
         prov_cfg: Dict[str, Any],
@@ -664,6 +723,48 @@ class PortalCollector:
             }
 
         norm_snap = normalize_disk_fleet_snapshot_v1(raw_payload, age_sec=age_sec, is_stale=is_stale)
+        return {
+            "ok": True,
+            "schemaVersion": 1,
+            "available": True,
+            "source": source_kind,
+            "updated_at": updated_at,
+            "collected_at": norm_snap.get("collectedAt"),
+            "collector_host": norm_snap.get("collectorHost", ""),
+            "age_sec": age_sec,
+            "stale_threshold_sec": stale_threshold_sec,
+            "is_stale": is_stale,
+            "snapshot": norm_snap,
+        }
+
+    def _collect_optical_fleet(self) -> Dict[str, Any]:
+        providers_cfg = self._config.get("providers") or {}
+        of_prov = providers_cfg.get("opticalFleet") or {}
+        raw_payload, source_kind, updated_at, last_error, age_sec, stale_threshold_sec, is_stale = (
+            self._fetch_provider_json_snapshot(
+                of_prov,
+                default_timeout=4.0,
+                default_stale=691200.0,
+                label="optical fleet snapshot",
+            )
+        )
+        if raw_payload is None:
+            return {
+                "ok": True,
+                "schemaVersion": 1,
+                "available": False,
+                "source": "none",
+                "updated_at": updated_at,
+                "collected_at": None,
+                "collector_host": "",
+                "age_sec": None,
+                "stale_threshold_sec": stale_threshold_sec,
+                "is_stale": False,
+                "error": last_error or "Optical fleet snapshot temporarily unavailable",
+                "snapshot": None,
+            }
+
+        norm_snap = normalize_optical_fleet_snapshot_v1(raw_payload, age_sec=age_sec, is_stale=is_stale)
         return {
             "ok": True,
             "schemaVersion": 1,
