@@ -3,8 +3,8 @@ import {
   fmtStorageGib,
   getUserDisplayParts,
   parseStorageVolumeDisplay,
-} from "../cost/format.js?v=20261222v5";
-import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261222v5";
+} from "../cost/format.js?v=20261222v6";
+import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261222v6";
 
 export function renderHeaderBar({ cfg, stats, filterMode, syncBadgeSpec, onSetFilterMode }) {
   const bar = el("div", "compute-head-card");

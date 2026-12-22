@@ -2248,6 +2248,69 @@ progress.compute-quota-meter::-moz-progress-bar {
   }
 }
 
+/* ==========================================================================
+ * Swiss Grid · Precision Hardware Chassis Telemetry (#view-overview)
+ * ========================================================================== */
+
+.banner-operational {
+  border-inline-start: 4px solid var(--opl-ok);
+}
+.banner-degraded,
+.banner-partial_tunnel {
+  border-inline-start: 4px solid var(--opl-warn);
+}
+.banner-critical,
+.banner-outage {
+  border-inline-start: 4px solid var(--opl-danger);
+}
+
+#kpi-section .section-title,
+#service-section .section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+#kpi-section .section-title::before,
+#service-section .section-title::before {
+  content: "";
+  inline-size: 4px;
+  block-size: 15px;
+  border-radius: 2px;
+  background: var(--opl-accent);
+  flex-shrink: 0;
+}
+
+article.kpi-card {
+  border-inline-start: 3.5px solid var(--opl-accent);
+}
+article.kpi-card.is-cap-ok {
+  border-inline-start-color: var(--opl-ok);
+}
+article.kpi-card.is-cap-warn {
+  border-inline-start-color: var(--opl-warn);
+}
+article.kpi-card.is-cap-danger {
+  border-inline-start-color: var(--opl-danger);
+}
+.kpi-value {
+  font-family: var(--opl-font-mono);
+}
+article.kpi-card .metric-pill {
+  border-radius: 6px;
+  background: var(--opl-bg-inset);
+  border-color: var(--opl-border-subtle);
+}
+article.kpi-card .metric-pill-value {
+  font-family: var(--opl-font-mono);
+}
+
+article.card {
+  border-block-start: 2.5px solid color-mix(in srgb, var(--opl-border-strong) 78%, var(--opl-accent) 22%);
+}
+article.card:hover {
+  border-block-start-color: var(--opl-accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,4 +1,4 @@
-import { el, fmtStorageGib, getUserDisplayParts } from "../cost/format.js?v=20261222v5";
+import { el, fmtStorageGib, getUserDisplayParts } from "../cost/format.js?v=20261222v6";
 import {
   buildAcceleratorSpecSummary,
   buildQuickLaunchRow,
@@ -9,7 +9,7 @@ import {
   ROOT_VOLUME_LABEL,
   stateDotTone,
   stripRedundantHostPrefix,
-} from "./state.js?v=20261222v5";
+} from "./state.js?v=20261222v6";
 
 export function renderHostSystemMeters(h, row) {
   const sysGrid = el("div", "compute-sys-meters");
@@ -246,7 +246,11 @@ export function renderAcceleratorHostCard(row, { cfg, bindPersistentDetails, onL
     ].join(" | ");
 
     const sTop = el("div", "compute-slot-top");
-    sTop.appendChild(el("span", "compute-slot-id", prefix));
+    const sIdWrap = el("span", "compute-slot-id-wrap");
+    const ledTone = isHold ? "warn" : isIdle ? "up" : hasLoadedService ? "svc" : "busy";
+    sIdWrap.appendChild(el("span", `compute-slot-led is-${ledTone}`));
+    sIdWrap.appendChild(el("span", "compute-slot-id", prefix));
+    sTop.appendChild(sIdWrap);
     sTop.appendChild(el("span", "compute-slot-owner", tagTxt));
     tile.appendChild(sTop);
 

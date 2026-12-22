@@ -702,3 +702,148 @@
   border-block-end: 1px solid var(--opl-border-subtle);
 }
 
+/* ==========================================================================
+ * Swiss Grid · Precision Hardware Chassis Telemetry (#view-compute v4)
+ * ========================================================================== */
+
+.compute-head-card {
+  border-inline-start: 3.5px solid var(--opl-accent);
+}
+
+.compute-card .section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.compute-card .section-title::before {
+  content: "";
+  inline-size: 4px;
+  block-size: 15px;
+  border-radius: 2px;
+  background: var(--opl-accent);
+  flex-shrink: 0;
+}
+
+.compute-rail-card {
+  border-inline-start: 3.5px solid var(--opl-border-strong);
+  transition: border-color 140ms var(--opl-ease), background-color 140ms var(--opl-ease);
+}
+.compute-kpi-rail > .compute-rail-card:nth-child(1) {
+  border-inline-start-color: var(--opl-accent);
+}
+.compute-kpi-rail > .compute-rail-card:nth-child(2) {
+  border-inline-start-color: color-mix(in srgb, var(--opl-accent) 62%, var(--opl-ok));
+}
+.compute-kpi-rail > .compute-rail-card:nth-child(3) {
+  border-inline-start-color: var(--opl-ok);
+}
+.compute-kpi-rail > .compute-rail-card:nth-child(4) {
+  border-inline-start-color: var(--opl-ink-muted);
+}
+.compute-rail-val {
+  font-family: var(--opl-font-mono);
+}
+
+/* Neutral Hardware Architecture Nameplate Chip */
+.compute-hw-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6.5px;
+  border-radius: 4px;
+  border: 1px solid var(--opl-border-strong);
+  background: var(--opl-bg-inset);
+  color: var(--opl-ink-secondary);
+  font-family: var(--opl-font-mono);
+  font-size: 0.67rem;
+  font-weight: 640;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* Recessed Accelerator Backplane Tray & PCIe/SXM Slot Cages */
+.compute-host-card {
+  border-inline-start: 3px solid var(--opl-border-strong);
+}
+.compute-host-card.has-free-gpu {
+  border-inline-start-color: var(--opl-ok);
+}
+.compute-host-card.has-hold-gpu {
+  border-inline-start-color: var(--opl-warn);
+}
+
+.compute-gpu-block {
+  background: var(--opl-bg-inset);
+  border-color: var(--opl-border);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.compute-slot-tile {
+  position: relative;
+  background: var(--opl-bg-surface);
+  box-shadow: inset 0 2px 0 var(--opl-border-strong);
+  transition: border-color 120ms var(--opl-ease), transform 120ms var(--opl-ease);
+}
+.compute-slot-tile.is-free {
+  box-shadow: inset 0 2px 0 var(--opl-ok);
+}
+.compute-slot-tile.is-busy {
+  box-shadow: inset 0 2px 0 var(--opl-accent);
+}
+.compute-slot-tile.is-hold {
+  box-shadow: inset 0 2px 0 var(--opl-warn);
+}
+.compute-slot-tile.is-service {
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--opl-accent) 60%, var(--opl-ink-muted));
+}
+
+.compute-slot-id-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.compute-slot-led {
+  inline-size: 6.5px;
+  block-size: 6.5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--opl-ink-muted);
+}
+.compute-slot-led.is-up {
+  background: var(--opl-ok);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--opl-ok) 22%, transparent);
+}
+.compute-slot-led.is-busy {
+  background: var(--opl-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--opl-accent) 22%, transparent);
+}
+.compute-slot-led.is-warn {
+  background: var(--opl-warn);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--opl-warn) 25%, transparent);
+}
+.compute-slot-led.is-svc {
+  background: color-mix(in srgb, var(--opl-accent) 70%, var(--opl-ink-secondary));
+}
+
+/* Architectural Left Rails on CPU Partition & Shared Storage Pool Cards */
+.compute-part-card.is-high-mem {
+  border-inline-start: 3.5px solid var(--opl-accent);
+}
+.compute-part-card.is-std-cpu {
+  border-inline-start: 3.5px solid color-mix(in srgb, var(--opl-accent) 55%, var(--opl-border-strong));
+}
+.compute-pool-card {
+  border-inline-start: 3.5px solid var(--opl-border-strong);
+}
+.compute-pool-card.is-primary {
+  border-inline-start-color: var(--opl-ok);
+}
+.compute-pool-card.is-restricted {
+  border-inline-start-color: var(--opl-warn);
+}
+.compute-pool-free {
+  font-family: var(--opl-font-mono);
+}
+
+
