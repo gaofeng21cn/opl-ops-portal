@@ -1,5 +1,5 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v3";
-import { formatMetric } from "./format.js?v=20261222v3";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v4";
+import { formatMetric } from "./format.js?v=20261222v4";
 import {
   computeDiskFleetSig,
   indexDiskFleet,
@@ -7,7 +7,7 @@ import {
   renderDiskFleetStage,
   renderDriveInspector,
   renderNodeDiskSummarySection,
-} from "./infra/disk-fleet-panel.js?v=20261222v3";
+} from "./infra/disk-fleet-panel.js?v=20261222v4";
 
 const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
 
@@ -105,6 +105,8 @@ export function createInfraMapView() {
   let activeGroupFilter = "";
   let diskVerdictFilter = "all";
   let diskMediaFilter = "all";
+  let diskCohortFilter = "all";
+  let diskSortMode = "topology";
   let selectedDriveKey = "";
   let searchQuery = "";
   let selectedId = "";
@@ -383,6 +385,7 @@ export function createInfraMapView() {
       mode = "disks";
       diskVerdictFilter = "all";
       diskMediaFilter = "all";
+      diskCohortFilter = "all";
     }
     render();
     requestAnimationFrame(() => {
@@ -1603,6 +1606,7 @@ export function createInfraMapView() {
         onOpenNodeDisks: (nid) => {
           diskVerdictFilter = "all";
           diskMediaFilter = "all";
+          diskCohortFilter = "all";
           searchQuery = nid;
           selectEntity(nid, "disks");
         },
@@ -1784,9 +1788,13 @@ export function createInfraMapView() {
           {
             verdictFilter: diskVerdictFilter,
             mediaFilter: diskMediaFilter,
+            cohortFilter: diskCohortFilter,
+            sortMode: diskSortMode,
             searchQuery,
             selectedDriveKey,
             selectedNodeId: selectedId,
+            infraGroups: cfg.groups || [],
+            infraNodes: cfg.nodes || [],
           },
           {
             onVerdictFilterChange: (nextFilter) => {
@@ -1795,6 +1803,14 @@ export function createInfraMapView() {
             },
             onMediaFilterChange: (nextMedia) => {
               diskMediaFilter = nextMedia;
+              render();
+            },
+            onCohortFilterChange: (nextCohort) => {
+              diskCohortFilter = nextCohort;
+              render();
+            },
+            onSortModeChange: (nextSort) => {
+              diskSortMode = nextSort;
               render();
             },
             onSelectDrive: selectDrive,
