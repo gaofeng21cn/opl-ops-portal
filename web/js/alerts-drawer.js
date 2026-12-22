@@ -1,4 +1,4 @@
-import { formatDurationSince } from "./format.js?v=20261221v6";
+import { formatDurationSince } from "./format.js?v=20261222v1";
 
 const DEFAULT_ALERT_NAMES = {
   NodeDown: "节点离线失联",
@@ -10,12 +10,7 @@ const DEFAULT_ALERT_NAMES = {
   ZfsPoolCapacityHigh: "ZFS 存储池容量高水位",
   ZfsPoolErrorsIncreasing: "ZFS 存储池读写校验错误",
   ZfsScrubOverdue: "ZFS 存储池巡检超期",
-  IcfsNearFullOsds: "ICFS 存在高水位 OSD",
-  IcfsOsdDown: "ICFS 存储 OSD 离线",
-  IcfsHealthError: "ICFS 存储集群健康异常",
-  IcfsPoolCapacityHigh: "ICFS 存储池容量高水位",
-  Icfs1pMountStale: "ICFS #1 共享存储挂载超时",
-  Icfs2pMountStale: "ICFS #2 共享存储挂载超时",
+  SharedStorageMountStale: "共享存储挂载超时",
   BmcHardwareCritical: "BMC 带外硬件严重告警",
   BmcUnreachable: "BMC 带外管理口不可达",
   SmartDiskUnhealthy: "磁盘健康检查异常",
@@ -48,11 +43,8 @@ const DEFAULT_ALERT_NAMES = {
   KeepalivedVipChanged: "控制面高可用虚拟 IP 发生切换",
   OpticalRxPowerLow: "光模块接收光功率偏弱",
   OpticalRxPowerCritical: "光模块接收光功率严重劣化",
-  IcfsRfilesCollectorStale: "文件数采集器刷新停滞",
-  IcfsSmallFileSpikeWarning: "目录小文件暴涨预警",
-  IcfsSmallFileSpikeCritical: "目录小文件激增严重告警",
-  IcfsMemberFilesRedZone: "目录小文件数量超限红区",
-  IcfsPoolProjectsFilesHigh: "存储池项目区文件总数偏高",
+  SmallFileSpikeWarning: "目录小文件暴涨预警",
+  SmallFileSpikeCritical: "目录小文件激增严重告警",
   OplNetHubEgressDegraded: "出网主干退化至备用通道",
   OplNetHubSyncStale: "出网路由缓存刷新超期",
 };

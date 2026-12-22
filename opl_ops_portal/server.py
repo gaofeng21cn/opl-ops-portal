@@ -523,6 +523,14 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bundle(collector.get_cost_ledger_bundle(is_admin=viewer["isAdmin"]), send_body=False)
                 return
 
+            if raw_path == "/api/compute-live" or raw_path.endswith("/api/compute-live"):
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                viewer = self._resolve_viewer()
+                self._send_bundle(collector.get_compute_live_bundle(is_admin=viewer["isAdmin"]), send_body=False)
+                return
+
             if raw_path == "/api/compute-status" or raw_path.endswith("/api/compute-status"):
                 if not collector.compute_status_enabled:
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
@@ -623,6 +631,14 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     return
                 viewer = self._resolve_viewer()
                 self._send_bundle(collector.get_cost_ledger_bundle(is_admin=viewer["isAdmin"]))
+                return
+
+            if raw_path == "/api/compute-live" or raw_path.endswith("/api/compute-live"):
+                if not collector.compute_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                viewer = self._resolve_viewer()
+                self._send_bundle(collector.get_compute_live_bundle(is_admin=viewer["isAdmin"]))
                 return
 
             if raw_path == "/api/compute-status" or raw_path.endswith("/api/compute-status"):

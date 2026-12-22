@@ -1,0 +1,428 @@
+{
+  "schemaVersion": 2,
+  "collectedAt": "2026-12-22T02:00:00Z",
+  "collectorHost": "ctrl-01.example.test",
+  "clusterName": "Example Compute Cluster",
+  "derivedState": "operational",
+  "domains": {
+    "compute": {
+      "status": "ok",
+      "collectedAt": "2026-12-22T02:00:00Z",
+      "ageSec": 12,
+      "staleAfterSec": 180,
+      "error": ""
+    },
+    "scheduler": {
+      "status": "ok",
+      "collectedAt": "2026-12-22T02:00:00Z",
+      "ageSec": 12,
+      "staleAfterSec": 180,
+      "error": ""
+    },
+    "storage": {
+      "status": "ok",
+      "collectedAt": "2026-12-22T01:58:00Z",
+      "ageSec": 132,
+      "staleAfterSec": 1200,
+      "error": ""
+    }
+  },
+  "scheduler": {
+    "kind": "slurm",
+    "ok": true,
+    "state": "operational",
+    "summary": {
+      "totalNodes": 3,
+      "onlineNodes": 3,
+      "allocCores": 128,
+      "idleCores": 224,
+      "downCores": 0,
+      "totalCores": 352,
+      "runningJobs": 6,
+      "pendingJobs": 1,
+      "preemptibleJobs": 0,
+      "userThrottledJobs": 0
+    },
+    "partitions": [
+      {
+        "id": "cpu",
+        "label": "CPU Queue",
+        "isDefault": true,
+        "isSubsetOf": null,
+        "nodeIds": [
+          "cpu-bigmem-01",
+          "cpu-std-01"
+        ],
+        "totalNodes": 2,
+        "onlineNodes": 2,
+        "allocCores": 128,
+        "idleCores": 224,
+        "downCores": 0,
+        "totalCores": 352,
+        "allocGpus": 0,
+        "idleGpus": 0,
+        "downGpus": 0,
+        "totalGpus": 0,
+        "runningJobs": 4,
+        "pendingJobs": 1
+      },
+      {
+        "id": "cpu-bigmem",
+        "label": "High-Memory Queue",
+        "isDefault": false,
+        "isSubsetOf": "cpu",
+        "nodeIds": [
+          "cpu-bigmem-01"
+        ],
+        "totalNodes": 1,
+        "onlineNodes": 1,
+        "allocCores": 96,
+        "idleCores": 160,
+        "downCores": 0,
+        "totalCores": 256,
+        "allocGpus": 0,
+        "idleGpus": 0,
+        "downGpus": 0,
+        "totalGpus": 0,
+        "runningJobs": 2,
+        "pendingJobs": 0
+      },
+      {
+        "id": "gpu",
+        "label": "GPU Queue",
+        "isDefault": false,
+        "isSubsetOf": null,
+        "nodeIds": [
+          "gpu-node-01"
+        ],
+        "totalNodes": 1,
+        "onlineNodes": 1,
+        "allocCores": 16,
+        "idleCores": 112,
+        "downCores": 0,
+        "totalCores": 128,
+        "allocGpus": 2,
+        "idleGpus": 2,
+        "downGpus": 0,
+        "totalGpus": 4,
+        "runningJobs": 2,
+        "pendingJobs": 0
+      }
+    ],
+    "nodes": {
+      "gpu-node-01": {
+        "managed": true,
+        "state": "mix",
+        "partitions": [
+          "gpu"
+        ],
+        "primaryPartition": "gpu",
+        "allocCores": 16,
+        "idleCores": 112,
+        "downCores": 0,
+        "totalCores": 128,
+        "allocMemGib": 64.0,
+        "totalMemGib": 512.0,
+        "allocGpus": 2,
+        "idleGpus": 2,
+        "downGpus": 0,
+        "totalGpus": 4,
+        "runningJobs": 2
+      },
+      "cpu-bigmem-01": {
+        "managed": true,
+        "state": "mix",
+        "partitions": [
+          "cpu",
+          "cpu-bigmem"
+        ],
+        "primaryPartition": "cpu-bigmem",
+        "allocCores": 96,
+        "idleCores": 160,
+        "downCores": 0,
+        "totalCores": 256,
+        "allocMemGib": 320.0,
+        "totalMemGib": 1024.0,
+        "allocGpus": 0,
+        "idleGpus": 0,
+        "downGpus": 0,
+        "totalGpus": 0,
+        "runningJobs": 2
+      },
+      "cpu-std-01": {
+        "managed": true,
+        "state": "mix",
+        "partitions": [
+          "cpu"
+        ],
+        "primaryPartition": "cpu",
+        "allocCores": 32,
+        "idleCores": 64,
+        "downCores": 0,
+        "totalCores": 96,
+        "allocMemGib": 64.0,
+        "totalMemGib": 256.0,
+        "allocGpus": 0,
+        "idleGpus": 0,
+        "downGpus": 0,
+        "totalGpus": 0,
+        "runningJobs": 2
+      }
+    }
+  },
+  "hardwareGroups": [
+    {
+      "id": "hw-accel",
+      "label": "AI Accelerator Nodes",
+      "kind": "accelerator",
+      "nodeIds": [
+        "gpu-node-01"
+      ],
+      "totalNodes": 1,
+      "onlineNodes": 1,
+      "totalCores": 128,
+      "usedCores": 20.5,
+      "totalMemGib": 512.0,
+      "usedMemGib": 96.0,
+      "totalGpus": 4,
+      "activeGpus": 1,
+      "holdGpus": 1,
+      "residentGpus": 0,
+      "reservedGpus": 0,
+      "offlineGpus": 0,
+      "idleGpus": 2,
+      "freeGpus": 2,
+      "serviceGpus": 0
+    },
+    {
+      "id": "hw-cpu-bigmem",
+      "label": "1TB High-Memory CPU Nodes",
+      "kind": "cpu",
+      "nodeIds": [
+        "cpu-bigmem-01"
+      ],
+      "totalNodes": 1,
+      "onlineNodes": 1,
+      "totalCores": 256,
+      "usedCores": 96.0,
+      "totalMemGib": 1024.0,
+      "usedMemGib": 320.0,
+      "totalGpus": 0,
+      "activeGpus": 0,
+      "holdGpus": 0,
+      "residentGpus": 0,
+      "reservedGpus": 0,
+      "offlineGpus": 0,
+      "idleGpus": 0,
+      "freeGpus": 0,
+      "serviceGpus": 0
+    },
+    {
+      "id": "hw-cpu-std",
+      "label": "Standard CPU Nodes",
+      "kind": "cpu",
+      "nodeIds": [
+        "cpu-std-01"
+      ],
+      "totalNodes": 1,
+      "onlineNodes": 1,
+      "totalCores": 96,
+      "usedCores": 32.0,
+      "totalMemGib": 256.0,
+      "usedMemGib": 64.0,
+      "totalGpus": 0,
+      "activeGpus": 0,
+      "holdGpus": 0,
+      "residentGpus": 0,
+      "reservedGpus": 0,
+      "offlineGpus": 0,
+      "idleGpus": 0,
+      "freeGpus": 0,
+      "serviceGpus": 0
+    }
+  ],
+  "nodes": [
+    {
+      "nodeId": "gpu-node-01",
+      "id": "gpu-node-01",
+      "hostName": "gpu-node-01",
+      "displayName": "Accelerator gpu-node-01",
+      "hardwareGroup": "hw-accel",
+      "roleLabel": "4x 80GB GPU",
+      "nodeMode": "interactive",
+      "ip": "192.0.2.11",
+      "sshCommand": "ssh 192.0.2.11",
+      "ok": true,
+      "state": "operational",
+      "cpuUtilPct1m": 16.0,
+      "cpuCores": 128,
+      "memoryUsedGib": 96.0,
+      "memoryTotalGib": 512.0,
+      "memoryPct": 18.8,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "A100 80GB",
+          "state": "active",
+          "utilPct": 85.0,
+          "memUsedMib": 65536.0,
+          "memTotalMib": 81920.0,
+          "ownerDetails": [
+            {
+              "userId": "alice",
+              "displayName": "Alice",
+              "vramMib": 65536.0,
+              "source": "cgroup_v2"
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "name": "A100 80GB",
+          "state": "hold",
+          "utilPct": 0.0,
+          "memUsedMib": 32768.0,
+          "memTotalMib": 81920.0,
+          "ownerDetails": [
+            {
+              "userId": "bob",
+              "displayName": "Bob",
+              "vramMib": 32768.0,
+              "source": "cgroup_v2"
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "name": "A100 80GB",
+          "state": "free",
+          "utilPct": 0.0,
+          "memUsedMib": 0.0,
+          "memTotalMib": 81920.0,
+          "ownerDetails": []
+        },
+        {
+          "index": 3,
+          "name": "A100 80GB",
+          "state": "free",
+          "utilPct": 0.0,
+          "memUsedMib": 0.0,
+          "memTotalMib": 81920.0,
+          "ownerDetails": []
+        }
+      ]
+    },
+    {
+      "nodeId": "cpu-bigmem-01",
+      "id": "cpu-bigmem-01",
+      "hostName": "cpu-bigmem-01",
+      "displayName": "BigMem cpu-bigmem-01",
+      "hardwareGroup": "hw-cpu-bigmem",
+      "roleLabel": "256T/1TB CPU",
+      "nodeMode": "interactive",
+      "ip": "192.0.2.21",
+      "sshCommand": "ssh 192.0.2.21",
+      "ok": true,
+      "state": "operational",
+      "cpuUtilPct1m": 37.5,
+      "cpuCores": 256,
+      "memoryUsedGib": 320.0,
+      "memoryTotalGib": 1024.0,
+      "memoryPct": 31.2,
+      "gpus": []
+    },
+    {
+      "nodeId": "cpu-std-01",
+      "id": "cpu-std-01",
+      "hostName": "cpu-std-01",
+      "displayName": "Std cpu-std-01",
+      "hardwareGroup": "hw-cpu-std",
+      "roleLabel": "96T/256G CPU",
+      "nodeMode": "interactive",
+      "ip": "192.0.2.31",
+      "sshCommand": "ssh 192.0.2.31",
+      "ok": true,
+      "state": "operational",
+      "cpuUtilPct1m": 33.3,
+      "cpuCores": 96,
+      "memoryUsedGib": 64.0,
+      "memoryTotalGib": 256.0,
+      "memoryPct": 25.0,
+      "gpus": []
+    }
+  ],
+  "storageVolumes": [
+    {
+      "id": "vol-pool-primary",
+      "mount": "/mnt/pool-primary",
+      "shortTitle": "Primary Work Pool",
+      "fullTitle": "Primary Work Pool",
+      "capacityLabel": "500.0 TiB",
+      "healthTag": "",
+      "poolRole": "ai_primary",
+      "sharedKey": "shared:primary",
+      "readOnly": false,
+      "usedGib": 180000.0,
+      "totalGib": 512000.0,
+      "usedPct": 35.2
+    }
+  ],
+  "userResources": [
+    {
+      "userKey": "alice",
+      "account": "alice",
+      "displayName": "Alice",
+      "roleTag": "Member",
+      "tier": "internal",
+      "cpuCoresUsed": 20.0,
+      "memUsedGib": 80.0,
+      "gpuCards": 1,
+      "gpuVramGib": 64.0,
+      "storageUsedGib": 2048.0,
+      "procCount": 3,
+      "activeHosts": [
+        "gpu-node-01"
+      ],
+      "topCommand": "torchrun",
+      "hostUsage": {
+        "gpu-node-01": {
+          "cpuCores": 20.0,
+          "memGib": 80.0,
+          "gpuCards": 1,
+          "gpuVramMib": 65536.0,
+          "procCount": 3,
+          "topCommand": "torchrun",
+          "source": "cgroup"
+        }
+      }
+    },
+    {
+      "userKey": "bob",
+      "account": "bob",
+      "displayName": "Bob",
+      "roleTag": "Member",
+      "tier": "internal",
+      "cpuCoresUsed": 4.0,
+      "memUsedGib": 16.0,
+      "gpuCards": 1,
+      "gpuVramGib": 32.0,
+      "storageUsedGib": 512.0,
+      "procCount": 1,
+      "activeHosts": [
+        "gpu-node-01"
+      ],
+      "topCommand": "python3",
+      "hostUsage": {
+        "gpu-node-01": {
+          "cpuCores": 4.0,
+          "memGib": 16.0,
+          "gpuCards": 1,
+          "gpuVramMib": 32768.0,
+          "procCount": 1,
+          "topCommand": "python3",
+          "source": "cgroup"
+        }
+      }
+    }
+  ]
+}

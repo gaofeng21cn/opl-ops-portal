@@ -8,11 +8,20 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const webDir = path.join(rootDir, "web");
 const jsDir = path.join(webDir, "js");
 
-const jsFiles = fs
-  .readdirSync(jsDir)
-  .filter((name) => name.endsWith(".js"))
-  .sort()
-  .map((name) => path.join(jsDir, name));
+function collectJsFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectJsFiles(full));
+    } else if (entry.name.endsWith(".js")) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+const jsFiles = collectJsFiles(jsDir);
 
 assert.ok(jsFiles.length >= 6, "Expected modular web/js/*.js files");
 
@@ -167,28 +176,54 @@ assert.ok(wbCss.includes("--opl-topbar-workbench-h"), "Workbench CSS must preser
 
 const { compactVolumeLabel, parseStorageVolumeDisplay } = await import("../web/js/cost-ledger.js");
 
-const s1 = parseStorageVolumeDisplay("icfs1p AI 主工作池 (698.5 TiB · vendor-a)", "/pool/icfs1p");
-assert.equal(s1.fullLabel, "ICFS #1 AI区 (698.5 TiB)");
-assert.equal(s1.shortTitle, "ICFS #1 AI区");
-assert.equal(s1.mountPath, "/pool/icfs1p");
+const s1 = parseStorageVolumeDisplay({
+  id: "vol-pool-primary",
+  mount: "/mnt/pool-primary",
+  shortTitle: "主工作存储池 #1",
+  fullTitle: "主工作存储池 #1",
+  capacityLabel: "488.3 TiB",
+  healthTag: "",
+  poolRole: "ai_primary",
+});
+assert.equal(s1.fullLabel, "主工作存储池 #1 (488.3 TiB)");
+assert.equal(s1.shortTitle, "主工作存储池 #1");
+assert.equal(s1.mountPath, "/mnt/pool-primary");
 
-const s2 = parseStorageVolumeDisplay("icfs2p 基因/ARGO 活跃池 (1.79 PiB)", "/pool/icfs2p");
-assert.equal(s2.fullLabel, "ICFS #2 基因区 (1.79 PiB)");
-assert.equal(compactVolumeLabel("icfs2p 基因/ARGO 活跃池 (1.79 PiB)"), "ICFS #2 基因区");
+const s2 = parseStorageVolumeDisplay("分析活跃存储池 #2 (1.50 PiB)", "/mnt/pool-secondary");
+assert.equal(s2.fullLabel, "分析活跃存储池 #2 (1.50 PiB)");
+assert.equal(compactVolumeLabel("分析活跃存储池 #2 (1.50 PiB)"), "分析活跃存储池 #2");
 
-const z1 = parseStorageVolumeDisplay("ZFS 冷归档库 #1 (node84 · 666T) [dg6:DEGRADED]", "stor-arch-z01");
-assert.equal(z1.fullLabel, "ZFS #1 冷归档区 (666 TiB)");
-assert.equal(z1.mountPath, "/pool/archive-z01");
-assert.equal(z1.healthTag, "dg6 降级维保");
+const z1 = parseStorageVolumeDisplay({
+  id: "vol-archive-01",
+  mount: "/mnt/archive-01",
+  shortTitle: "冷归档池 #1",
+  fullTitle: "冷归档池 #1",
+  capacityLabel: "600 TiB",
+  healthTag: "pool1:DEGRADED",
+  poolRole: "cold_archive",
+});
+assert.equal(z1.fullLabel, "冷归档池 #1 (600 TiB)");
+assert.equal(z1.mountPath, "/mnt/archive-01");
+assert.equal(z1.healthTag, "pool1 降级维保");
 
-const r6 = parseStorageVolumeDisplay("Dell R740XD 冷归档组 (6×230T) (6/6台在线)", "/data");
-assert.equal(r6.fullLabel, "RAID6 历史归档组 (6×230 TiB)");
-assert.equal(r6.mountPath, "/pool/archive");
+const r6 = parseStorageVolumeDisplay({
+  id: "vol-archive-group",
+  mount: "/mnt/archive-group",
+  shortTitle: "分布式归档组",
+  fullTitle: "分布式归档组",
+  capacityLabel: "1.20 PiB",
+  healthTag: "",
+  onlineNodes: 6,
+  totalNodes: 6,
+  poolRole: "cold_archive",
+});
+assert.equal(r6.fullLabel, "分布式归档组 (1.20 PiB)");
+assert.equal(r6.mountPath, "/mnt/archive-group");
 assert.equal(r6.onlineTag, "6/6 台在线");
 
-const lv = parseStorageVolumeDisplay("ai-ppu-01:/bmcp_lvm_fs");
-assert.equal(lv.fullLabel, "本地盘 · ai-ppu-01 (/bmcp_lvm_fs)");
-assert.equal(lv.shortTitle, "本地盘 · ai-ppu-01");
+const lv = parseStorageVolumeDisplay("gpu-node-01:/scratch");
+assert.equal(lv.fullLabel, "本地盘 · gpu-node-01 (/scratch)");
+assert.equal(lv.shortTitle, "本地盘 · gpu-node-01");
 
 console.log(
   JSON.stringify({
