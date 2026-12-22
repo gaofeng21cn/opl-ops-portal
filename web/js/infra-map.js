@@ -1,5 +1,5 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v4";
-import { formatMetric } from "./format.js?v=20261222v4";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v5";
+import { formatMetric } from "./format.js?v=20261222v5";
 import {
   computeDiskFleetSig,
   indexDiskFleet,
@@ -7,7 +7,7 @@ import {
   renderDiskFleetStage,
   renderDriveInspector,
   renderNodeDiskSummarySection,
-} from "./infra/disk-fleet-panel.js?v=20261222v4";
+} from "./infra/disk-fleet-panel.js?v=20261222v5";
 
 const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
 
