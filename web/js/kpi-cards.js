@@ -1,5 +1,5 @@
-import { formatMetric } from "./format.js?v=20261222v5";
-import { renderIconSvg } from "./icons.js?v=20261222v5";
+import { formatMetric } from "./format.js?v=20261222v6";
+import { renderIconSvg } from "./icons.js?v=20261222v6";
 
 export function createKpiSection({ onJumpView }) {
   const sectionEl = document.getElementById("kpi-section");
@@ -157,6 +157,7 @@ export function createKpiSection({ onJumpView }) {
       gridEl.appendChild(article);
 
       cardRefs.set(card.id, {
+        article,
         cfg: card,
         valEl,
         capTextEl,
@@ -206,11 +207,15 @@ export function createKpiSection({ onJumpView }) {
           const level = clamped >= dangerPct ? "is-danger" : clamped >= warnPct ? "is-warn" : "";
           ref.capBarFillEl.className = `cap-fill${level ? ` ${level}` : ""}`;
           ref.capTextEl.className = `kpi-cap-inline${level ? ` ${level}` : ""}`;
+          ref.article.classList.toggle("is-cap-danger", clamped >= dangerPct);
+          ref.article.classList.toggle("is-cap-warn", clamped >= warnPct && clamped < dangerPct);
+          ref.article.classList.toggle("is-cap-ok", clamped < warnPct);
         } else {
           ref.capStrongEl.textContent = "--";
           ref.capBarFillEl.style.width = "0%";
           ref.capBarFillEl.className = "cap-fill";
           ref.capTextEl.className = "kpi-cap-inline";
+          ref.article.classList.remove("is-cap-danger", "is-cap-warn", "is-cap-ok");
         }
       }
 

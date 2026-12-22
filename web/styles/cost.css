@@ -965,3 +965,41 @@ button.cost-kpi-action.is-active {
     align-self: start;
   }
 }
+
+/* ==========================================================================
+ * Swiss Grid · Precision Hardware Chassis Telemetry (/cost/ FinOps Alignment)
+ * ========================================================================== */
+
+.cost-hero-card {
+  border-inline-start: 3.5px solid var(--opl-accent);
+}
+
+.cost-bento-kpi {
+  border-inline-start: 3.5px solid var(--opl-border-strong);
+}
+.cost-bento-strip > .cost-bento-kpi:nth-child(1) {
+  border-inline-start-color: var(--opl-accent);
+}
+.cost-bento-strip > .cost-bento-kpi:nth-child(2) {
+  border-inline-start-color: var(--opl-ok);
+}
+.cost-bento-strip > .cost-bento-kpi:nth-child(3) {
+  border-inline-start-color: var(--opl-cost-storage, var(--opl-warn));
+}
+.cost-bento-strip > .cost-bento-kpi.cost-kpi-action {
+  border-inline-start-color: var(--opl-warn);
+}
+
+.cost-rate-col {
+  border-block-start: 2.5px solid var(--opl-border-strong);
+}
+.cost-rate-grid > .cost-rate-col:nth-child(1) {
+  border-block-start-color: var(--opl-accent);
+}
+.cost-rate-grid > .cost-rate-col:nth-child(2) {
+  border-block-start-color: var(--opl-warn);
+}
+.cost-rate-grid > .cost-rate-col:nth-child(3) {
+  border-block-start-color: var(--opl-cost-token, #6d4aff);
+}
+

@@ -1,5 +1,5 @@
-import { el, fmtStorageGib, parseStorageVolumeDisplay } from "../cost/format.js?v=20261222v5";
-import { stripRedundantHostPrefix } from "./state.js?v=20261222v5";
+import { el, fmtStorageGib, parseStorageVolumeDisplay } from "../cost/format.js?v=20261222v6";
+import { stripRedundantHostPrefix } from "./state.js?v=20261222v6";
 
 export function normalizeStorageGuidance(v, isHighActive) {
   const raw = String(v?.guidance || "").trim();
@@ -68,6 +68,9 @@ export function renderStorageGuidanceSection(volInfo, storageDomain = null) {
       const pLeft = el("div", "compute-pool-title-wrap");
       pLeft.appendChild(el("strong", "compute-pool-title", disp.fullLabel));
       const pMountRow = el("div", "compute-pool-mount");
+      pMountRow.appendChild(
+        el("span", "compute-hw-chip", v.poolRole === "ai_primary" ? "NVMe 加速温池" : "分布式共享温池"),
+      );
       if (displayMount) pMountRow.appendChild(el("span", "compute-mono-sub", `挂载路径 ${displayMount}`));
       if (disp.onlineTag) pMountRow.appendChild(el("span", "badge badge-neutral", disp.onlineTag));
       if (disp.healthTag) pMountRow.appendChild(el("span", "badge badge-warn", disp.healthTag));

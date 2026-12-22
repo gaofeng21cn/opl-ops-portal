@@ -1,11 +1,11 @@
-import { el, getUserDisplayParts } from "../cost/format.js?v=20261222v5";
+import { el, getUserDisplayParts } from "../cost/format.js?v=20261222v6";
 import {
   buildQuickLaunchRow,
   formatScopedCores,
   getUserScopeUsage,
   ROOT_VOLUME_LABEL,
   stateDotTone,
-} from "./state.js?v=20261222v5";
+} from "./state.js?v=20261222v6";
 
 function buildPartitionEntries(stats) {
   const cpuRows = stats.hostRows.filter((r) => r.discrete.length === 0);
@@ -181,13 +181,14 @@ export function renderCpuPartitionsSection(stats, { cfg, filterMode, bindPersist
       .filter(Boolean)
       .join(" · ");
 
-    const pCard = el("article", "compute-part-card");
+    const pCard = el("article", `compute-part-card ${isHighMem ? "is-high-mem" : "is-std-cpu"}`);
 
     const pHead = el("div", "compute-host-head");
     const pTop = el("div", "compute-host-head-top");
     const pTitleRow = el("div", "compute-node-top");
     pTitleRow.appendChild(el("span", `dot ${onlineRows.length === rows.length ? "up" : "warn"}`));
     pTitleRow.appendChild(el("strong", "compute-node-title", partTitle));
+    pTitleRow.appendChild(el("span", "compute-hw-chip", isHighMem ? "大内存并行架构" : "双路通用架构"));
     pTitleRow.appendChild(el("span", "compute-mini-tag", `-p ${pid}`));
     pTop.appendChild(pTitleRow);
 

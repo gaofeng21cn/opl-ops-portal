@@ -414,6 +414,104 @@ assert.equal(lanes[3].emptyBayCount, 1);
 assert.equal(classifyDriveHardwareTier(sampleNode.drives[0]), "BOSS");
 assert.equal(isHotspareDrive(sampleNode.drives[3]), true);
 
+// Verify Swiss Switch Patch-Panel transceiver classification, chassis role tiering & inventory aggregation
+const {
+  classifyPortTransceiver,
+  classifySwitchChassisRole,
+  summarizeWiringInventory,
+} = await import("../web/js/infra/wiring-panel.js");
+
+assert.equal(classifyPortTransceiver({ port: "C49", speedGbps: 100 }, { plane: "biz207" }), "QSFP28");
+assert.equal(classifyPortTransceiver({ port: "eth-0-17", speedGbps: 25, mtu: 9000 }, { plane: "stor12" }), "SFP28");
+assert.equal(classifyPortTransceiver({ port: "Ten-GE1/0/1", speedGbps: 10 }, { plane: "biz207" }), "SFP_PLUS");
+assert.equal(classifyPortTransceiver({ port: "GE-01", speedGbps: 1 }, { plane: "oob208" }), "RJ45");
+
+assert.equal(
+  classifySwitchChassisRole({ id: "sw-core-main", plane: "biz207", supportedPlanes: ["biz207", "stor12"] }, 0),
+  "core",
+);
+assert.equal(
+  classifySwitchChassisRole({ id: "sw-stack-01", plane: "biz207", role: "万兆跨框堆叠成员 1 (IRF-1)" }, 1),
+  "stack",
+);
+assert.equal(
+  classifySwitchChassisRole({ id: "sw-oob-01", plane: "oob208", role: "1GbE 带外 BMC 管理交换机" }, 2),
+  "oob",
+);
+
+const wiringInv = summarizeWiringInventory(
+  {
+    interSwitchLabel: "2×100G LACP",
+    switches: [
+      {
+        id: "sw-core-main",
+        plane: "biz207",
+        supportedPlanes: ["biz207", "stor12"],
+        uplinks: [{ bandwidthGbps: 200, bottleneck: false }],
+        portPanels: [
+          {
+            label: "25G SFP28",
+            dualRowOddEven: true,
+            ports: [
+              { port: "eth-0-1", short: "01", speedGbps: 25, plane: "stor12", mtu: 9000, state: "active" },
+              { port: "eth-0-2", short: "02", speedGbps: 25, plane: "biz207", state: "pending" },
+            ],
+          },
+          {
+            label: "100G QSFP28",
+            ports: [{ port: "eth-0-55", short: "C55", speedGbps: 100, plane: "uplink", state: "uplink" }],
+          },
+        ],
+      },
+      {
+        id: "sw-oob-01",
+        plane: "oob208",
+        portPanels: [
+          {
+            label: "1G RJ45",
+            ports: [
+              { port: "GE-01", short: "01", speedGbps: 1, plane: "oob208", state: "active" },
+              { port: "GE-02", short: "02", speedGbps: 1, plane: "idle", state: "idle" },
+            ],
+          },
+        ],
+      },
+    ],
+    nodes: [
+      {
+        id: "stor-node-01",
+        oobIp: "bmc-01",
+        links: [
+          {
+            ifName: "bond0",
+            plane: "stor12",
+            mtu: 9000,
+            bandwidthGbps: 50,
+            cables: [
+              { nic: "ens1f0", switchId: "sw-core-main", switchPort: "eth-0-1", speedGbps: 25 },
+              { nic: "ens1f1", switchId: "sw-core-main", switchPort: "eth-0-2", speedGbps: 25, status: "unplugged" },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  { totals: { rx_bps: 1250000000, tx_bps: 750000000, bonds_degraded: 0 }, nodes: { "stor-node-01": { bmc_reachable: true } } },
+);
+assert.equal(wiringInv.switchesTotal, 2);
+assert.equal(wiringInv.portsTotal, 5);
+assert.equal(wiringInv.portsActive, 3);
+assert.equal(wiringInv.portsPending, 1);
+assert.equal(wiringInv.portsJumbo, 1);
+assert.deepEqual(wiringInv.byTransceiver.QSFP28, { active: 1, total: 1 });
+assert.deepEqual(wiringInv.byTransceiver.SFP28, { active: 1, total: 2 });
+assert.deepEqual(wiringInv.byTransceiver.RJ45, { active: 1, total: 2 });
+assert.equal(wiringInv.fibersActive, 1);
+assert.equal(wiringInv.fibersPending, 1);
+assert.equal(wiringInv.jumboBonds, 1);
+assert.equal(wiringInv.interSwitchGbps, 200);
+assert.equal(wiringInv.bmcOnline, 1);
+
 console.log(
   JSON.stringify({
     ok: true,
