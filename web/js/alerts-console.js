@@ -1,6 +1,6 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261223v2";
-import { formatDurationSince } from "./format.js?v=20261223v2";
-import { formatRelativeRemaining } from "./metrics/formatters.js?v=20261223v2";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261223v3";
+import { formatDurationSince } from "./format.js?v=20261223v3";
+import { formatRelativeRemaining } from "./metrics/formatters.js?v=20261223v3";
 
 const DURATION_PRESETS = [
   { label: "2 小时", sec: 7200 },
@@ -31,6 +31,13 @@ export function createAlertsConsoleView({ onSilencesChanged }) {
   let searchQuery = "";
   let toastTimer = null;
 
+  let matchersBox = null;
+  let endsAtInput = null;
+  let createdByInput = null;
+  let commentInput = null;
+  let dialogError = null;
+  let submitBtn = null;
+
   const dialog = document.createElement("dialog");
   dialog.className = "obs-dialog";
   dialog.setAttribute("closedby", "any");
@@ -51,13 +58,6 @@ export function createAlertsConsoleView({ onSilencesChanged }) {
       if (pressedOutside && isOutside(e)) dialog.close();
     });
   }
-
-  let matchersBox = null;
-  let endsAtInput = null;
-  let createdByInput = null;
-  let commentInput = null;
-  let dialogError = null;
-  let submitBtn = null;
 
   function showToast(msg, kind = "ok") {
     const existing = root.querySelector(".obs-toast");

@@ -1,4 +1,4 @@
-import { formatDurationSince } from "../format.js?v=20261223v2";
+import { formatDurationSince } from "../format.js?v=20261223v3";
 
 export const VERDICT_META = {
   replace_now: {

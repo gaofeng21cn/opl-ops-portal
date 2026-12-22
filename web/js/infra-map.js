@@ -1,5 +1,5 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261223v2";
-import { formatMetric } from "./format.js?v=20261223v2";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261223v3";
+import { formatMetric } from "./format.js?v=20261223v3";
 import {
   classifyNodeDomain,
   computeDiskFleetSig,
@@ -9,7 +9,7 @@ import {
   renderDiskFleetStage,
   renderDriveInspector,
   renderNodeDiskSummarySection,
-} from "./infra/disk-fleet-panel.js?v=20261223v2";
+} from "./infra/disk-fleet-panel.js?v=20261223v3";
 import {
   classifySwitchChassisRole,
   computeOpticalFleetSig,
@@ -18,7 +18,7 @@ import {
   renderSwitchOpticalInspectorSection,
   renderWiringStage,
   SWITCH_ROLE_META,
-} from "./infra/wiring-panel.js?v=20261223v2";
+} from "./infra/wiring-panel.js?v=20261223v3";
 
 const RACK_ROLE_TAG = {
   switch: "SW",

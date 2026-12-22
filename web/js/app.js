@@ -1,12 +1,12 @@
-import { createAlertsDrawer } from "./alerts-drawer.js?v=20261223v2";
-import { renderCodeRichText } from "./format.js?v=20261223v2";
-import { createFrameRouter } from "./frame-router.js?v=20261223v2";
-import { createKpiSection } from "./kpi-cards.js?v=20261223v2";
-import { createServiceNavigation } from "./service-cards.js?v=20261223v2";
-import { onThemeChange, toggleTheme } from "./theme.js?v=20261223v2";
+import { createAlertsDrawer } from "./alerts-drawer.js?v=20261223v3";
+import { renderCodeRichText } from "./format.js?v=20261223v3";
+import { createFrameRouter } from "./frame-router.js?v=20261223v3";
+import { createKpiSection } from "./kpi-cards.js?v=20261223v3";
+import { createServiceNavigation } from "./service-cards.js?v=20261223v3";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261223v3";
 
-const INFRA_CSS_HREF = "web/styles/infra.css?v=20261223v2";
-const OBS_CSS_HREF = "web/styles/observability.css?v=20261223v2";
+const INFRA_CSS_HREF = "web/styles/infra.css?v=20261223v3";
+const OBS_CSS_HREF = "web/styles/observability.css?v=20261223v3";
 const POST_LOGIN_HASH_KEY = "opl_post_login_hash";
 
 let portalConfig = null;
@@ -121,7 +121,7 @@ async function ensureInfraView() {
   infraModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureInfraStylesheet(),
-      import("./infra-map.js?v=20261223v2"),
+      import("./infra-map.js?v=20261223v3"),
     ]);
     const view = mod.createInfraMapView();
     if (portalConfig) {
@@ -151,7 +151,7 @@ async function ensureComputeView() {
   if (computeView) return computeView;
   if (computeModulePromise) return computeModulePromise;
   computeModulePromise = (async () => {
-    const mod = await import("./compute-status.js?v=20261223v2");
+    const mod = await import("./compute-status.js?v=20261223v3");
     const view = mod.createComputeStatusView({
       canLocateInfra: (nodeId) => canLocateInfraEntity(nodeId),
       onLocateInfra: async (nodeId) => {
@@ -238,7 +238,7 @@ async function ensureMetricsView() {
   metricsModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./metrics-dashboard.js?v=20261223v2"),
+      import("./metrics-dashboard.js?v=20261223v3"),
     ]);
     const view = mod.createMetricsDashboardView({
       onRangeChange: (viewId, nextRange) => {
@@ -274,7 +274,7 @@ async function ensureAlertsConsoleView() {
   alertsConsoleModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./alerts-console.js?v=20261223v2"),
+      import("./alerts-console.js?v=20261223v3"),
     ]);
     const view = mod.createAlertsConsoleView({
       onSilencesChanged: async () => {
@@ -302,7 +302,7 @@ async function ensurePromqlView() {
   promqlModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./promql-console.js?v=20261223v2"),
+      import("./promql-console.js?v=20261223v3"),
     ]);
     const view = mod.createPromqlConsoleView();
     const promCfg = activeViewsList.find((v) => v.kind === "promql-console") || {};
@@ -439,7 +439,7 @@ const router = createFrameRouter({
           mv.setActiveView(viewId);
           fetchMetricsDashboard(viewId, null, { force: false });
         })
-        .catch(() => {});
+        .catch((err) => console.warn("Failed to load metrics-dashboard view:", err));
     } else if (curKind === "alerts-console") {
       ensureAlertsConsoleView()
         .then((av) => {
@@ -447,11 +447,11 @@ const router = createFrameRouter({
           if (!isBooting) refreshAll();
           fetchSilences();
         })
-        .catch(() => {});
+        .catch((err) => console.warn("Failed to load alerts-console view:", err));
     } else if (curKind === "promql-console") {
       ensurePromqlView()
         .then((pv) => pv.onActivate())
-        .catch(() => {});
+        .catch((err) => console.warn("Failed to load promql-console view:", err));
     }
   },
   onRetryProbe: () => refreshAll(),
