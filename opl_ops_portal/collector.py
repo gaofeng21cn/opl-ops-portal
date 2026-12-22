@@ -70,6 +70,7 @@ _LIVE_COMPUTE_USER_KEYS = (
     "storageUsedGib",
     "procCount",
     "activeHosts",
+    "hostUsage",
     "topCommand",
 )
 
