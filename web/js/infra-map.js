@@ -1793,6 +1793,8 @@ export function createInfraMapView() {
             searchQuery,
             selectedDriveKey,
             selectedNodeId: selectedId,
+            infraGroups: cfg.groups || [],
+            infraNodes: cfg.nodes || [],
           },
           {
             onVerdictFilterChange: (nextFilter) => {

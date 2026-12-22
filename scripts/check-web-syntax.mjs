@@ -240,8 +240,9 @@ const volState = dedupeVolumes(v2Fixture);
 assert.equal(volState.writableVols.length, 1);
 
 const {
+  buildServerCohorts,
   classifyDriveHardwareTier,
-  classifyServerCohort,
+  classifyNodeDomain,
   computeDiskFleetSig,
   indexDiskFleet,
   isHotspareDrive,
@@ -268,8 +269,8 @@ const diskIdx = indexDiskFleet({
     },
     actionQueue: [
       {
-        nodeId: "stor-arch-d06",
-        driveId: "stor-arch-d06:Slot 1",
+        nodeId: "stor-cold-06",
+        driveId: "stor-cold-06:Slot 1",
         slot: "Slot 1",
         verdict: "replace_now",
         verdictLabel: "立即更换",
@@ -278,13 +279,13 @@ const diskIdx = indexDiskFleet({
     ],
     nodes: [
       {
-        id: "stor-arch-d06",
-        group: "grp-dell",
+        id: "stor-cold-06",
+        group: "grp-cold",
         worstVerdict: "replace_now",
         counts: { total: 5, replaceNow: 1, replacePreventive: 1, watch: 0, healthy: 3 },
         drives: [
           {
-            id: "stor-arch-d06:BOSS M.2 Slot 0",
+            id: "stor-cold-06:BOSS M.2 Slot 0",
             slot: "BOSS M.2 Slot 0",
             device: "iDRAC:DELLBOSS",
             media: "SSD",
@@ -294,7 +295,7 @@ const diskIdx = indexDiskFleet({
             verdictLabel: "健康在役",
           },
           {
-            id: "stor-arch-d06:NVMe 0",
+            id: "stor-cold-06:NVMe 0",
             slot: "NVMe 0",
             device: "/dev/nvme0n1",
             media: "NVMe",
@@ -304,7 +305,7 @@ const diskIdx = indexDiskFleet({
             verdictLabel: "健康在役",
           },
           {
-            id: "stor-arch-d06:Disk sdb",
+            id: "stor-cold-06:Disk sdb",
             slot: "Disk sdb",
             device: "/dev/sdb",
             media: "SSD",
@@ -314,7 +315,7 @@ const diskIdx = indexDiskFleet({
             verdictLabel: "健康在役",
           },
           {
-            id: "stor-arch-d06:Slot 0",
+            id: "stor-cold-06:Slot 0",
             slot: "Slot 0",
             device: "megaraid,0",
             media: "HDD",
@@ -324,7 +325,7 @@ const diskIdx = indexDiskFleet({
             verdictLabel: "健康在役",
           },
           {
-            id: "stor-arch-d06:Slot 1",
+            id: "stor-cold-06:Slot 1",
             slot: "Slot 1",
             device: "megaraid,1",
             media: "HDD",
@@ -333,7 +334,7 @@ const diskIdx = indexDiskFleet({
             verdictLabel: "立即更换",
           },
           {
-            id: "stor-arch-d06:Slot 23",
+            id: "stor-cold-06:Slot 23",
             slot: "Slot 23",
             device: "空盘位",
             media: "BAY",
@@ -351,18 +352,49 @@ assert.equal(diskIdx.driveMap.size, 6);
 assert.deepEqual(diskIdx.tierTotals, { BOSS: 1, NVMe: 1, SSD: 1, HDD: 2 });
 assert.ok(computeDiskFleetSig({ available: true, snapshot: { summary: { drivesTotal: 5 } } }).includes("|5|"));
 
-// Verify 9-cohort server taxonomy & 4-tier intra-chassis lane partitioning
-assert.equal(classifyServerCohort({ id: "stor-arch-z01", group: "grp-zfs" }).id, "stor-zfs");
-assert.equal(classifyServerCohort({ id: "stor-arch-d06", group: "grp-dell" }).id, "stor-dell");
-assert.equal(classifyServerCohort({ id: "stor-icfs2p-01", group: "grp-icfs" }).id, "stor-icfs2p");
-assert.equal(classifyServerCohort({ id: "stor-icfs1p-02", group: "grp-icfs" }).id, "stor-icfs1p");
-assert.equal(classifyServerCohort({ id: "ai-a100-01", group: "grp-ai" }).id, "comp-gpu");
-assert.equal(classifyServerCohort({ id: "cpu-epyc-03", group: "grp-cpu" }).id, "comp-epyc");
-assert.equal(classifyServerCohort({ id: "cpu-std-01", group: "grp-cpu" }).id, "comp-std");
-assert.equal(classifyServerCohort({ id: "cpu-xeon-04", group: "grp-cpu" }).id, "comp-xeon");
-assert.equal(classifyServerCohort({ id: "svc-edge-01", group: "grp-ctrl" }).id, "ctrl-edge");
+// Verify generic 3-domain / multi-family server cohort taxonomy & 4-tier intra-chassis lane partitioning
+assert.equal(classifyNodeDomain({ id: "stor-cold-06", group: "grp-cold" }), "storage");
+assert.equal(classifyNodeDomain({ id: "gpu-node-01", group: "grp-gpu" }), "compute");
+assert.equal(classifyNodeDomain({ id: "ops-ctrl-01", group: "grp-ctrl" }), "control");
 
-const sampleNode = diskIdx.nodeMap.get("stor-arch-d06");
+const testCohorts = buildServerCohorts(
+  [
+    { id: "stor-jbod-01", group: "grp-jbod", role: "60 盘高密 ZFS 冷池", counts: { total: 60 } },
+    { id: "stor-poola-01", group: "grp-dist", role: "分布式存储池 A 节点", counts: { total: 56 } },
+    { id: "stor-poola-02", group: "grp-dist", role: "分布式存储池 A 节点", counts: { total: 56 } },
+    { id: "stor-poolb-01", group: "grp-dist", role: "分布式存储池 B 节点", counts: { total: 28 } },
+    { id: "stor-poolb-02", group: "grp-dist", role: "分布式存储池 B 节点", counts: { total: 28 } },
+    { id: "gpu-node-01", group: "grp-gpu", role: "GPU 加速计算节点", counts: { total: 10 } },
+    { id: "cpu-bigmem-01", group: "grp-cpu", role: "大内存 CPU 计算节点", counts: { total: 10 } },
+    { id: "cpu-bigmem-02", group: "grp-cpu", role: "大内存 CPU 计算节点", counts: { total: 10 } },
+    { id: "cpu-blade-01", group: "grp-cpu", role: "高密刀片 CPU 计算节点", counts: { total: 2 } },
+    { id: "cpu-blade-02", group: "grp-cpu", role: "高密刀片 CPU 计算节点", counts: { total: 2 } },
+    { id: "cpu-blade-03", group: "grp-cpu", role: "高密刀片 CPU 计算节点", counts: { total: 2 } },
+    { id: "cpu-blade-04", group: "grp-cpu", role: "高密刀片 CPU 计算节点", counts: { total: 2 } },
+    { id: "ops-ctrl-01", group: "grp-ctrl", role: "控制面节点", counts: { total: 4 } },
+  ],
+  [
+    { id: "grp-ctrl", title: "控制高可用与边界网关", shortTitle: "控制与边界" },
+    { id: "grp-gpu", title: "GPU 加速计算池", shortTitle: "GPU 算力" },
+    { id: "grp-cpu", title: "并行 CPU 计算池", shortTitle: "CPU 算力" },
+    { id: "grp-dist", title: "分布式存储集群", shortTitle: "分布式存储" },
+    { id: "grp-jbod", title: "高密 ZFS 冷归档池", shortTitle: "ZFS 冷池" },
+  ],
+);
+assert.deepEqual(
+  testCohorts.map((c) => [c.domain, c.id, c.gridCols]),
+  [
+    ["storage", "grp-jbod", "single"],
+    ["storage", "grp-dist:stor-poola", "single"],
+    ["storage", "grp-dist:stor-poolb", "pair"],
+    ["compute", "grp-gpu", "triple"],
+    ["compute", "grp-cpu:cpu-bigmem", "pair"],
+    ["compute", "grp-cpu:cpu-blade", "quad"],
+    ["control", "grp-ctrl", "triple"],
+  ],
+);
+
+const sampleNode = diskIdx.nodeMap.get("stor-cold-06");
 const lanes = partitionNodeDriveLanes(sampleNode.drives);
 assert.deepEqual(
   lanes.map((l) => l.tierId),

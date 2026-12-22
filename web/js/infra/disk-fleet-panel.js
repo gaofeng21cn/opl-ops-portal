@@ -44,125 +44,21 @@ export const DOMAIN_META = {
     id: "storage",
     order: 1,
     title: "分层存储底座",
-    subtitle: "按存储池架构与机箱形态分区：高密 ZFS JBOD 冷池、24 盘 MegaRAID 冷归档组与 ICFS 双分布式温池独立成组",
+    subtitle: "按存储池拓扑与机箱盘位密度分区：高密 JBOD 冷池、硬件 RAID 归档组与分布式多池温存储独立成组",
   },
   compute: {
     id: "compute",
     order: 2,
     title: "异构算力集群",
-    subtitle: "按加速卡与 CPU 微架构分区：GPU/PPU 加速节点、1TB 大内存 EPYC、通用标准 CPU 与双子星刀片节点分级陈列",
+    subtitle: "按加速卡与 CPU 微架构分区：GPU/PPU 加速节点、大内存并行节点、标准计算节点与高密刀片分级陈列",
   },
   control: {
     id: "control",
     order: 3,
     title: "控制高可用与门户边界中枢",
-    subtitle: "承载 Slurm / FreeIPA 主备控制面、Open OnDemand 门户与全网监控引擎的核心基础设施主机",
+    subtitle: "承载调度/认证主备控制面、Web 工作台门户与实时监控引擎的核心基础设施主机",
   },
 };
-
-export const COHORT_DEFS = [
-  {
-    id: "stor-zfs",
-    domain: "storage",
-    order: 10,
-    filterGroup: "stor-zfs",
-    title: "60 盘高密 ZFS 冷归档主池",
-    archTag: "4U 60-Bay JBOD · OpenZFS RAIDZ2",
-    gridCols: "single",
-  },
-  {
-    id: "stor-dell",
-    domain: "storage",
-    order: 20,
-    filterGroup: "stor-dell",
-    title: "24 盘 RAID6 单机只读冷归档组",
-    archTag: "2U R740xd2 · BOSS M.2 + 24×12TB MegaRAID",
-    gridCols: "pair",
-  },
-  {
-    id: "stor-icfs2p",
-    domain: "storage",
-    order: 30,
-    filterGroup: "stor-icfs",
-    title: "ICFS #2 基因区分布式温存储池",
-    archTag: "4U AS13000G7 · NVMe 加速 + SSD 系统 + 50×20TB OSD",
-    gridCols: "single",
-  },
-  {
-    id: "stor-icfs1p",
-    domain: "storage",
-    order: 40,
-    filterGroup: "stor-icfs",
-    title: "ICFS #1 AI 区分布式温存储池",
-    archTag: "2U SA5214M5 · NVMe 加速 + SSD 系统 + 24×16TB OSD",
-    gridCols: "pair",
-  },
-  {
-    id: "stor-general",
-    domain: "storage",
-    order: 45,
-    filterGroup: "stor-general",
-    title: "通用存储服务器组",
-    archTag: "存储节点",
-    gridCols: "pair",
-  },
-  {
-    id: "comp-gpu",
-    domain: "compute",
-    order: 50,
-    filterGroup: "comp-gpu",
-    title: "GPU / PPU 异构加速计算池",
-    archTag: "4U 加速服务器 · 本地 NVMe / ZFS 高速暂存",
-    gridCols: "pair",
-  },
-  {
-    id: "comp-epyc",
-    domain: "compute",
-    order: 60,
-    filterGroup: "comp-cpu",
-    title: "1TB 大内存并行 CPU 计算池 (EPYC)",
-    archTag: "2U SR7520/R7525 · BOSS M.2 + 8×8TB SAS RAID6",
-    gridCols: "triple",
-  },
-  {
-    id: "comp-std",
-    domain: "compute",
-    order: 70,
-    filterGroup: "comp-cpu",
-    title: "通用标准 CPU 计算池 (Standard)",
-    archTag: "2U SA5212M5 · 系统 SSD + 12 盘本地 ZFS",
-    gridCols: "triple",
-  },
-  {
-    id: "comp-xeon",
-    domain: "compute",
-    order: 80,
-    filterGroup: "comp-cpu",
-    title: "双子星高密刀片 CPU 计算池 (Xeon Blade)",
-    archTag: "2U 四子星高密刀片 · 纯 NVMe / SSD 架构",
-    gridCols: "quad",
-  },
-  {
-    id: "comp-general",
-    domain: "compute",
-    order: 85,
-    filterGroup: "comp-cpu",
-    title: "通用计算节点组",
-    archTag: "计算节点",
-    gridCols: "triple",
-  },
-  {
-    id: "ctrl-edge",
-    domain: "control",
-    order: 90,
-    filterGroup: "ctrl-edge",
-    title: "控制双机 HA 与门户边界网关",
-    archTag: "SmartRAID 主备控制面 · R740 边界网关",
-    gridCols: "triple",
-  },
-];
-
-const COHORT_BY_ID = new Map(COHORT_DEFS.map((c) => [c.id, c]));
 
 export const HARDWARE_TIER_META = {
   BOSS: {
@@ -170,7 +66,7 @@ export const HARDWARE_TIER_META = {
     order: 1,
     chip: "M.2 BOSS",
     laneTitle: "BOSS M.2 引导卡",
-    laneHint: "PCIe Riser 独立双 M.2 RAID1 系统盘",
+    laneHint: "PCIe Riser 独立双 M.2 RAID1 系统引导盘",
     laneCls: "is-lane-boss",
     tileCls: "is-tier-boss",
   },
@@ -203,6 +99,8 @@ export const HARDWARE_TIER_META = {
   },
 };
 
+const NATURAL_COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -220,12 +118,7 @@ export function classifyDriveHardwareTier(drive) {
   const dev = String(drive.device || "");
   const role = String(drive.role || "");
   const model = String(drive.model || "");
-  if (
-    /^BOSS\b/i.test(slot) ||
-    dev.toUpperCase().includes("DELLBOSS") ||
-    role.toUpperCase().includes("DELLBOSS") ||
-    model.toUpperCase().includes("DELLBOSS")
-  ) {
+  if (/\bBOSS\b/i.test(slot) || /\bBOSS\b/i.test(dev) || /\bBOSS\b/i.test(role) || /\bBOSS\b/i.test(model)) {
     return "BOSS";
   }
   if (drive.media === "NVMe" || String(drive.protocol || "").toUpperCase() === "NVME") {
@@ -265,7 +158,6 @@ export function partitionNodeDriveLanes(drives = []) {
     const emptyBays = list.length - physDrives.length;
     const hotspares = physDrives.filter(isHotspareDrive).length;
 
-    // Summarize distinct capacities cleanly (e.g. "2 × 480GB" or "24 × 12TB")
     const capCounts = new Map();
     for (const d of physDrives) {
       const cap = String(d.capacityLabel || "").replace(/\s+/g, "") || tierId;
@@ -277,11 +169,10 @@ export function partitionNodeDriveLanes(drives = []) {
     if (hotspares > 0) specParts.push(`含 ${hotspares} 热备`);
     if (emptyBays > 0) specParts.push(`缺 ${emptyBays} 热备槽`);
 
-    // Extract concise mountpoint or RAID role tag
     const mountTags = new Set();
     for (const d of physDrives) {
       const r = String(d.role || "");
-      for (const m of r.matchAll(/(\/[A-Za-z0-9._/-]*)/g)) {
+      for (const m of r.matchAll(/(?:^|[\s(])(\/[A-Za-z0-9._/-]*)/g)) {
         const mp = m[1];
         if (mp && !mp.startsWith("/c0") && !mp.startsWith("/c1") && !mp.startsWith("/dev")) {
           mountTags.add(mp);
@@ -290,8 +181,8 @@ export function partitionNodeDriveLanes(drives = []) {
       if (r.includes("ZFS ")) {
         const zm = r.match(/ZFS\s+([A-Za-z0-9_-]+)/);
         if (zm) mountTags.add(`ZFS:${zm[1]}`);
-      } else if (r.includes("ICFS")) {
-        mountTags.add("ICFS OSD");
+      } else if (/\bOSD\b/i.test(r)) {
+        mountTags.add("分布式 OSD");
       }
     }
     const mountSummary =
@@ -299,62 +190,212 @@ export function partitionNodeDriveLanes(drives = []) {
         ? `${[...mountTags].slice(0, 2).join(", ")} 等 ${mountTags.size} 卷`
         : [...mountTags].slice(0, 3).join(", ");
 
-    lanes.append
-      ? null
-      : lanes.push({
-          tierId,
-          meta,
-          drives: list,
-          physicalCount: physDrives.length,
-          emptyBayCount: emptyBays,
-          hotspareCount: hotspares,
-          specLabel: specParts.join(" · "),
-          mountSummary,
-        });
+    lanes.push({
+      tierId,
+      meta,
+      drives: list,
+      physicalCount: physDrives.length,
+      emptyBayCount: emptyBays,
+      hotspareCount: hotspares,
+      specLabel: specParts.join(" · "),
+      mountSummary,
+    });
   }
   return lanes;
 }
 
-export function classifyServerCohort(node) {
-  const id = String(node?.id || "").toLowerCase();
-  const grp = String(node?.group || "").toLowerCase();
-  const role = String(node?.role || "");
-  const model = String(node?.serverModel || "");
-
-  if (id.startsWith("stor-arch-z") || grp === "grp-zfs" || (id.startsWith("stor-") && /60\s*盘|ZFS/i.test(role))) {
-    return COHORT_BY_ID.get("stor-zfs");
-  }
-  if (id.startsWith("stor-arch-d") || grp === "grp-dell" || /R740xd2/i.test(model)) {
-    return COHORT_BY_ID.get("stor-dell");
-  }
-  if (id.startsWith("stor-icfs2p")) {
-    return COHORT_BY_ID.get("stor-icfs2p");
-  }
-  if (id.startsWith("stor-icfs1p") || grp === "grp-icfs") {
-    return COHORT_BY_ID.get("stor-icfs1p");
-  }
-  if (id.startsWith("stor-") || id.includes("storage") || grp.includes("stor")) {
-    return COHORT_BY_ID.get("stor-general");
-  }
-  if (id.startsWith("ai-") || grp === "grp-ai" || /GPU|PPU/i.test(role)) {
-    return COHORT_BY_ID.get("comp-gpu");
-  }
-  if (id.startsWith("cpu-epyc")) {
-    return COHORT_BY_ID.get("comp-epyc");
-  }
-  if (id.startsWith("cpu-std")) {
-    return COHORT_BY_ID.get("comp-std");
-  }
-  if (id.startsWith("cpu-xeon")) {
-    return COHORT_BY_ID.get("comp-xeon");
-  }
-  if (id.startsWith("cpu-") || grp === "grp-cpu" || /计算节点|Slurm/i.test(role)) {
-    return COHORT_BY_ID.get("comp-general");
-  }
-  return COHORT_BY_ID.get("ctrl-edge");
+export function extractHostPrefixFamily(nodeId) {
+  const raw = String(nodeId || "").trim().toLowerCase();
+  if (!raw) return "host";
+  const stripped = raw.replace(/[-_.]?\d+[a-z]?$/, "");
+  return stripped || raw;
 }
 
-const NATURAL_COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+export function classifyNodeDomain(node, infraNodeMeta = null) {
+  const tier = String(node?.tier || infraNodeMeta?.tier || "").toLowerCase();
+  const id = String(node?.id || "").toLowerCase();
+  const grp = String(node?.group || infraNodeMeta?.group || "").toLowerCase();
+  const role = String(node?.role || infraNodeMeta?.role || "");
+
+  if (
+    tier === "storage" ||
+    /^stor[-_]/i.test(id) ||
+    /stor|zfs|raid|ceph|nas|san/i.test(grp) ||
+    /存储|归档|ZFS|OSD/i.test(role)
+  ) {
+    return "storage";
+  }
+  if (
+    tier === "gpu" ||
+    tier === "ai" ||
+    tier === "cpu" ||
+    /^(?:ai|gpu|ppu|cpu|comp)[-_]/i.test(id) ||
+    /ai|gpu|cpu|comp/i.test(grp) ||
+    /计算|加速|GPU|PPU|Slurm|刀片/i.test(role)
+  ) {
+    return "compute";
+  }
+  return "control";
+}
+
+function chooseGridColsForCohort(nodes) {
+  let maxDrives = 0;
+  for (const nd of nodes) {
+    const cnt = Math.max(Number(nd.counts?.total) || 0, (nd.drives || []).length);
+    if (cnt > maxDrives) maxDrives = cnt;
+  }
+  if (maxDrives >= 36) return "single";
+  if (maxDrives >= 16) return "pair";
+  if (maxDrives <= 4 && nodes.length >= 4) return "quad";
+  if (nodes.length === 2 || nodes.length === 4) return "pair";
+  return "triple";
+}
+
+function cleanRoleCohortTitle(roleText, fallbackTitle) {
+  const raw = String(roleText || "").trim();
+  if (!raw) return fallbackTitle;
+  const cleaned = raw
+    .replace(/\s*\((?:MDS|MON|Ganesha)[^)]*\)\s*/gi, "")
+    .replace(/\s*主存储节点/g, "分布式存储池")
+    .replace(/\s*存储节点/g, "存储池")
+    .replace(/\s*计算节点/g, "计算池")
+    .replace(/\s*节点/g, "节点组")
+    .trim();
+  return cleaned || fallbackTitle;
+}
+
+function summarizeCohortArchTag(nodes) {
+  const models = [];
+  const ctrls = [];
+  let maxDrives = 0;
+  for (const nd of nodes) {
+    const m = String(nd.serverModel || "").replace(/\s*\([^)]*\)/g, "").trim();
+    if (m && !models.includes(m)) models.push(m);
+    const c = String(nd.controllerSummary || "").trim();
+    if (c && !ctrls.includes(c)) ctrls.push(c);
+    maxDrives = Math.max(maxDrives, Number(nd.counts?.total) || (nd.drives || []).length);
+  }
+  const parts = [];
+  if (models.length === 1) parts.push(models[0]);
+  else if (models.length === 2) parts.push(models.join(" / "));
+  if (ctrls.length === 1) parts.push(ctrls[0]);
+  if (maxDrives > 0) parts.push(`单机至多 ${maxDrives} 盘`);
+  return parts.slice(0, 3).join(" · ");
+}
+
+/**
+ * Dynamically partitions a cluster's server list into homogeneous hardware cohorts
+ * using `infra-map.json` group metadata + hostname prefix families & chassis density,
+ * with zero hardcoded deployment hostnames.
+ */
+export function buildServerCohorts(nodes = [], infraGroups = [], infraNodes = []) {
+  const groupMetaMap = new Map();
+  (infraGroups || []).forEach((g, idx) => {
+    if (g && g.id) groupMetaMap.set(String(g.id), { ...g, order: idx });
+  });
+  const infraNodeMap = new Map();
+  for (const n of infraNodes || []) {
+    if (n && n.id) infraNodeMap.set(String(n.id), n);
+  }
+
+  // Step 1: Group nodes by (domain, baseGroupKey)
+  const baseGroups = new Map();
+  for (const nd of nodes) {
+    const inf = infraNodeMap.get(nd.id) || null;
+    const domain = classifyNodeDomain(nd, inf);
+    const rawGroup = String(nd.group || inf?.group || "").trim();
+    const baseKey = rawGroup || `${domain}:${extractHostPrefixFamily(nd.id)}`;
+    if (!baseGroups.has(baseKey)) {
+      baseGroups.set(baseKey, {
+        baseKey,
+        rawGroup,
+        domain,
+        gMeta: groupMetaMap.get(rawGroup) || null,
+        nodes: [],
+      });
+    }
+    baseGroups.get(baseKey).nodes.push(nd);
+  }
+
+  // Step 2: Split multi-family base groups when >= 2 prefix families each have >= 2 sibling servers
+  // (e.g., dual distributed storage pools or multi-architecture CPU sub-clusters sharing one network group)
+  const cohorts = [];
+  for (const bg of baseGroups.values()) {
+    const byFamily = new Map();
+    for (const nd of bg.nodes) {
+      const fam = extractHostPrefixFamily(nd.id);
+      if (!byFamily.has(fam)) byFamily.set(fam, []);
+      byFamily.get(fam).push(nd);
+    }
+    const multiNodeFamilies = [...byFamily.entries()].filter(([, list]) => list.length >= 2);
+    const shouldSplitSubfamilies =
+      multiNodeFamilies.length >= 2 && multiNodeFamilies.reduce((acc, [, l]) => acc + l.length, 0) === bg.nodes.length;
+
+    const baseOrder = bg.gMeta ? bg.gMeta.order * 10 : 500;
+    const filterGroup = bg.rawGroup || bg.baseKey;
+    const filterLabel =
+      bg.gMeta?.shortTitle?.replace(/\s*\([^)]*\)\s*$/, "").trim() ||
+      bg.gMeta?.title ||
+      cleanRoleCohortTitle(bg.nodes[0]?.role, bg.baseKey);
+
+    if (!shouldSplitSubfamilies) {
+      const title =
+        bg.gMeta?.title ||
+        cleanRoleCohortTitle(bg.nodes[0]?.role, `${DOMAIN_META[bg.domain]?.title || "服务器组"} (${bg.baseKey})`);
+      cohorts.push({
+        id: bg.baseKey,
+        domain: bg.domain,
+        filterGroup,
+        filterLabel,
+        order: baseOrder,
+        maxDrives: Math.max(...bg.nodes.map((n) => Number(n.counts?.total) || (n.drives || []).length), 0),
+        title,
+        archTag: summarizeCohortArchTag(bg.nodes),
+        gridCols: chooseGridColsForCohort(bg.nodes),
+        nodes: bg.nodes,
+      });
+    } else {
+      const sortedFamilies = multiNodeFamilies.sort((a, b) => {
+        const maxA = Math.max(...a[1].map((n) => Number(n.counts?.total) || 0), 0);
+        const maxB = Math.max(...b[1].map((n) => Number(n.counts?.total) || 0), 0);
+        if (maxB !== maxA) return maxB - maxA;
+        return NATURAL_COLLATOR.compare(a[0], b[0]);
+      });
+      sortedFamilies.forEach(([fam, famNodes], subIdx) => {
+        const subTitle = cleanRoleCohortTitle(
+          famNodes[0]?.role,
+          `${bg.gMeta?.title || filterLabel} (${fam.toUpperCase()})`,
+        );
+        cohorts.push({
+          id: `${bg.baseKey}:${fam}`,
+          domain: bg.domain,
+          filterGroup,
+          filterLabel,
+          order: baseOrder + subIdx,
+          maxDrives: Math.max(...famNodes.map((n) => Number(n.counts?.total) || (n.drives || []).length), 0),
+          title: subTitle,
+          archTag: summarizeCohortArchTag(famNodes),
+          gridCols: chooseGridColsForCohort(famNodes),
+          nodes: famNodes,
+        });
+      });
+    }
+  }
+
+  // Within Storage domain, keep densest storage enclosures (60-bay / 56-bay / 24-bay) cleanly ordered
+  cohorts.sort((a, b) => {
+    const domA = DOMAIN_META[a.domain]?.order ?? 9;
+    const domB = DOMAIN_META[b.domain]?.order ?? 9;
+    if (domA !== domB) return domA - domB;
+    if (a.domain === "storage" && a.filterGroup !== b.filterGroup && b.maxDrives !== a.maxDrives) {
+      return b.maxDrives - a.maxDrives;
+    }
+    if (a.order !== b.order) return a.order - b.order;
+    return NATURAL_COLLATOR.compare(a.id, b.id);
+  });
+
+  return cohorts;
+}
 
 function compareNodesInCohort(a, b, sortMode = "topology") {
   if (sortMode === "risk") {
@@ -615,12 +656,11 @@ function driveMatchesMediaFilter(drive, mediaFilter) {
   return drive.media === mediaFilter;
 }
 
-function nodeMatchesCohortFilter(cohort, cohortFilter) {
+function cohortMatchesFilter(cohort, cohortFilter) {
   if (!cohortFilter || cohortFilter === "all") return true;
-  if (cohortFilter === "domain:storage") return cohort.domain === "storage";
-  if (cohortFilter === "domain:compute") return cohort.domain === "compute";
-  if (cohortFilter === "stor-icfs") return cohort.filterGroup === "stor-icfs";
-  if (cohortFilter === "comp-cpu") return cohort.filterGroup === "comp-cpu";
+  if (cohortFilter.startsWith("domain:")) {
+    return cohort.domain === cohortFilter.slice("domain:".length);
+  }
   return cohort.id === cohortFilter || cohort.filterGroup === cohortFilter;
 }
 
@@ -726,7 +766,6 @@ function renderNodeChassisCard(nd, visibleDrives, { selectedNodeId, selectedDriv
   );
   nCard.dataset.diskNodeCard = nd.id;
 
-  // Chassis Front-Bezel Header
   const nHead = el("header", "disk-node-card__head");
   const nLeft = el("div", "disk-node-card__title-wrap");
   const topLine = el("div", "disk-node-card__title-row");
@@ -829,6 +868,8 @@ export function renderDiskFleetStage(
     searchQuery = "",
     selectedDriveKey = "",
     selectedNodeId = "",
+    infraGroups = [],
+    infraNodes = [],
   } = {},
   {
     onVerdictFilterChange,
@@ -861,6 +902,14 @@ export function renderDiskFleetStage(
   const prevCnt = Number(s.replacePreventiveCount) || 0;
   const watchCnt = Number(s.watchCount) || 0;
   const healthyCnt = Number(s.healthyCount) || 0;
+
+  const allCohorts = buildServerCohorts(fleetIdx.nodes, infraGroups, infraNodes);
+  const nodeCohortMap = new Map();
+  for (const ch of allCohorts) {
+    for (const nd of ch.nodes) {
+      nodeCohortMap.set(nd.id, ch);
+    }
+  }
 
   // 1. 4-Card Verdict KPI Summary Row
   const kpiGrid = el("div", "disk-kpi-grid");
@@ -934,7 +983,8 @@ export function renderDiskFleetStage(
       if (verdictFilter === "replace_now" && act.verdict !== "replace_now") return false;
       if (verdictFilter === "replace_preventive" && act.verdict !== "replace_preventive") return false;
       const nd = fleetIdx.nodeMap.get(act.nodeId) || { id: act.nodeId };
-      if (cohortFilter !== "all" && !nodeMatchesCohortFilter(classifyServerCohort(nd), cohortFilter)) {
+      const ch = nodeCohortMap.get(act.nodeId);
+      if (ch && cohortFilter !== "all" && !cohortMatchesFilter(ch, cohortFilter)) {
         return false;
       }
       if (!driveMatchesMediaFilter(act, mediaFilter)) return false;
@@ -953,7 +1003,7 @@ export function renderDiskFleetStage(
         el(
           "span",
           "disk-section-sub",
-          "已关联 docs/hardware-rma-list.md 专用备件号 (P/N) 与防拔错盘 SOP；点击任意工单可在右侧查看 SMART / Redfish 原始计数器",
+          "已绑定硬件 RMA 台账专用备件号 (P/N) 与防拔错盘 SOP；点击任意工单可在右侧查看 SMART / Redfish 原始计数器",
         ),
       );
       orderHead.appendChild(orderTitleWrap);
@@ -1064,7 +1114,6 @@ export function renderDiskFleetStage(
   );
   matrixHead.appendChild(titleSide);
 
-  // Sort mode toggle ("按编号顺序" vs "异常节点置顶")
   const sortGroup = el("div", "infra-seg-group disk-sort-toggle");
   for (const [sid, slbl] of [
     ["topology", "按架构编号顺序"],
@@ -1080,38 +1129,23 @@ export function renderDiskFleetStage(
   matrixHead.appendChild(sortGroup);
   matrixSec.appendChild(matrixHead);
 
-  // Dual Filter Bar: Row A = Server Architecture Cohort Filter | Row B = Verdict + Hardware Tier Filter
+  // Dual Filter Bar: Row A = Dynamic Server Architecture Cohort Pills | Row B = Verdict + Hardware Tier Filter
   const controlsStack = el("div", "disk-controls-stack");
 
-  // Compute cohort counts across all nodes for quick filter chips
-  const cohortCounts = {
-    all: fleetIdx.nodes.length,
-    "domain:storage": 0,
-    "stor-zfs": 0,
-    "stor-dell": 0,
-    "stor-icfs": 0,
-    "comp-gpu": 0,
-    "comp-cpu": 0,
-    "ctrl-edge": 0,
-  };
-  for (const nd of fleetIdx.nodes) {
-    const ch = classifyServerCohort(nd);
-    if (ch.domain === "storage") cohortCounts["domain:storage"] += 1;
-    if (ch.filterGroup in cohortCounts) cohortCounts[ch.filterGroup] += 1;
+  const filterGroupsMap = new Map();
+  for (const ch of allCohorts) {
+    if (!filterGroupsMap.has(ch.filterGroup)) {
+      filterGroupsMap.set(ch.filterGroup, { id: ch.filterGroup, label: ch.filterLabel, count: 0 });
+    }
+    filterGroupsMap.get(ch.filterGroup).count += ch.nodes.length;
   }
 
   const cohortBar = el("div", "disk-filter-row");
   cohortBar.appendChild(el("span", "disk-filter-lbl", "服务器组："));
   const cohortPills = [
-    ["all", `全部架构 (${cohortCounts.all})`],
-    ["stor-zfs", `ZFS 高密冷池 (${cohortCounts["stor-zfs"]})`],
-    ["stor-dell", `Dell RAID6 归档 (${cohortCounts["stor-dell"]})`],
-    ["stor-icfs", `ICFS 双温池 (${cohortCounts["stor-icfs"]})`],
-    ["comp-gpu", `GPU / PPU 加速 (${cohortCounts["comp-gpu"]})`],
-    ["comp-cpu", `CPU 计算池 (${cohortCounts["comp-cpu"]})`],
-    ["ctrl-edge", `控制与网关 (${cohortCounts["ctrl-edge"]})`],
-  ].filter(([cid]) => cid === "all" || (cohortCounts[cid] || 0) > 0);
-
+    ["all", `全部架构 (${fleetIdx.nodes.length})`],
+    ...[...filterGroupsMap.values()].map((fg) => [fg.id, `${fg.label} (${fg.count})`]),
+  ];
   for (const [cid, clbl] of cohortPills) {
     const b = el("button", `infra-pill-btn ${cohortFilter === cid ? "is-active" : ""}`, clbl);
     b.type = "button";
@@ -1195,50 +1229,41 @@ export function renderDiskFleetStage(
   controlsStack.appendChild(legendBar);
   matrixSec.appendChild(controlsStack);
 
-  // Filter nodes & bucket into Domain -> Cohort
-  const cohortBuckets = new Map();
+  // Filter nodes inside each pre-built cohort
+  const domainBuckets = new Map();
   let shownNodes = 0;
 
-  for (const nd of fleetIdx.nodes) {
-    const c = nd.counts || {};
-    const cohort = classifyServerCohort(nd);
-    if (!nodeMatchesCohortFilter(cohort, cohortFilter)) continue;
-    if (verdictFilter === "actionable" && !(c.replaceNow > 0 || c.replacePreventive > 0)) continue;
-    if (verdictFilter === "replace_now" && !(c.replaceNow > 0)) continue;
-    if (verdictFilter === "replace_preventive" && !(c.replacePreventive > 0)) continue;
-    if (verdictFilter === "watch" && !(c.watch > 0)) continue;
-    if (verdictFilter === "healthy" && nd.worstVerdict !== "healthy") continue;
+  for (const cohort of allCohorts) {
+    if (!cohortMatchesFilter(cohort, cohortFilter)) continue;
 
-    const visibleDrives = (nd.drives || []).filter((drv) => {
-      if (!driveMatchesMediaFilter(drv, mediaFilter)) return false;
-      if (searchQuery.trim() && !driveMatchesQuery(nd, drv, searchQuery)) return false;
-      return true;
-    });
-    if (visibleDrives.length === 0) continue;
+    const items = [];
+    for (const nd of cohort.nodes) {
+      const c = nd.counts || {};
+      if (verdictFilter === "actionable" && !(c.replaceNow > 0 || c.replacePreventive > 0)) continue;
+      if (verdictFilter === "replace_now" && !(c.replaceNow > 0)) continue;
+      if (verdictFilter === "replace_preventive" && !(c.replacePreventive > 0)) continue;
+      if (verdictFilter === "watch" && !(c.watch > 0)) continue;
+      if (verdictFilter === "healthy" && nd.worstVerdict !== "healthy") continue;
 
-    shownNodes += 1;
-    if (!cohortBuckets.has(cohort.id)) {
-      cohortBuckets.set(cohort.id, { cohort, items: [] });
+      const visibleDrives = (nd.drives || []).filter((drv) => {
+        if (!driveMatchesMediaFilter(drv, mediaFilter)) return false;
+        if (searchQuery.trim() && !driveMatchesQuery(nd, drv, searchQuery)) return false;
+        return true;
+      });
+      if (visibleDrives.length === 0) continue;
+
+      shownNodes += 1;
+      items.push({ nd, visibleDrives });
     }
-    cohortBuckets.get(cohort.id).items.push({ nd, visibleDrives });
-  }
+    if (items.length === 0) continue;
 
-  if (shownNodes === 0) {
-    matrixSec.appendChild(el("div", "alert-empty", "当前服务器分组、状态与搜索条件下无匹配主机或物理盘"));
-    wrap.appendChild(matrixSec);
-    return wrap;
-  }
-
-  // Group non-empty cohorts into their Macro Domains (Storage -> Compute -> Control)
-  const domainBuckets = new Map();
-  for (const bucket of cohortBuckets.values()) {
-    bucket.items.sort((a, b) => compareNodesInCohort(a.nd, b.nd, sortMode));
+    items.sort((a, b) => compareNodesInCohort(a.nd, b.nd, sortMode));
     let worstRank = 0;
     let drivesSum = 0;
     let nowSum = 0;
     let prevSum = 0;
     let watchSum = 0;
-    for (const { nd, visibleDrives } of bucket.items) {
+    for (const { nd, visibleDrives } of items) {
       worstRank = Math.max(worstRank, getVerdictMeta(nd.worstVerdict).rank);
       const physVis = visibleDrives.filter((d) => d.media !== "BAY").length;
       drivesSum += mediaFilter === "all" && !searchQuery.trim() ? Number(nd.counts?.total) || physVis : physVis;
@@ -1246,9 +1271,8 @@ export function renderDiskFleetStage(
       prevSum += Number(nd.counts?.replacePreventive) || 0;
       watchSum += Number(nd.counts?.watch) || 0;
     }
-    bucket.stats = { worstRank, drivesSum, nowSum, prevSum, watchSum };
 
-    const domId = bucket.cohort.domain;
+    const domId = cohort.domain;
     if (!domainBuckets.has(domId)) {
       domainBuckets.set(domId, {
         domain: DOMAIN_META[domId] || DOMAIN_META.control,
@@ -1259,10 +1283,20 @@ export function renderDiskFleetStage(
       });
     }
     const db = domainBuckets.get(domId);
-    db.cohorts.push(bucket);
+    db.cohorts.push({
+      cohort,
+      items,
+      stats: { worstRank, drivesSum, nowSum, prevSum, watchSum },
+    });
     db.worstRank = Math.max(db.worstRank, worstRank);
-    db.nodesSum += bucket.items.length;
+    db.nodesSum += items.length;
     db.drivesSum += drivesSum;
+  }
+
+  if (shownNodes === 0) {
+    matrixSec.appendChild(el("div", "alert-empty", "当前服务器分组、状态与搜索条件下无匹配主机或物理盘"));
+    wrap.appendChild(matrixSec);
+    return wrap;
   }
 
   const orderedDomains = [...domainBuckets.values()].sort((a, b) => {
@@ -1272,12 +1306,11 @@ export function renderDiskFleetStage(
 
   const domainsWrap = el("div", "disk-domains-stack");
   for (const db of orderedDomains) {
-    db.cohorts.sort((a, b) => {
-      if (sortMode === "risk" && b.stats.worstRank !== a.stats.worstRank) {
-        return b.stats.worstRank - a.stats.worstRank;
-      }
-      return a.cohort.order - b.cohort.order;
-    });
+    if (sortMode === "risk") {
+      db.cohorts.sort(
+        (a, b) => b.stats.worstRank - a.stats.worstRank || a.cohort.order - b.cohort.order,
+      );
+    }
 
     const domSec = el("section", `disk-domain-block is-domain-${db.domain.id}`);
     const domHead = el("div", "disk-domain-head");
@@ -1299,7 +1332,9 @@ export function renderDiskFleetStage(
       const cHead = el("div", "disk-cohort-head");
       const cLeft = el("div", "disk-cohort-head__left");
       cLeft.appendChild(el("strong", "disk-cohort-title", cohort.title));
-      cLeft.appendChild(el("span", "disk-cohort-arch", cohort.archTag));
+      if (cohort.archTag) {
+        cLeft.appendChild(el("span", "disk-cohort-arch", cohort.archTag));
+      }
       cHead.appendChild(cLeft);
 
       const cRight = el("div", "disk-cohort-head__badges");
@@ -1321,7 +1356,8 @@ export function renderDiskFleetStage(
       cHead.appendChild(cRight);
       cohortSec.appendChild(cHead);
 
-      const nodesGrid = el("div", `disk-nodes-grid is-cols-${cohort.gridCols}`);
+      const effectiveCols = items.length < cohort.nodes.length ? chooseGridColsForCohort(items.map((x) => x.nd)) : cohort.gridCols;
+      const nodesGrid = el("div", `disk-nodes-grid is-cols-${effectiveCols}`);
       for (const { nd, visibleDrives } of items) {
         nodesGrid.appendChild(
           renderNodeChassisCard(nd, visibleDrives, {
@@ -1373,7 +1409,7 @@ export function renderDriveInspector(
   const vm = getVerdictMeta(drive.verdict);
   const tier = classifyDriveHardwareTier(drive);
   const tierMeta = HARDWARE_TIER_META[tier] || HARDWARE_TIER_META.HDD;
-  const cohort = classifyServerCohort(node);
+  const domId = classifyNodeDomain(node);
 
   const head = el("div", "insp-head");
   const badges = el("div", "insp-badges");
@@ -1428,7 +1464,7 @@ export function renderDriveInspector(
   locSec.appendChild(el("div", "insp-sec-label", "机柜定位与硬件备件标识"));
   const idList = el("div", "insp-kv-list");
   const idPairs = [
-    ["架构分组", cohort?.title || "—"],
+    ["功能分区", DOMAIN_META[domId]?.title || "—"],
     ["所属服务器", `${node.id}${node.serverModel ? ` (${node.serverModel})` : ""}`],
     ["机柜与 U 位", node.rackId ? `${node.rackId} · ${node.uLabel || "—"}` : "—"],
     ["机箱硬件层", `${tierMeta.laneTitle}${isHotspareDrive(drive) ? " · 全局热备盘" : ""}`],
