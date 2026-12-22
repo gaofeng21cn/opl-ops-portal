@@ -1,5 +1,5 @@
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261223v2";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261223v2";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261223v3";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261223v3";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
@@ -67,7 +67,7 @@ export function createMetricsDashboardView({ onRangeChange }) {
       val.className = `obs-stat__value${level ? ` is-${level}` : ""}`;
       val.textContent = formatMetricValue(panel.value, panel.unit);
       box.appendChild(val);
-      if (panel.subLabel) {
+      if (panel.subLabel && panel.subLabel !== "value") {
         const sub = document.createElement("div");
         sub.className = "obs-stat__sub";
         sub.textContent = panel.subLabel;
@@ -291,7 +291,8 @@ export function createMetricsDashboardView({ onRangeChange }) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "obs-jump-pill";
-        btn.textContent = sec.title.length > 26 ? `${sec.title.slice(0, 26)}…` : sec.title;
+        const shortTitle = sec.title.split(/[（(]/)[0].trim() || sec.title;
+        btn.textContent = shortTitle;
         btn.title = sec.title;
         btn.addEventListener("click", () => {
           const target = shell.querySelector(`[data-obs-sec="${idx}"]`);

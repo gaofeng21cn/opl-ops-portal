@@ -1,16 +1,16 @@
-import { effectiveTheme } from "../theme.js?v=20261223v2";
-import { formatAxisTickTime, formatMetricValue, formatTooltipTime } from "./formatters.js?v=20261223v2";
+import { effectiveTheme } from "../theme.js?v=20261223v3";
+import { formatAxisTickTime, formatMetricValue, formatTooltipTime } from "./formatters.js?v=20261223v3";
 
 const PALETTE_LIGHT = [
   "#0369a1",
   "#0f766e",
-  "#b45309",
+  "#d97706",
   "#7c3aed",
-  "#be123c",
-  "#0e7490",
+  "#dc2626",
+  "#be185d",
   "#15803d",
-  "#c2410c",
   "#4338ca",
+  "#c2410c",
   "#57534e",
 ];
 
@@ -19,11 +19,11 @@ const PALETTE_DARK = [
   "#2dd4bf",
   "#fbbf24",
   "#a78bfa",
-  "#fb7185",
-  "#22d3ee",
+  "#f87171",
+  "#f472b6",
   "#4ade80",
-  "#fb923c",
   "#818cf8",
+  "#fb923c",
   "#a8a29e",
 ];
 
@@ -201,12 +201,16 @@ export function createTimeSeriesChart(container, { unit = "none", tall = false, 
     const activeIdxs = getActiveSeriesIndices();
     let yDataMin = Infinity;
     let yDataMax = -Infinity;
+    let allInts = true;
+    let hasSample = false;
     for (const idx of activeIdxs) {
       const vals = series[idx]?.values || [];
       for (const pair of vals) {
         const t = pair[0];
         const v = pair[1];
         if (t < xMin || t > xMax || v === null || v === undefined || !Number.isFinite(v)) continue;
+        hasSample = true;
+        if (Math.abs(v - Math.round(v)) > 1e-6) allInts = false;
         if (v < yDataMin) yDataMin = v;
         if (v > yDataMax) yDataMax = v;
       }
@@ -215,12 +219,15 @@ export function createTimeSeriesChart(container, { unit = "none", tall = false, 
       yDataMin = 0;
       yDataMax = 1;
     }
-    const [yMin, yMax] = niceBounds(yDataMin, yDataMax);
+    const isSmallEnum = hasSample && allInts && currentUnit === "none" && yDataMax <= 10 && yDataMin >= -2;
+    const [yMin, yMax] = isSmallEnum
+      ? [Math.min(0, Math.floor(yDataMin)), Math.max(1, Math.ceil(yDataMax))]
+      : niceBounds(yDataMin, yDataMax);
     const ySpan = Math.max(1e-9, yMax - yMin);
 
     const sampleTick = formatMetricValue(yMax, currentUnit);
     const padLeft = Math.max(54, Math.min(92, sampleTick.length * 7 + 16));
-    const padRight = 14;
+    const padRight = 24;
     const padTop = 10;
     const padBottom = 26;
     const plotW = Math.max(40, width - padLeft - padRight);
@@ -239,7 +246,7 @@ export function createTimeSeriesChart(container, { unit = "none", tall = false, 
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
 
-    const yTicks = 4;
+    const yTicks = isSmallEnum ? Math.max(1, Math.min(5, Math.round(ySpan))) : 4;
     for (let i = 0; i <= yTicks; i += 1) {
       const frac = i / yTicks;
       const val = yMin + frac * ySpan;
@@ -253,12 +260,12 @@ export function createTimeSeriesChart(container, { unit = "none", tall = false, 
 
     // X labels
     const xTicks = Math.max(3, Math.min(7, Math.floor(plotW / 110)));
-    ctx.textAlign = "center";
     ctx.textBaseline = "top";
     for (let i = 0; i <= xTicks; i += 1) {
       const frac = i / xTicks;
       const t = xMin + frac * xSpan;
       const px = padLeft + frac * plotW;
+      ctx.textAlign = i === 0 ? "left" : i === xTicks ? "right" : "center";
       ctx.fillText(formatAxisTickTime(t, xSpan), px, padTop + plotH + 7);
     }
 

@@ -239,7 +239,7 @@ def format_series_label(metric: Dict[str, str], legend_tpl: str) -> str:
             if preferred in clean and len(clean) == 1:
                 return str(clean[preferred])
         return " · ".join(f"{k}={v}" for k, v in sorted(clean.items()))
-    return str(metric.get("__name__") or "value")
+    return ""
 
 
 def _summarize_values(values: List[List[Any]]) -> Tuple[Optional[float], Optional[float], Optional[float]]:
