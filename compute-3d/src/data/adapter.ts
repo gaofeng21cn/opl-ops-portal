@@ -3,8 +3,10 @@ import type {
   CommonsSceneGraph,
   ComputeLiveEnvelope,
   ComputePortalCfg,
+  CpuBladeGroupSummary3D,
   CpuNode3D,
   GpuSlotState,
+  PlatformOwnerShare,
   PodSlot3D,
   QuickLaunchResolvedLink,
   RawComputeNode,
@@ -15,16 +17,22 @@ import type {
   UserConstellationProfile,
 } from '../types';
 
+// Strictly excludes Emerald (#10b981 = Free) and Amber (#f59e0b = Hold / Low-Util Warning)
+// so owner identity colors never collide with availability or caution states.
 const USER_COLOR_PALETTE = [
+  '#7c3aed', // Vivid Violet
   '#0284c7', // Sky Cobalt
-  '#0d9488', // Precision Teal
-  '#6366f1', // Indigo
-  '#d97706', // Warm Brass
-  '#ec4899', // Coral Rose
-  '#7c3aed', // Violet
-  '#059669', // Emerald
-  '#2563eb', // Royal Blue
+  '#ec4899', // Coral Magenta
+  '#06b6d4', // Electric Cyan
+  '#f97316', // Tangerine Coral
+  '#6366f1', // Royal Indigo
+  '#14b8a6', // Precision Teal
+  '#e11d48', // Crimson Rose
+  '#2563eb', // Ultramarine Blue
+  '#a855f7', // Orchid Purple
 ];
+
+const GENERIC_SERVICE_OWNERS = new Set(['公共推理网关', '公共推理服务']);
 
 export function normalizeUserKey(raw?: string | null): string {
   const s = String(raw || '').trim().toLowerCase();
@@ -40,11 +48,40 @@ export function hashUserColor(userKey: string): string {
   return USER_COLOR_PALETTE[Math.abs(h) % USER_COLOR_PALETTE.length];
 }
 
+function buildCollisionFreeUserColors(userKeys: Iterable<string>): Map<string, string> {
+  const uniqueSorted = [...new Set([...userKeys].filter(Boolean))].sort();
+  const assigned = new Map<string, string>();
+  const usedSlots = new Set<number>();
+
+  for (const key of uniqueSorted) {
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i += 1) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    let slot = Math.abs(h) % USER_COLOR_PALETTE.length;
+    if (usedSlots.size < USER_COLOR_PALETTE.length) {
+      while (usedSlots.has(slot)) {
+        slot = (slot + 1) % USER_COLOR_PALETTE.length;
+      }
+      usedSlots.add(slot);
+    }
+    assigned.set(key, USER_COLOR_PALETTE[slot]);
+  }
+  return assigned;
+}
+
 export function fmtStorageGib(gib: number): string {
   const val = Math.max(0, Number(gib) || 0);
   if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(2)} PiB`;
   if (val >= 1024) return `${(val / 1024).toFixed(1)} TiB`;
   return `${Math.round(val)} GiB`;
+}
+
+export function fmtCompactGib(gib: number): string {
+  const val = Math.max(0, Number(gib) || 0);
+  if (val >= 1024) return `${(val / 1024).toFixed(val >= 10240 ? 1 : 2)}T`;
+  return `${Math.round(val)}G`;
 }
 
 function shortenAcceleratorModel(rawModel?: string): string {
@@ -58,6 +95,10 @@ function shortenAcceleratorModel(rawModel?: string): string {
     .replace(/-SXM4(-\d+GB)?/i, '')
     .replace(/\s+\d+\s*GB$/i, '')
     .trim();
+}
+
+function shortenCpuNodeId(nodeId: string): string {
+  return nodeId.replace(/^cpu-/, '');
 }
 
 function resolveQuickLaunches(
@@ -124,6 +165,29 @@ function dedupeStorage(vols: RawStorageVolume[]): RawStorageVolume[] {
   return [...map.values()].sort((a, b) => rank(a) - rank(b) || (Number(b.totalGib) || 0) - (Number(a.totalGib) || 0));
 }
 
+function resolveScopedHostUsage(
+  u: RawUserResource,
+  hostKeys: Set<string>,
+): { cpuCores: number; memGib: number; matched: boolean } {
+  if (u.hostUsage && typeof u.hostUsage === 'object') {
+    let cpuCores = 0;
+    let memGib = 0;
+    let matched = false;
+    const seen = new Set<string>();
+    for (const k of hostKeys) {
+      if (!k || seen.has(k)) continue;
+      const entry = u.hostUsage[k];
+      if (!entry) continue;
+      seen.add(k);
+      matched = true;
+      cpuCores += Number(entry.cpuCores) || 0;
+      memGib += Number(entry.memGib) || 0;
+    }
+    return { cpuCores, memGib, matched };
+  }
+  return { cpuCores: 0, memGib: 0, matched: false };
+}
+
 export function buildCommonsSceneGraph(
   envelope: ComputeLiveEnvelope,
   cfg: ComputePortalCfg,
@@ -136,12 +200,14 @@ export function buildCommonsSceneGraph(
   const rawUsers = Array.isArray(snap.userResources) ? snap.userResources : [];
   const viewerKey = normalizeUserKey(viewerUsername);
 
-  // Lookup map for user display names
   const userMetaMap = new Map<string, { userId: string; displayName: string; raw: RawUserResource }>();
+  const allCandidateUserKeys = new Set<string>();
+
   for (const u of rawUsers) {
     const uid = String(u.userId || u.account || u.user || '').trim();
     const key = normalizeUserKey(uid);
     if (!key) continue;
+    allCandidateUserKeys.add(key);
     userMetaMap.set(key, {
       userId: uid,
       displayName: String(u.displayName || uid).trim(),
@@ -149,7 +215,24 @@ export function buildCommonsSceneGraph(
     });
   }
 
-  // Partition nodes into: Interactive Accel, Public LLM Service, BigMem CPU, Blade CPU
+  for (const h of rawNodes) {
+    for (const g of h.gpus || []) {
+      for (const od of g.ownerDetails || []) {
+        const uid = String(od.userId || '').trim();
+        if (uid && uid !== 'service') {
+          allCandidateUserKeys.add(normalizeUserKey(uid));
+        }
+      }
+    }
+    for (const tu of h.topUsers || []) {
+      const uid = String(tu.account || tu.userKey || '').trim();
+      if (uid) allCandidateUserKeys.add(normalizeUserKey(uid));
+    }
+  }
+
+  const userColorMap = buildCollisionFreeUserColors(allCandidateUserKeys);
+  const colorForUser = (uKey: string): string => userColorMap.get(uKey) || hashUserColor(uKey);
+
   const interactiveAccelHosts: RawComputeNode[] = [];
   const serviceAccelHosts: RawComputeNode[] = [];
   const bigmemCpuHosts: RawComputeNode[] = [];
@@ -158,8 +241,11 @@ export function buildCommonsSceneGraph(
   for (const h of rawNodes) {
     const discrete = (h.gpus || []).filter((g) => g.vendor !== 'apple');
     if (discrete.length > 0) {
-      const allService = discrete.every((g) => g.state === 'service');
-      if (h.nodeMode === 'inference_service' || allService) {
+      const hasServiceCards = discrete.some((g) => g.state === 'service');
+      const hasInteractiveCards = discrete.some((g) => g.state === 'active' || g.state === 'hold');
+      const isInferenceHost =
+        h.nodeMode === 'inference_service' || (hasServiceCards && !hasInteractiveCards);
+      if (isInferenceHost) {
         serviceAccelHosts.push(h);
       } else {
         interactiveAccelHosts.push(h);
@@ -176,7 +262,6 @@ export function buildCommonsSceneGraph(
     }
   }
 
-  // Sort interactive GPU hosts: wide (>=12 cards) first as back-center hero, then 8-card hosts in front
   interactiveAccelHosts.sort((a, b) => (b.gpus?.length || 0) - (a.gpus?.length || 0));
 
   const avatars: ResearcherAvatar3D[] = [];
@@ -185,10 +270,10 @@ export function buildCommonsSceneGraph(
 
   let dispatchCardsFree = 0;
   let dispatchCardsHold = 0;
+  let dispatchCardsLowUtil = 0;
   let dispatchCardsTotal = 0;
   let serviceCardsTotal = 0;
 
-  // Spatial placement for Interactive Accelerator Bays (Zone C: Center-Right Stage)
   const wideHosts = interactiveAccelHosts.filter((h) => (h.gpus?.length || 0) >= 12);
   const stdHosts = interactiveAccelHosts.filter((h) => (h.gpus?.length || 0) < 12);
 
@@ -202,35 +287,48 @@ export function buildCommonsSceneGraph(
     const ok = h.ok !== false;
     const partitionId = resolvePartition(h, cfg);
     const isWide = discrete.length >= 12;
+    const schedState = String(h.scheduler?.state || '').toLowerCase();
+    const isDrained =
+      Boolean(h.scheduler?.isDrained) || schedState.includes('drain') || schedState.includes('down');
 
-    const cols = isInferenceService ? Math.max(1, discrete.length) : isWide ? 8 : Math.min(4, Math.max(1, Math.ceil(discrete.length / 2)));
+    const cols = isInferenceService
+      ? Math.max(1, discrete.length)
+      : isWide
+        ? 8
+        : Math.min(4, Math.max(1, Math.ceil(discrete.length / 2)));
     const rows = isInferenceService ? 1 : Math.max(1, Math.ceil(discrete.length / cols));
-    const stepX = 0.72;
-    const stepZ = 0.96;
-    const deckW = isInferenceService ? 3.1 : cols * stepX + 0.68;
-    const deckD = isInferenceService ? 3.1 : rows * stepZ + 0.86;
+    const stepX = 0.74;
+    const stepZ = 0.98;
+    const deckW = isInferenceService ? 3.15 : cols * stepX + 0.72;
+    const deckD = isInferenceService ? 3.15 : rows * stepZ + 0.92;
 
     let freeCards = 0;
     let holdCards = 0;
+    let lowUtilCards = 0;
     let activeCards = 0;
     let serviceCards = 0;
+    let reservedCards = 0;
     let totalVramGib = 0;
+    let usedVramGib = 0;
     let freeVramGib = 0;
     let utilSum = 0;
-    const liveServices = new Set<string>();
+    const liveServiceOwners = new Set<string>();
 
-    // Track primary pod per researcher on this platform so we spawn 1 expressive researcher avatar per owner on this bay
-    const ownerAvatarAnchor = new Map<
+    const ownerStats = new Map<
       string,
       {
         userId: string;
         userKey: string;
         displayName: string;
-        hasHold: boolean;
-        cardsCount: number;
+        colorHex: string;
+        cards: number;
         holdCount: number;
-        pod: PodSlot3D;
-        rowIdx: number;
+        lowUtilCount: number;
+        vramGib: number;
+        utilSum: number;
+        sumX: number;
+        preferredPod: PodSlot3D;
+        preferredRowIdx: number;
       }
     >();
 
@@ -248,29 +346,61 @@ export function buildCommonsSceneGraph(
       const util = Math.max(0, Math.min(100, Number(g.utilPct) || 0));
 
       totalVramGib += vtGib;
+      usedVramGib += vuGib;
       freeVramGib += Math.max(0, vtGib - vuGib);
       utilSum += util;
 
+      const rawState = String(g.state || 'free');
       let state: GpuSlotState = 'free';
-      if (!ok) state = 'offline';
-      else if (isInferenceService || g.state === 'service') state = 'service';
-      else if (g.state === 'reserved') state = 'reserved';
-      else if (g.state === 'hold') state = 'hold';
-      else if (g.state === 'free') state = 'free';
-      else state = 'active';
+      if (!ok) {
+        state = 'offline';
+      } else if (isInferenceService || rawState === 'service') {
+        if (rawState === 'service') {
+          state = 'service';
+          serviceCards += 1;
+          for (const d of g.ownerDetails || []) {
+            const cleanOw = String(d?.serviceName || d?.displayName || '').trim();
+            if (cleanOw && !GENERIC_SERVICE_OWNERS.has(cleanOw)) {
+              liveServiceOwners.add(cleanOw);
+            }
+          }
+        } else if (rawState === 'reserved' || isDrained) {
+          state = 'reserved';
+          reservedCards += 1;
+        } else {
+          state = 'free';
+          freeCards += 1;
+        }
+      } else if (rawState === 'reserved') {
+        state = 'reserved';
+        reservedCards += 1;
+      } else if (rawState === 'hold') {
+        state = 'hold';
+        holdCards += 1;
+      } else if (rawState === 'free') {
+        state = 'free';
+        freeCards += 1;
+      } else {
+        state = 'active';
+        activeCards += 1;
+      }
 
-      if (state === 'free') freeCards += 1;
-      else if (state === 'hold') holdCards += 1;
-      else if (state === 'service') serviceCards += 1;
-      else if (state === 'active') activeCards += 1;
+      const isLowUtil =
+        state === 'hold' || (state === 'active' && util <= 5 && (vuGib >= 1.0 || Boolean(g.ownerDetails?.length)));
+      if (!isInferenceService && isLowUtil) {
+        lowUtilCards += 1;
+      }
 
       const firstOwner = (g.ownerDetails || [])[0];
-      const ownerId = String(firstOwner?.userId || '').trim();
-      const ownerKey = normalizeUserKey(ownerId);
+      const rawOwnerId = String(firstOwner?.userId || '').trim();
+      const ownerId = rawOwnerId === 'service' ? '' : rawOwnerId;
+      const ownerKey = ownerId ? normalizeUserKey(ownerId) : '';
       const meta = ownerKey ? userMetaMap.get(ownerKey) : undefined;
-      const ownerName = String(firstOwner?.displayName || meta?.displayName || ownerId || '').trim();
-      const svcName = String(firstOwner?.serviceName || h.serviceSummary || '').trim();
-      if (svcName) liveServices.add(svcName);
+      const ownerName = ownerKey
+        ? String(firstOwner?.displayName || meta?.displayName || ownerId).trim()
+        : '';
+      const ownerColorHex = ownerKey ? colorForUser(ownerKey) : '#38bdf8';
+      const svcLabel = String(firstOwner?.serviceName || h.serviceSummary || '').trim();
 
       const prefix =
         g.vendor === 'ppu' ? `PPU #${g.index}` : g.vendor === 'ascend' ? `NPU #${g.index}` : `GPU #${g.index}`;
@@ -282,6 +412,7 @@ export function buildCommonsSceneGraph(
         prefixLabel: prefix,
         modelShort: shortenAcceleratorModel(g.name),
         state,
+        isLowUtil,
         utilPct: util,
         vramUsedGib: vuGib,
         vramTotalGib: vtGib,
@@ -289,35 +420,45 @@ export function buildCommonsSceneGraph(
         tempC: typeof g.tempC === 'number' ? g.tempC : null,
         powerW: typeof g.powerW === 'number' ? g.powerW : null,
         ownerId,
+        ownerKey,
         ownerName,
-        serviceLabel: svcName,
+        ownerColorHex,
+        serviceLabel: svcLabel,
         localOffset: [lx, 0.14, lz],
         worldPos,
       };
 
       if (!isInferenceService && ownerKey && (state === 'active' || state === 'hold')) {
-        const prev = ownerAvatarAnchor.get(ownerKey);
+        const ownerCardVram =
+          typeof firstOwner?.vramMib === 'number' && firstOwner.vramMib > 0
+            ? firstOwner.vramMib / 1024
+            : vuGib;
+        const prev = ownerStats.get(ownerKey);
         if (!prev) {
-          ownerAvatarAnchor.set(ownerKey, {
+          ownerStats.set(ownerKey, {
             userId: ownerId,
             userKey: ownerKey,
             displayName: ownerName || ownerId,
-            hasHold: state === 'hold',
-            cardsCount: 1,
+            colorHex: ownerColorHex,
+            cards: 1,
             holdCount: state === 'hold' ? 1 : 0,
-            pod,
-            rowIdx,
+            lowUtilCount: isLowUtil ? 1 : 0,
+            vramGib: ownerCardVram,
+            utilSum: util,
+            sumX: lx,
+            preferredPod: pod,
+            preferredRowIdx: rowIdx,
           });
         } else {
-          prev.cardsCount += 1;
-          if (state === 'hold') {
-            prev.holdCount += 1;
-            prev.hasHold = true;
-          }
-          // Prefer front-row pod (larger rowIdx) or hold pod so sleeping researcher is maximally visible!
-          if ((state === 'hold' && prev.pod.state !== 'hold') || rowIdx > prev.rowIdx) {
-            prev.pod = pod;
-            prev.rowIdx = rowIdx;
+          prev.cards += 1;
+          if (state === 'hold') prev.holdCount += 1;
+          if (isLowUtil) prev.lowUtilCount += 1;
+          prev.vramGib += ownerCardVram;
+          prev.utilSum += util;
+          prev.sumX += lx;
+          if ((isLowUtil && !prev.preferredPod.isLowUtil) || rowIdx > prev.preferredRowIdx) {
+            prev.preferredPod = pod;
+            prev.preferredRowIdx = rowIdx;
           }
         }
       }
@@ -328,40 +469,96 @@ export function buildCommonsSceneGraph(
     if (ok) {
       if (isInferenceService) {
         serviceCardsTotal += serviceCards;
+        if (freeCards > 0) {
+          dispatchCardsTotal += freeCards;
+          dispatchCardsFree += freeCards;
+        }
       } else {
         dispatchCardsTotal += discrete.length;
         dispatchCardsFree += freeCards;
         dispatchCardsHold += holdCards;
+        dispatchCardsLowUtil += lowUtilCards;
       }
     }
 
-    // Spawn articulated researcher avatars at their anchored pods (3/4 angle so face & console posture both read clearly)
-    let avatarIdx = 0;
-    for (const anchor of ownerAvatarAnchor.values()) {
-      const isFrontRow = anchor.rowIdx >= rows - 1;
-      const zOffset = isFrontRow ? 0.54 : -0.54;
-      const sideTilt = avatarIdx % 2 === 0 ? -0.52 : 0.52;
-      const rotY = isFrontRow ? Math.PI + sideTilt : sideTilt;
-      avatarIdx += 1;
-      const stance = anchor.hasHold ? 'hold' : 'active';
+    // Strict alignment with PR #36 (web/js/compute/state.js): live h.serviceSummary takes precedence over generic/card owner labels
+    const trimmedSummary = typeof h.serviceSummary === 'string' ? h.serviceSummary.trim() : '';
+    const hasRichSummary = Boolean(trimmedSummary && !GENERIC_SERVICE_OWNERS.has(trimmedSummary));
+    const resolvedServiceSummary =
+      serviceCards > 0
+        ? hasRichSummary
+          ? trimmedSummary
+          : liveServiceOwners.size > 0
+            ? [...liveServiceOwners].join(' + ')
+            : '公共服务专用'
+        : liveServiceOwners.size > 0
+          ? [...liveServiceOwners].join(' + ')
+          : '当前无常驻服务加载';
+
+    const sortedOwners = [...ownerStats.values()].sort(
+      (a, b) => b.cards - a.cards || b.vramGib - a.vramGib,
+    );
+
+    const ownerShares: PlatformOwnerShare[] = sortedOwners.map((o) => ({
+      userId: o.userId,
+      userKey: o.userKey,
+      displayName: o.displayName,
+      colorHex: o.colorHex,
+      cards: o.cards,
+      lowUtilCards: o.lowUtilCount,
+      vramGib: o.vramGib,
+      avgUtilPct: Math.round(o.utilSum / Math.max(1, o.cards)),
+    }));
+
+    // Keep all GPU researchers along the front corridor with wide X separation & deep 2-tier vertical stagger
+    const ownerCount = sortedOwners.length;
+    sortedOwners.forEach((o, idx) => {
+      const avgUtil = Math.round(o.utilSum / Math.max(1, o.cards));
+      const allLowUtil = o.lowUtilCount >= o.cards || o.holdCount > 0;
+      const stance = allLowUtil ? 'hold' : 'active';
+
+      let localX = o.sumX / Math.max(1, o.cards);
+      if (ownerCount === 2) {
+        const halfSpread = isWide ? 1.95 : Math.max(1.48, deckW * 0.39);
+        localX = idx === 0 ? -halfSpread : halfSpread;
+      } else if (ownerCount >= 3) {
+        const span = isWide ? Math.min(4.8, deckW - 1.2) : Math.max(3.15, deckW - 0.32);
+        localX = -span / 2 + (idx / Math.max(1, ownerCount - 1)) * span;
+      }
+
+      const worldZ = centerPos[2] + deckD / 2 - 0.05;
+      const sideTilt = idx % 2 === 0 ? -0.32 : 0.32;
+      const rotY = Math.PI + sideTilt;
+      // Generous 0.54-unit vertical stagger (+0.08 extra when stance === 'hold' because ResearcherAvatar subtracts 0.08)
+      const baseTierY = ownerCount >= 2 && idx % 2 === 1 ? 1.44 : 0.88;
+      const badgeLiftY = stance === 'hold' ? baseTierY + 0.08 : baseTierY;
+
+      const metricBadge = `${o.cards}卡·${fmtCompactGib(o.vramGib)}`;
+      const lowUtilHint =
+        o.lowUtilCount > 0
+          ? o.lowUtilCount === o.cards
+            ? `算力${avgUtil}%`
+            : `${o.lowUtilCount}卡≤5%`
+          : undefined;
+
       avatars.push({
-        id: `avatar:${nodeId}:${anchor.userKey}`,
-        userId: anchor.userId,
-        userKey: anchor.userKey,
-        displayName: anchor.displayName,
-        colorHex: hashUserColor(anchor.userKey),
+        id: `avatar:${nodeId}:${o.userKey}`,
+        userId: o.userId,
+        userKey: o.userKey,
+        displayName: o.displayName,
+        colorHex: o.colorHex,
         stance,
-        isViewer: Boolean(viewerKey && anchor.userKey === viewerKey),
+        isViewer: Boolean(viewerKey && o.userKey === viewerKey),
         nodeId,
-        slotId: anchor.pod.id,
-        worldPos: [anchor.pod.worldPos[0], 0, anchor.pod.worldPos[2] + zOffset],
+        slotId: o.preferredPod.id,
+        worldPos: [centerPos[0] + localX, 0, worldZ],
         rotationY: rotY,
-        summaryTag:
-          stance === 'hold'
-            ? `${anchor.displayName} · 占卡打盹 (${anchor.holdCount}卡 ≤5%)`
-            : `${anchor.displayName} · 算力运行 (${anchor.cardsCount}卡)`,
+        badgeLiftY,
+        metricBadge,
+        lowUtilHint,
+        summaryTag: `${o.displayName} · ${nodeId}: ${metricBadge} (算力${avgUtil}%)`,
       });
-    }
+    });
 
     const firstCard = discrete[0];
     const perCardGib =
@@ -389,17 +586,17 @@ export function buildCommonsSceneGraph(
       ok,
       isWideHost: isWide,
       isInferenceService,
-      serviceSummary:
-        liveServices.size > 0
-          ? [...liveServices].join(' + ')
-          : String(h.serviceSummary || '公共大模型推理网关'),
+      serviceSummary: resolvedServiceSummary,
       position: centerPos,
       deckSize: [deckW, deckD],
       freeCards,
       holdCards,
+      lowUtilCards,
       activeCards,
       serviceCards,
+      reservedCards,
       totalCards: discrete.length,
+      usedVramGib,
       freeVramGib,
       totalVramGib,
       avgUtilPct: discrete.length > 0 ? Math.round(utilSum / discrete.length) : 0,
@@ -409,29 +606,30 @@ export function buildCommonsSceneGraph(
       memTotalGib,
       canLocateInfra: locatableNodeIds.has(nodeId),
       quickLaunches: resolveQuickLaunches(cfg, nodeId, partitionId, true, freeCards, ok, isInferenceService),
+      ownerShares,
       pods,
     };
   };
 
   // Layout wide accelerator hosts at rear-center of Zone C (z = -0.85)
   wideHosts.forEach((h, idx) => {
-    const x = 2.05 + (idx - (wideHosts.length - 1) / 2) * 7.0;
+    const x = 2.05 + (idx - (wideHosts.length - 1) / 2) * 7.1;
     accelPlatforms.push(placeAccelHost(h, [x, 0, -0.85], false));
   });
 
-  // Layout standard 4-8 card accelerator hosts in front row of Zone C (z = +3.45) with generous plaque clearance
+  // Layout standard 4-8 card accelerator hosts in front row of Zone C (z = +3.45)
   stdHosts.forEach((h, idx) => {
     const zRow = wideHosts.length > 0 ? 3.45 : 1.35;
-    const spacingX = 5.55;
-    const baseCenter = 2.05;
+    const spacingX = 5.85;
+    const baseCenter = 2.15;
     const x = baseCenter + (idx - (stdHosts.length - 1) / 2) * spacingX;
     accelPlatforms.push(placeAccelHost(h, [x, 0, zRow], false));
   });
 
-  // Layout Public LLM Inference Service Reactors on Far-Right Zone D (x = +8.95, cleanly inside frame)
+  // Layout Public LLM Inference Service Reactors on Far-Right Zone D (x = +9.15)
   serviceAccelHosts.forEach((h, idx) => {
-    const z = 0.75 + (idx - (serviceAccelHosts.length - 1) / 2) * 3.8;
-    llmReactors.push(placeAccelHost(h, [8.95, 0, z], true));
+    const z = 0.75 + (idx - (serviceAccelHosts.length - 1) / 2) * 3.85;
+    llmReactors.push(placeAccelHost(h, [9.15, 0, z], true));
   });
 
   // Layout Zone B (Left Wing): BigMem Liquid-Cooled Towers & Parallel Slurm CPU Blade Racks
@@ -458,43 +656,54 @@ export function buildCommonsSceneGraph(
     const memAvailGib = (Number(h.memAvailMib) || 0) / 1024;
     const memUsedGib = Math.max(0, memTotalGib - memAvailGib);
 
-    // Match top CPU users on this host
-    const matchedUsers: CpuNode3D['topUsers'] = [];
+    const hostKeys = new Set(
+      [h.nodeId, h.id, h.hostName, h.collectorHost].filter((x): x is string => Boolean(x)),
+    );
+
+    const matchedUsersMap = new Map<
+      string,
+      { userId: string; userKey: string; displayName: string; cpuCores: number; memGib: number; colorHex: string }
+    >();
+
     for (const u of rawUsers) {
       const uid = String(u.userId || u.account || u.user || '').trim();
       const uKey = normalizeUserKey(uid);
       if (!uKey) continue;
-      const scoped = u.hostUsage?.[nodeId];
-      if (scoped && ((Number(scoped.cpuCores) || 0) >= 1 || (Number(scoped.memGib) || 0) >= 8)) {
-        matchedUsers.push({
+      const scoped = resolveScopedHostUsage(u, hostKeys);
+      if (scoped.matched && (scoped.cpuCores >= 0.5 || scoped.memGib >= 4)) {
+        matchedUsersMap.set(uKey, {
           userId: uid,
           userKey: uKey,
           displayName: String(u.displayName || uid),
-          cpuCores: Number(scoped.cpuCores) || 0,
-          memGib: Number(scoped.memGib) || 0,
-          colorHex: hashUserColor(uKey),
+          cpuCores: scoped.cpuCores,
+          memGib: scoped.memGib,
+          colorHex: colorForUser(uKey),
         });
       }
     }
-    matchedUsers.sort((a, b) => b.cpuCores - a.cpuCores || b.memGib - a.memGib);
 
-    // Spawn 1 active CPU researcher avatar in front of busy BigMem towers
-    if (archetype === 'bigmem' && matchedUsers.length > 0 && ok) {
-      const lead = matchedUsers[0];
-      avatars.push({
-        id: `avatar:${nodeId}:${lead.userKey}`,
-        userId: lead.userId,
-        userKey: lead.userKey,
-        displayName: lead.displayName,
-        colorHex: lead.colorHex,
-        stance: 'active',
-        isViewer: Boolean(viewerKey && lead.userKey === viewerKey),
-        nodeId,
-        worldPos: [pos[0], 0, pos[2] + 0.78],
-        rotationY: Math.PI,
-        summaryTag: `${lead.displayName} · 大内存计算 (${Math.round(lead.cpuCores)}核 · ${Math.round(lead.memGib)}G)`,
-      });
+    for (const tu of h.topUsers || []) {
+      const uid = String(tu.account || tu.userKey || '').trim();
+      const uKey = normalizeUserKey(uid);
+      if (!uKey || matchedUsersMap.has(uKey)) continue;
+      const cores = Number(tu.cpuCores) || 0;
+      const mem = Number(tu.memGib) || 0;
+      if (cores >= 0.5 || mem >= 4) {
+        const meta = userMetaMap.get(uKey);
+        matchedUsersMap.set(uKey, {
+          userId: uid,
+          userKey: uKey,
+          displayName: String(tu.displayName || meta?.displayName || uid),
+          cpuCores: cores,
+          memGib: mem,
+          colorHex: colorForUser(uKey),
+        });
+      }
     }
+
+    const matchedUsers = [...matchedUsersMap.values()].sort(
+      (a, b) => b.cpuCores - a.cpuCores || b.memGib - a.memGib,
+    );
 
     const schedState = String(h.scheduler?.state || '').toLowerCase();
     const isDrained = Boolean(h.scheduler?.isDrained) || schedState.includes('drain') || schedState.includes('down');
@@ -502,6 +711,7 @@ export function buildCommonsSceneGraph(
     return {
       nodeId,
       title: nodeId,
+      shortId: shortenCpuNodeId(nodeId),
       archetype,
       partitionId,
       ok,
@@ -515,30 +725,178 @@ export function buildCommonsSceneGraph(
       memUsedGib,
       memTotalGib,
       memRatio: memTotalGib > 0 ? Math.max(0, Math.min(1, memUsedGib / memTotalGib)) : 0,
+      leadColorHex: matchedUsers[0]?.colorHex || null,
       canLocateInfra: locatableNodeIds.has(nodeId),
       quickLaunches: resolveQuickLaunches(cfg, nodeId, partitionId, false, 0, ok, false),
-      topUsers: matchedUsers.slice(0, 3),
+      topUsers: matchedUsers.slice(0, 4),
     };
   };
 
-  // BigMem row at Left Wing rear (z = -0.85, x from -9.5 to -5.1)
+  // BigMem row at Left Wing rear (z = -1.05, wider stepX = 2.36 so staggered plaques never touch)
+  const bigmemBuilt: CpuNode3D[] = [];
   bigmemCpuHosts.forEach((h, idx) => {
-    const stepX = 2.15;
-    const startX = -9.5;
-    cpuNodes.push(buildCpuNode3D(h, 'bigmem', [startX + idx * stepX, 0, -0.85]));
+    const stepX = 2.36;
+    const startX = -9.68;
+    const built = buildCpuNode3D(h, 'bigmem', [startX + idx * stepX, 0, -1.05]);
+    cpuNodes.push(built);
+    bigmemBuilt.push(built);
   });
 
-  // Blade CPU grid in Left Wing middle/front (rows of up to 4 racks at z = +1.95 and z = +4.05)
+  // Blade CPU grid in Left Wing middle/front (rows of up to 4 racks at z = +1.85 and z = +3.85)
+  const bladeBuilt: CpuNode3D[] = [];
   bladeCpuHosts.forEach((h, idx) => {
     const cols = 4;
     const col = idx % cols;
     const row = Math.floor(idx / cols);
-    const x = -9.7 + col * 1.56;
-    const z = (bigmemCpuHosts.length > 0 ? 1.95 : -0.45) + row * 2.05;
-    cpuNodes.push(buildCpuNode3D(h, 'blade', [x, 0, z]));
+    const x = -9.75 + col * 1.56;
+    const z = (bigmemCpuHosts.length > 0 ? 1.85 : -0.45) + row * 2.0;
+    const built = buildCpuNode3D(h, 'blade', [x, 0, z]);
+    cpuNodes.push(built);
+    bladeBuilt.push(built);
   });
 
-  // Zone A (Rear Gallery Deck z = -5.45): Shared Storage Silos & Cold Archive Vaults
+  // Spawn consolidated, collision-free CPU Wing Researcher Avatars (up to 2 on BigMem + up to 2 on Blade Wing)
+  const spawnWingAvatars = (
+    wingNodes: CpuNode3D[],
+    wingId: 'bigmem' | 'blade',
+    wingTitle: string,
+    anchorZ: number,
+    baseXs: number[],
+  ) => {
+    if (wingNodes.length === 0) return;
+    const agg = new Map<
+      string,
+      {
+        userId: string;
+        userKey: string;
+        displayName: string;
+        colorHex: string;
+        cores: number;
+        memGib: number;
+        nodesCount: number;
+        bestNode: CpuNode3D;
+      }
+    >();
+    for (const cn of wingNodes) {
+      if (!cn.ok) continue;
+      for (const tu of cn.topUsers) {
+        const prev = agg.get(tu.userKey);
+        if (!prev) {
+          agg.set(tu.userKey, {
+            userId: tu.userId,
+            userKey: tu.userKey,
+            displayName: tu.displayName,
+            colorHex: tu.colorHex,
+            cores: tu.cpuCores,
+            memGib: tu.memGib,
+            nodesCount: 1,
+            bestNode: cn,
+          });
+        } else {
+          prev.cores += tu.cpuCores;
+          prev.memGib += tu.memGib;
+          prev.nodesCount += 1;
+          if (tu.memGib > (prev.bestNode.topUsers[0]?.memGib || 0)) {
+            prev.bestNode = cn;
+          }
+        }
+      }
+    }
+    const topWingUsers = [...agg.values()]
+      .filter((u) => u.cores >= 2 || u.memGib >= 16)
+      .sort((a, b) => b.cores - a.cores || b.memGib - a.memGib)
+      .slice(0, 2);
+
+    topWingUsers.forEach((u, idx) => {
+      const xPos = baseXs[idx] ?? u.bestNode.position[0];
+      const metricBadge = `${Math.round(u.cores)}核·${fmtCompactGib(u.memGib)}`;
+      const tierY =
+        wingId === 'blade'
+          ? 0.84
+          : idx % 2 === 1
+            ? 1.36
+            : 0.88;
+      avatars.push({
+        id: `avatar:cpu-${wingId}:${u.userKey}`,
+        userId: u.userId,
+        userKey: u.userKey,
+        displayName: u.displayName,
+        colorHex: u.colorHex,
+        stance: 'active',
+        isViewer: Boolean(viewerKey && u.userKey === viewerKey),
+        nodeId: u.bestNode.nodeId,
+        worldPos: [xPos, 0, anchorZ],
+        rotationY: Math.PI + (idx % 2 === 0 ? -0.25 : 0.25),
+        badgeLiftY: tierY,
+        metricBadge,
+        lowUtilHint: `${wingTitle}${u.nodesCount > 1 ? `×${u.nodesCount}` : ''}`,
+        summaryTag: `${u.displayName} · ${wingTitle}: ${metricBadge} (${u.nodesCount}节点)`,
+      });
+    });
+  };
+
+  spawnWingAvatars(bigmemBuilt, 'bigmem', '大内存', -0.08, [-9.05, -5.35]);
+  const bladeFrontZ =
+    bladeBuilt.length > 0 ? Math.max(...bladeBuilt.map((b) => b.position[2])) + 1.05 : 4.85;
+  spawnWingAvatars(bladeBuilt, 'blade', '刀片池', bladeFrontZ, [-9.05, -4.95]);
+
+  // Build compact Blade Row Group Summaries elevated cleanly above each blade row
+  const cpuBladeGroups: CpuBladeGroupSummary3D[] = [];
+  if (bladeBuilt.length > 0) {
+    const rowBuckets = new Map<number, CpuNode3D[]>();
+    bladeBuilt.forEach((b, idx) => {
+      const r = Math.floor(idx / 4);
+      const list = rowBuckets.get(r) || [];
+      list.push(b);
+      rowBuckets.set(r, list);
+    });
+    for (const [rIdx, rNodes] of rowBuckets.entries()) {
+      const rawAvgX = rNodes.reduce((s, n) => s + n.position[0], 0) / rNodes.length;
+      const avgX = Math.max(-8.15, rawAvgX);
+      const rowZ = rNodes[0].position[2];
+      const allocCores = rNodes.reduce((s, n) => s + n.allocCores, 0);
+      const totalCores = rNodes.reduce((s, n) => s + n.totalCores, 0);
+      const freeCores = rNodes.reduce((s, n) => s + n.freeCores, 0);
+      const usedMemGib = rNodes.reduce((s, n) => s + n.memUsedGib, 0);
+      const totalMemGib = rNodes.reduce((s, n) => s + n.memTotalGib, 0);
+
+      const ownerAgg = new Map<
+        string,
+        { userKey: string; displayName: string; colorHex: string; cores: number; memGib: number }
+      >();
+      for (const n of rNodes) {
+        for (const tu of n.topUsers) {
+          const cur = ownerAgg.get(tu.userKey) || {
+            userKey: tu.userKey,
+            displayName: tu.displayName,
+            colorHex: tu.colorHex,
+            cores: 0,
+            memGib: 0,
+          };
+          cur.cores += tu.cpuCores;
+          cur.memGib += tu.memGib;
+          ownerAgg.set(tu.userKey, cur);
+        }
+      }
+      const prefixSample = rNodes[0].shortId.split('-')[0] || 'cpu';
+      cpuBladeGroups.push({
+        id: `blade-row-${rIdx}`,
+        label: `${prefixSample} ×${rNodes.length}`,
+        position: [avgX, 1.50, rowZ + 0.05],
+        nodeCount: rNodes.length,
+        allocCores,
+        totalCores,
+        freeCores,
+        usedMemGib,
+        totalMemGib,
+        topOwners: [...ownerAgg.values()]
+          .sort((a, b) => b.cores - a.cores || b.memGib - a.memGib)
+          .slice(0, 2),
+      });
+    }
+  }
+
+  // Zone A (Rear Gallery Deck z = -5.85): Shared Storage Silos & Cold Archive Vaults
   const sortedVols = dedupeStorage(Array.isArray(snap.storageVolumes) ? snap.storageVolumes : []);
   const writableVols = sortedVols.filter((v) => !v.readOnly && v.poolRole !== 'cold_archive');
   const coldVols = sortedVols.filter((v) => Boolean(v.readOnly || v.poolRole === 'cold_archive'));
@@ -552,14 +910,14 @@ export function buildCommonsSceneGraph(
     const freeGib = Math.max(0, totalGib - usedGib);
     writableFreeGibSum += freeGib;
     const usedPct = typeof v.usedPct === 'number' ? v.usedPct : totalGib > 0 ? (usedGib / totalGib) * 100 : 0;
-    const x = -7.6 + idx * 3.45;
+    const x = -8.35 + idx * 4.15;
     storageUnits.push({
       id: String(v.id || v.sharedKey || `silo-${idx}`),
       shortTitle: String(v.shortTitle || v.label || v.mount || '共享高速池'),
       mountPath: String(v.mount || ''),
       archetype: v.poolRole === 'ai_primary' ? 'silo_primary' : 'silo_active',
       readOnly: false,
-      position: [x, 0.22, -5.45],
+      position: [x, 0.22, -5.85],
       usedGib,
       totalGib,
       freeGib,
@@ -576,14 +934,14 @@ export function buildCommonsSceneGraph(
     const usedGib = Number(v.usedGib) || 0;
     const freeGib = Math.max(0, totalGib - usedGib);
     const usedPct = typeof v.usedPct === 'number' ? v.usedPct : totalGib > 0 ? (usedGib / totalGib) * 100 : 0;
-    const x = 1.2 + idx * 3.05;
+    const x = 0.95 + idx * 3.55;
     storageUnits.push({
       id: String(v.id || v.sharedKey || `vault-${idx}`),
       shortTitle: String(v.shortTitle || v.label || v.mount || '冷归档池'),
       mountPath: String(v.mount || ''),
       archetype: 'cold_vault',
       readOnly: true,
-      position: [x, 0.22, -5.45],
+      position: [x, 0.22, -5.85],
       usedGib,
       totalGib,
       freeGib,
@@ -596,7 +954,7 @@ export function buildCommonsSceneGraph(
   });
 
   // Slurm Dispatch Waiting Lounge (front-left corner)
-  const loungePos: [number, number, number] = [-6.65, 0, 5.55];
+  const loungePos: [number, number, number] = [-7.35, 0, 6.45];
   const pendingJobs = Number(snap.scheduler?.summary?.pendingJobs) || 0;
   const runningJobs = Number(snap.scheduler?.summary?.runningJobs) || 0;
   const queuedAvatarCount = Math.min(3, pendingJobs);
@@ -612,17 +970,21 @@ export function buildCommonsSceneGraph(
       nodeId: 'slurm-queue',
       worldPos: [loungePos[0] - 0.55 + qi * 0.62, 0, loungePos[2] - 0.05],
       rotationY: 0.45,
+      badgeLiftY: 0.94,
+      metricBadge: '排队候补',
       summaryTag: '等待指定分区配额释放 · 其余空闲绿灯舱位可直连',
     });
   }
 
-  // Build Cross-Node User Constellation Profiles
+  // Build Cross-Node User Constellation Profiles & Quantitative Usage Leaderboard
   const nodePosLookup = new Map<string, [number, number, number]>();
   for (const p of accelPlatforms) nodePosLookup.set(p.nodeId, [p.position[0], 0.9, p.position[2]]);
   for (const c of cpuNodes) nodePosLookup.set(c.nodeId, [c.position[0], 1.25, c.position[2]]);
 
   const primarySilo = storageUnits.find((s) => !s.readOnly) || storageUnits[0];
   const constellationMap = new Map<string, UserConstellationProfile>();
+  const userGpuNodeBreakdown = new Map<string, Map<string, number>>();
+  const userDistinctHosts = new Map<string, Set<string>>();
 
   const ensureProfile = (userId: string, displayName?: string): UserConstellationProfile => {
     const uKey = normalizeUserKey(userId);
@@ -633,14 +995,17 @@ export function buildCommonsSceneGraph(
       userId: meta?.userId || userId,
       userKey: uKey,
       displayName: displayName || meta?.displayName || userId,
-      colorHex: hashUserColor(uKey),
+      colorHex: colorForUser(uKey),
       isViewer: Boolean(viewerKey && uKey === viewerKey),
       activeCards: 0,
       holdCards: 0,
+      lowUtilCards: 0,
       totalVramGib: 0,
       cpuCores: Number(meta?.raw.cpuCoresUsed) || 0,
       memGib: Number(meta?.raw.memUsedGib) || 0,
       storageGib: Number(meta?.raw.storageUsedGib) || 0,
+      hostCount: 0,
+      gpuNodesSummary: '',
       anchorPos: [0, 0.9, 0],
       targets: [],
     };
@@ -650,13 +1015,23 @@ export function buildCommonsSceneGraph(
 
   for (const p of accelPlatforms) {
     for (const pod of p.pods) {
-      if (!pod.ownerId || (pod.state !== 'active' && pod.state !== 'hold')) continue;
+      if (!pod.ownerKey || (pod.state !== 'active' && pod.state !== 'hold')) continue;
       const prof = ensureProfile(pod.ownerId, pod.ownerName);
       if (pod.state === 'hold') prof.holdCards += 1;
       else prof.activeCards += 1;
+      if (pod.isLowUtil) prof.lowUtilCards += 1;
       prof.totalVramGib += pod.vramUsedGib;
+
+      const nodeMap = userGpuNodeBreakdown.get(prof.userKey) || new Map<string, number>();
+      nodeMap.set(p.nodeId, (nodeMap.get(p.nodeId) || 0) + 1);
+      userGpuNodeBreakdown.set(prof.userKey, nodeMap);
+
+      const hSet = userDistinctHosts.get(prof.userKey) || new Set<string>();
+      hSet.add(p.nodeId);
+      userDistinctHosts.set(prof.userKey, hSet);
+
       prof.targets.push({
-        kind: pod.state === 'hold' ? 'gpu_hold' : 'gpu_active',
+        kind: pod.isLowUtil ? 'gpu_hold' : 'gpu_active',
         label: `${p.nodeId} ${pod.prefixLabel}`,
         nodeId: p.nodeId,
         pos: [pod.worldPos[0], pod.worldPos[1] + 0.58, pod.worldPos[2]],
@@ -670,28 +1045,35 @@ export function buildCommonsSceneGraph(
     if (!uKey) continue;
     const hasCompute =
       (Number(u.aiCardCount) || 0) > 0 ||
-      (Number(u.cpuCoresUsed) || 0) >= 1 ||
+      (Number(u.cpuCoresUsed) || 0) >= 0.5 ||
+      (Number(u.memUsedGib) || 0) >= 8 ||
       constellationMap.has(uKey);
     if (!hasCompute) continue;
     const prof = ensureProfile(uid, u.displayName);
 
+    const hSet = userDistinctHosts.get(uKey) || new Set<string>();
+    for (const ah of u.activeHosts || []) {
+      if (ah) hSet.add(ah);
+    }
+
     const hostEntries = u.hostUsage ? Object.entries(u.hostUsage) : [];
     for (const [hId, usage] of hostEntries) {
-      const isCpuHost = cpuNodes.some((cn) => cn.nodeId === hId);
-      if (!isCpuHost) continue;
       const cores = Number(usage?.cpuCores) || 0;
       const mem = Number(usage?.memGib) || 0;
-      if (cores < 0.5 && mem < 4) continue;
+      if (cores >= 0.5 || mem >= 4) hSet.add(hId);
+      const isCpuHost = cpuNodes.some((cn) => cn.nodeId === hId);
+      if (!isCpuHost || (cores < 0.5 && mem < 4)) continue;
       const targetPos = nodePosLookup.get(hId);
       if (targetPos) {
         prof.targets.push({
           kind: 'cpu',
-          label: `${hId} (${Math.round(cores)}核)`,
+          label: `${hId} (${Math.round(cores)}核 · ${Math.round(mem)}G)`,
           nodeId: hId,
           pos: targetPos,
         });
       }
     }
+    userDistinctHosts.set(uKey, hSet);
 
     if ((Number(u.storageUsedGib) || 0) > 0 && primarySilo) {
       prof.targets.push({
@@ -703,26 +1085,31 @@ export function buildCommonsSceneGraph(
     }
   }
 
-  // Anchor each user's constellation origin at their primary 3D avatar (or first target)
   for (const prof of constellationMap.values()) {
+    prof.hostCount = userDistinctHosts.get(prof.userKey)?.size || 0;
+    const nodeMap = userGpuNodeBreakdown.get(prof.userKey);
+    if (nodeMap && nodeMap.size > 0) {
+      prof.gpuNodesSummary = [...nodeMap.entries()]
+        .map(([nId, cnt]) => `${nId.replace(/^ai-/, '')}×${cnt}`)
+        .join(' + ');
+    }
     const av = avatars.find((a) => a.userKey === prof.userKey);
     if (av) {
-      prof.anchorPos = [av.worldPos[0], 0.78, av.worldPos[2]];
+      prof.anchorPos = [av.worldPos[0], 0.82, av.worldPos[2]];
     } else if (prof.targets.length > 0) {
       prof.anchorPos = prof.targets[0].pos;
     }
   }
 
   const users = [...constellationMap.values()]
-    .filter((u) => u.targets.length > 0)
+    .filter((u) => u.targets.length > 0 || u.activeCards + u.holdCards > 0 || u.cpuCores >= 1)
     .sort((a, b) => {
       if (a.isViewer !== b.isViewer) return a.isViewer ? -1 : 1;
       const cardsDiff = b.activeCards + b.holdCards - (a.activeCards + a.holdCards);
       if (cardsDiff !== 0) return cardsDiff;
-      return b.cpuCores - a.cpuCores;
+      return b.cpuCores - a.cpuCores || b.memGib - a.memGib;
     });
 
-  // Free dispatch targets for green lounge guide arrows
   const freeDispatchTargets: CommonsSceneGraph['freeDispatchTargets'] = [];
   for (const p of accelPlatforms) {
     if (p.freeCards > 0) {
@@ -756,6 +1143,7 @@ export function buildCommonsSceneGraph(
     summary: {
       dispatchCardsFree,
       dispatchCardsHold,
+      dispatchCardsLowUtil,
       dispatchCardsTotal,
       serviceCardsTotal,
       allCardsTotal: dispatchCardsTotal + serviceCardsTotal,
@@ -769,6 +1157,7 @@ export function buildCommonsSceneGraph(
     accelPlatforms,
     llmReactors,
     cpuNodes,
+    cpuBladeGroups,
     storageUnits,
     avatars,
     users,

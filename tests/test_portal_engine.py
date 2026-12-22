@@ -2710,12 +2710,26 @@ class PortalEngineTests(unittest.TestCase):
 
                 conn.request(
                     "GET",
-                    "/ops-portal/web/compute-3d/models/xunxun_rabbit.glb?v=20261222v8",
+                    "/ops-portal/web/compute-3d/models/xunxun_rabbit.glb?v=20261223v3",
                     headers={"If-None-Match": etag},
                 )
                 r_304 = conn.getresponse()
                 self.assertEqual(r_304.read(), b"")
                 self.assertEqual(r_304.status, 304)
+
+                # Verify v2 quantitative attribution & dynamic serviceSummary contract (zero hardcoded :8001)
+                import re
+
+                m_entry = re.search(r'\./assets/(index-[A-Za-z0-9_-]+\.js)', html_body)
+                self.assertIsNotNone(m_entry)
+                conn.request("GET", f"/ops-portal/web/compute-3d/assets/{m_entry.group(1)}")
+                r_bundle = conn.getresponse()
+                bundle_js = r_bundle.read().decode("utf-8")
+                self.assertEqual(r_bundle.status, 200)
+                self.assertNotIn(":8001", bundle_js)
+                self.assertIn("谁在用 · 用了多少:", bundle_js)
+                self.assertIn("c3d-owner-strip", bundle_js)
+                self.assertIn("当前无常驻服务加载", bundle_js)
             finally:
                 conn.close()
         finally:

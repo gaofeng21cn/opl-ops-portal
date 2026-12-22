@@ -212,9 +212,9 @@ function StorageUnitItem({
       {/* Ledger Owl Guardian Perched on the First Cold Archive Vault */}
       {unit.hasOwlPerch && <LedgerOwlGuardian />}
 
-      {/* Storage Silo / Cold Vault Plaque */}
+      {/* Storage Silo / Cold Vault Plaque Elevated Above Unit into Clear Backdrop */}
       <SceneHtml
-        position={[0, index % 2 === 0 ? 0.12 : 0.44, 0.98]}
+        position={[0, unit.hasOwlPerch ? 2.18 : index % 2 === 0 ? 1.76 : 2.12, 0.05]}
         center
         distanceFactor={16}
         zIndexRange={[18, 2]}
@@ -258,14 +258,14 @@ export function StorageVaultWall({
   const pulseRefs = useRef<Array<THREE.Mesh | null>>([]);
 
   // Optical floor conduits linking Rear Storage Deck to CPU Wing & AI Accelerator Stage
-  const conduitXs = [-7.8, -4.8, 0.2, 3.6, 7.2];
+  const conduitXs = [-8.2, -4.4, 0.2, 3.8, 7.4];
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
     pulseRefs.current.forEach((mesh, idx) => {
       if (!mesh) return;
       const phase = (t * 0.65 + idx * 0.23) % 1.0;
-      mesh.position.z = -4.2 + phase * 4.8;
+      mesh.position.z = -4.6 + phase * 5.0;
       const mat = mesh.material as THREE.MeshBasicMaterial;
       mat.opacity = Math.sin(phase * Math.PI) * 0.85;
     });
@@ -275,10 +275,10 @@ export function StorageVaultWall({
     <group>
       {/* Raised Rear Vault Gallery Deck */}
       <RoundedBox
-        args={[22.4, 0.22, 2.5]}
+        args={[23.2, 0.22, 2.5]}
         radius={0.06}
         smoothness={3}
-        position={[0.2, 0.11, -5.45]}
+        position={[0.1, 0.11, -5.85]}
         receiveShadow
       >
         <meshStandardMaterial

@@ -23,15 +23,17 @@ export function ResearcherAvatar({
   const [hovered, setHovered] = useState(false);
 
   const isSelected = focusedUserKey === avatar.userKey;
+  const hasLowUtilWarning =
+    avatar.stance === 'hold' || Boolean(avatar.lowUtilHint && avatar.lowUtilHint.includes('≤5%'));
   const isDimmed =
     (focusedUserKey !== null && !isSelected) ||
-    (filterMode === 'hold' && avatar.stance !== 'hold') ||
+    (filterMode === 'hold' && !hasLowUtilWarning) ||
     (filterMode === 'free' && avatar.stance !== 'queued');
 
   const { scene, nodes } = useMemo(() => {
     const cloned = cloneSceneWithShadows(gltf.scene, {
       shirtColor: avatar.colorHex,
-      dimFactor: isDimmed ? 0.34 : 1,
+      dimFactor: isDimmed ? 0.30 : 1,
     });
     const map: Record<string, THREE.Object3D> = {};
     cloned.traverse((o) => {
@@ -58,7 +60,7 @@ export function ResearcherAvatar({
     const rightLeg = nodes.RightLeg;
 
     if (avatar.stance === 'hold') {
-      // Sleeping / Dozing Hold stance: leaned forward resting head on folded arms with deep slow breathing
+      // Sleeping / Dozing Hold stance: leaned forward resting head on folded arms with slow breathing
       const breath = Math.sin(t * 1.55);
       if (torso) {
         torso.rotation.x = 0.56 + breath * 0.045;
@@ -69,7 +71,6 @@ export function ResearcherAvatar({
         head.rotation.y = 0.14 + Math.sin(t * 0.6) * 0.04;
       }
       if (eyes) {
-        // Closed sleeping eyes
         eyes.scale.y = 0.12;
       }
       if (leftArm) {
@@ -131,18 +132,15 @@ export function ResearcherAvatar({
     }
 
     if (groupRef.current) {
-      const targetScale = hovered || isSelected ? 1.12 : 1.0;
+      const targetScale = hovered || isSelected ? 1.14 : 1.0;
       groupRef.current.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.16);
     }
   });
 
   const canClickConstellation = avatar.stance !== 'queued';
-  const showBadge =
-    avatar.stance === 'hold' ||
-    avatar.isViewer ||
-    isSelected ||
-    hovered ||
-    filterMode === 'hold';
+  // Always display quantitative researcher badges for every active & hold researcher in the hall!
+  const showBadge = avatar.stance !== 'queued' || hovered;
+  const stemHeight = Math.max(0.12, avatar.badgeLiftY - 0.78);
 
   return (
     <group
@@ -165,7 +163,7 @@ export function ResearcherAvatar({
         document.body.style.cursor = 'auto';
       }}
     >
-      <primitive object={scene} scale={0.92} />
+      <primitive object={scene} scale={0.94} />
 
       {/* Queued researcher holds a rolled blueprint job scroll */}
       {avatar.stance === 'queued' && (
@@ -175,56 +173,80 @@ export function ResearcherAvatar({
         </mesh>
       )}
 
-      {/* Personal Spotlight ("我") or Active Constellation Halo on Floor */}
-      {(avatar.isViewer || isSelected) && (
+      {/* Owner Signature Color Floor Ring under every active researcher */}
+      {avatar.stance !== 'queued' && !isDimmed && (
         <group position={[0, 0.015, 0]}>
           <mesh rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0.24, 0.34, 28]} />
+            <ringGeometry args={[0.21, isSelected || avatar.isViewer ? 0.34 : 0.285, 28]} />
             <meshBasicMaterial
               color={avatar.isViewer ? '#f59e0b' : avatar.colorHex}
               transparent
-              opacity={0.9}
+              opacity={isSelected || avatar.isViewer ? 0.96 : 0.78}
               side={THREE.DoubleSide}
             />
           </mesh>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.004, 0]}>
-            <circleGeometry args={[0.34, 28]} />
-            <meshBasicMaterial
-              color={avatar.isViewer ? '#fbbf24' : avatar.colorHex}
-              transparent
-              opacity={0.22}
-            />
-          </mesh>
+          {(avatar.isViewer || isSelected) && (
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.004, 0]}>
+              <circleGeometry args={[0.34, 28]} />
+              <meshBasicMaterial
+                color={avatar.isViewer ? '#fbbf24' : avatar.colorHex}
+                transparent
+                opacity={0.22}
+              />
+            </mesh>
+          )}
         </group>
       )}
 
-      {/* Amber caution halo beneath sleeping hold avatars */}
-      {avatar.stance === 'hold' && !isDimmed && (
-        <mesh position={[0, 0.014, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.21, 0.29, 24]} />
-          <meshBasicMaterial color="#f59e0b" transparent opacity={0.82} side={THREE.DoubleSide} />
+      {/* Fine Vertical Pointer Stem when Badge is Elevated to Staggered Upper Tier */}
+      {showBadge && !isDimmed && avatar.badgeLiftY > 1.08 && (
+        <mesh position={[0, 0.78 + stemHeight / 2, 0]}>
+          <cylinderGeometry args={[0.009, 0.009, stemHeight, 8]} />
+          <meshBasicMaterial color={avatar.colorHex} transparent opacity={0.65} />
         </mesh>
       )}
 
-      {/* Crisp Floating Emote / Nameplate Pill */}
+      {/* Always-On Quantitative Work Badge ("谁在用 · 用了多少") */}
       {showBadge && !isDimmed && (
         <SceneHtml
-          position={[0, avatar.stance === 'hold' ? 0.86 : 0.96, 0]}
+          position={[0, avatar.stance === 'hold' ? avatar.badgeLiftY - 0.08 : avatar.badgeLiftY, 0]}
           center
-          distanceFactor={15}
-          zIndexRange={[20, 0]}
-          style={{ pointerEvents: 'none' }}
+          distanceFactor={15.5}
+          zIndexRange={[22, 0]}
         >
-          <div
+          <button
+            type="button"
             className={`c3d-avatar-pill ${
-              avatar.stance === 'hold' ? 'is-hold' : avatar.isViewer ? 'is-viewer' : 'is-active'
+              avatar.stance === 'hold'
+                ? 'is-hold'
+                : avatar.isViewer
+                  ? 'is-viewer'
+                  : isSelected
+                    ? 'is-selected'
+                    : 'is-active'
             }`}
+            style={{ borderLeftColor: avatar.colorHex }}
+            onClick={(e) => {
+              if (!canClickConstellation) return;
+              e.stopPropagation();
+              onSelectUser(avatar.userKey);
+            }}
           >
+            <span className="c3d-avatar-swatch" style={{ background: avatar.colorHex }} />
             {avatar.stance === 'hold' && <span className="c3d-zzz">zZ</span>}
-            {avatar.isViewer && <span className="c3d-me-star">★ 我</span>}
-            <span>{avatar.displayName}</span>
-            {avatar.stance === 'hold' && <span className="c3d-hold-sub">占显存≤5%</span>}
-          </div>
+            {avatar.isViewer && <span className="c3d-me-star">★我</span>}
+            <span className="c3d-avatar-name">{avatar.displayName}</span>
+            <span className="c3d-avatar-metric">{avatar.metricBadge}</span>
+            {avatar.lowUtilHint && (
+              <span
+                className={`c3d-avatar-sub ${
+                  avatar.lowUtilHint.includes('≤5%') || avatar.stance === 'hold' ? 'is-warn' : ''
+                }`}
+              >
+                {avatar.lowUtilHint}
+              </span>
+            )}
+          </button>
         </SceneHtml>
       )}
     </group>
