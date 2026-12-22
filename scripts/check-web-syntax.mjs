@@ -225,6 +225,20 @@ const lv = parseStorageVolumeDisplay("gpu-node-01:/scratch");
 assert.equal(lv.fullLabel, "本地盘 · gpu-node-01 (/scratch)");
 assert.equal(lv.shortTitle, "本地盘 · gpu-node-01");
 
+const { analyzeCluster, dedupeVolumes } = await import("../web/js/compute/state.js");
+const v2Fixture = JSON.parse(
+  fs.readFileSync(path.join(rootDir, "tests", "fixtures", "compute-snapshot.v2.json"), "utf8"),
+);
+const clusterState = analyzeCluster(v2Fixture, {}, "bob");
+assert.equal(clusterState.slurmTotalCores, 352);
+assert.equal(clusterState.slurmFreeCores, 224);
+assert.equal(clusterState.dispatchCardsTotal, 4);
+assert.equal(clusterState.dispatchCardsFree, 2);
+assert.equal(clusterState.dispatchCardsHold, 1);
+assert.equal(clusterState.mySummary.holdCards, 1);
+const volState = dedupeVolumes(v2Fixture);
+assert.equal(volState.writableVols.length, 1);
+
 console.log(
   JSON.stringify({
     ok: true,
