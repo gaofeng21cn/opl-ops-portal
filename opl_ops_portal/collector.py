@@ -31,6 +31,7 @@ _COST_STRIP_CONFIG_KEYS = (
 
 
 from .compute_projection import (
+    _IPV4_PORT_RE,
     normalize_compute_snapshot_v2,
     project_compute_live_payload,
     project_cost_ledger_payload,
@@ -960,7 +961,7 @@ class PortalCollector:
         for gpu in pub_cfg.get("gpus") or []:
             if not isinstance(gpu, dict):
                 continue
-            for key in ("totalQuery", "freeQuery", "utilPctQuery", "vramUsedPctQuery"):
+            for key in ("totalQuery", "freeQuery", "utilPctQuery", "vramUsedPctQuery", "inferenceActiveQuery"):
                 if gpu.get(key):
                     exprs.append(str(gpu[key]))
 
@@ -1070,16 +1071,58 @@ class PortalCollector:
             "jobs_pending": self._opt_int(qval(c_cfg.get("jobsPendingQuery"))),
         }
 
-        # 2. GPU summary
+        # 2. GPU summary (supports dynamic mode="auto" + redacted service_summary)
+        live_nodes_by_id: Dict[str, Dict[str, Any]] = {}
+        needs_live_nodes = any(
+            isinstance(g, dict) and (g.get("nodeId") or str(g.get("mode") or "slurm").strip().lower() in ("auto", "inference"))
+            for g in (pub_cfg.get("gpus") or [])
+        )
+        if needs_live_nodes and self.compute_status_enabled:
+            try:
+                cs_payload = self.get_compute_status()
+                cs_snap = cs_payload.get("snapshot") if isinstance(cs_payload, dict) else None
+                for raw_n in (cs_snap.get("nodes") or []) if isinstance(cs_snap, dict) else []:
+                    if not isinstance(raw_n, dict):
+                        continue
+                    nid_val = str(raw_n.get("nodeId") or raw_n.get("id") or raw_n.get("hostName") or "").strip()
+                    if not nid_val:
+                        continue
+                    raw_sum = str(raw_n.get("serviceSummary") or "").strip()
+                    if raw_sum:
+                        clean_sum = _IPV4_PORT_RE.sub("", raw_sum)
+                        clean_sum = clean_sum.replace("()", "").replace("  ", " ").strip(" ·-:")
+                    else:
+                        clean_sum = ""
+                    live_nodes_by_id[nid_val] = {
+                        "nodeMode": str(raw_n.get("nodeMode") or "interactive"),
+                        "serviceSummary": clean_sum,
+                    }
+            except Exception:
+                live_nodes_by_id = {}
+
         gpus_out: List[Dict[str, Any]] = []
         for g in pub_cfg.get("gpus") or []:
             if not isinstance(g, dict) or not g.get("id"):
                 continue
-            mode = str(g.get("mode") or "slurm")
+            cfg_mode = str(g.get("mode") or "slurm").strip().lower()
+            node_id = str(g.get("nodeId") or "").strip()
+            live_node = live_nodes_by_id.get(node_id) if node_id else None
+            if cfg_mode == "auto":
+                inf_val = qval(g.get("inferenceActiveQuery"))
+                if inf_val is not None:
+                    is_inf = inf_val >= 0.5
+                else:
+                    is_inf = bool(live_node and live_node.get("nodeMode") == "inference_service")
+                mode = "inference" if is_inf else "slurm"
+            else:
+                mode = cfg_mode
             total = self._opt_int(qval(g.get("totalQuery")))
+            service_summary: Optional[str] = None
             if mode == "inference":
                 free = None
                 busy = None
+                svc_sum_val = str((live_node or {}).get("serviceSummary") or "").strip()
+                service_summary = svc_sum_val or None
             else:
                 raw_free = self._opt_int(qval(g.get("freeQuery")))
                 if raw_free is not None and total is not None:
@@ -1099,6 +1142,7 @@ class PortalCollector:
                     "busy": busy,
                     "util_pct": self._opt_round(qval(g.get("utilPctQuery")), 1, 0.0, 100.0),
                     "vram_used_pct": self._opt_round(qval(g.get("vramUsedPctQuery")), 1, 0.0, 100.0),
+                    "service_summary": service_summary,
                 }
             )
 
