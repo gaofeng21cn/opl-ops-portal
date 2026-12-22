@@ -1,20 +1,20 @@
-import { renderUnifiedAcceleratorStage } from "./compute/accel-stage.js?v=20261222v6";
-import { renderCpuPartitionsSection } from "./compute/cpu-partitions.js?v=20261222v6";
+import { renderUnifiedAcceleratorStage } from "./compute/accel-stage.js?v=20261222v7";
+import { renderCpuPartitionsSection } from "./compute/cpu-partitions.js?v=20261222v7";
 import {
   renderCollapsibleFoundationStrip,
   renderHeaderBar,
   renderPersonalSpotlight,
   renderTopMetricRail,
-} from "./compute/services-strip.js?v=20261222v6";
+} from "./compute/services-strip.js?v=20261222v7";
 import {
   analyzeCluster,
   computePayloadSig,
   dedupeVolumes,
   normalizeUserKey,
-} from "./compute/state.js?v=20261222v6";
-import { renderStorageGuidanceSection } from "./compute/storage-panel.js?v=20261222v6";
-import { el } from "./cost/format.js?v=20261222v6";
-import { formatDurationSince } from "./format.js?v=20261222v6";
+} from "./compute/state.js?v=20261222v7";
+import { renderStorageGuidanceSection } from "./compute/storage-panel.js?v=20261222v7";
+import { el } from "./cost/format.js?v=20261222v7";
+import { formatDurationSince } from "./format.js?v=20261222v7";
 
 export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) {
   const rootEl = document.getElementById("view-compute");

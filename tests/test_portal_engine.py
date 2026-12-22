@@ -2239,6 +2239,275 @@ class PortalEngineTests(unittest.TestCase):
                 srv_pub.server_close()
                 col_pub.close()
 
+    def test_optical_fleet_endpoint_normalization_etag_and_rbac(self) -> None:
+        from datetime import datetime, timezone
+        import gzip
+        import http.client
+        from pathlib import Path
+        import tempfile
+
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        raw_optical_fleet = {
+            "schemaVersion": 1,
+            "collectedAt": now_iso,
+            "collectorHost": "198.51.100.86",
+            "cadence": {"interval": "weekly", "scheduleLabel": "每周一 08:35 自动巡检"},
+            "switches": [
+                {
+                    "id": "sw-core-main",
+                    "name": "sw-core-main",
+                    "rackId": "R-01",
+                    "uLabel": "41U",
+                    "coverageMode": "direct",
+                    "coverageLabel": "交换机直采 DOM (198.51.100.254)",
+                    "scanOk": True,
+                    "ports": [
+                        {
+                            "port": "eth-0-55",
+                            "operState": "up",
+                            "mediaKind": "AOC",
+                            "transceiverType": "100G_AOC",
+                            "vendor": "VENDOR-AOC",
+                            "model": "AOC-100G-10M",
+                            "serial": "S51B4ZA00G3",
+                            "speedGbps": 100,
+                            "peerId": "sw-stack-01",
+                            "peerLabel": "sw-stack-01 (198.51.100.251)",
+                            "rxDbm": -0.47,
+                            "txDbm": None,
+                            "rawTxDbm": -40.0,
+                            "txExemption": "aoc_no_tx_mpd",
+                            "biasMa": 5.84,
+                            "crcErrors": 0,
+                            "verdict": "healthy",
+                        },
+                        {
+                            "port": "eth-0-37",
+                            "operState": "down",
+                            "isSpare": True,
+                            "mediaKind": "OPTICAL",
+                            "vendor": "OEM",
+                            "model": "SFP-25G-SR",
+                            "serial": "SPARE25G001",
+                            "speedGbps": 25,
+                            "verdict": "healthy",
+                        },
+                    ],
+                },
+                {
+                    "id": "sw-stack-02",
+                    "name": "sw-stack-02",
+                    "rackId": "R-02",
+                    "uLabel": "40U",
+                    "coverageMode": "peer_mirror",
+                    "coverageLabel": "对端主机网卡 DOM 镜像核准",
+                    "scanOk": True,
+                    "ports": [
+                        {
+                            "port": "2/0/18",
+                            "operState": "up",
+                            "mediaKind": "OPTICAL",
+                            "speedGbps": 10,
+                            "peerId": "gpu-node-01",
+                            "peerIf": "ens2f1",
+                            "peerRxDbm": -11.09,
+                            "legSkewDb": 8.79,
+                            "verdict": "action_now",
+                            "verdictLabel": "立即处置",
+                            "acknowledged": True,
+                            "badge": "待机房清洁跳线",
+                        }
+                    ],
+                },
+            ],
+            "links": [
+                {
+                    "id": "gpu-node-01:ens2f1",
+                    "nodeId": "gpu-node-01",
+                    "rackId": "R-02",
+                    "uLabel": "5-8U",
+                    "bondIf": "bond0",
+                    "nic": "ens2f1",
+                    "switchId": "sw-stack-02",
+                    "switchPort": "Ten-GE 2/0/18",
+                    "speedGbps": 10,
+                    "operState": "up",
+                    "mediaKind": "OPTICAL",
+                    "coverageMode": "peer_mirror",
+                    "vendor": "OPTIC-CO",
+                    "model": "SFP-10G-SR",
+                    "serial": "OPT99887766",
+                    "hostRxDbm": -11.09,
+                    "hostTxDbm": -2.41,
+                    "legSkewDb": 8.79,
+                    "verdict": "action_now",
+                    "verdictLabel": "立即处置",
+                    "acknowledged": True,
+                    "badge": "待机房清洁跳线",
+                    "reasons": ["收光 -11.09 dBm 逼近告警下限，同组双腿偏斜 8.79 dB"],
+                    "sop": "登录 198.51.100.9 核对链路后清洁 LC 光纤端面。",
+                },
+                {
+                    "id": "cpu-node-02:eno1",
+                    "nodeId": "cpu-node-02",
+                    "nic": "eno1",
+                    "switchId": "sw-stack-01",
+                    "switchPort": "Ten-GE 1/0/5",
+                    "speedGbps": 10,
+                    "operState": "up",
+                    "mediaKind": "DAC",
+                    "coverageMode": "peer_mirror",
+                    "hostErrsTotal": 0,
+                    "verdict": "healthy",
+                },
+                {
+                    "id": "sw-core-main:eth-0-55",
+                    "kind": "inter_switch",
+                    "nodeId": "sw-core-main",
+                    "nic": "eth-0-55",
+                    "switchId": "sw-stack-01",
+                    "switchPort": "HundredGigE1/0/49",
+                    "speedGbps": 100,
+                    "operState": "up",
+                    "mediaKind": "AOC",
+                    "coverageMode": "direct",
+                    "serial": "S51B4ZA00G3",
+                    "switchRxDbm": -0.47,
+                    "switchBiasMa": 5.84,
+                    "txExemption": "aoc_no_tx_mpd",
+                    "verdict": "healthy",
+                },
+            ],
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            of_file = Path(td) / "optical-fleet.json"
+            of_file.write_text(json.dumps(raw_optical_fleet), encoding="utf-8")
+
+            admin_only_cfg = validate_portal_config(
+                {
+                    "adminUsers": ["ops-admin"],
+                    "providers": {
+                        "prometheus": {"enabled": False},
+                        "alertmanager": {"enabled": False},
+                        "opticalFleet": {"enabled": True, "filePath": str(of_file)},
+                    },
+                    "infraMap": {
+                        "racks": [{"id": "R-01", "name": "R-01", "totalU": 42}],
+                        "switches": [{"id": "sw-core-main", "name": "sw-core-main", "rackId": "R-01", "uStart": 41, "uEnd": 41}],
+                    },
+                    "views": [
+                        {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                        {"id": "infra", "navLabel": "Infra", "kind": "infra-map", "adminOnly": True},
+                    ],
+                }
+            )
+            srv, col = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=admin_only_cfg,
+                capabilities={"infraMap": True, "opticalFleet": True, "opticalFleetCacheTtlSec": 30.0},
+            )
+            client_of_prov = col.get_client_config(is_admin=True)["providers"]["opticalFleet"]
+            self.assertNotIn("filePath", client_of_prov)
+            self.assertNotIn("url", client_of_prov)
+            self.assertTrue(client_of_prov["enabled"])
+
+            t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+            t_srv.start()
+            port = srv.server_address[1]
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                try:
+                    conn.request("GET", "/ops-portal/api/optical-fleet", headers={"X-Forwarded-User": "regular-user"})
+                    r_403 = conn.getresponse()
+                    r_403.read()
+                    self.assertEqual(r_403.status, 403)
+
+                    conn.request(
+                        "GET",
+                        "/ops-portal/api/optical-fleet",
+                        headers={"Accept-Encoding": "gzip", "X-Forwarded-User": "ops-admin"},
+                    )
+                    r_adm = conn.getresponse()
+                    adm_gz = r_adm.read()
+                    self.assertEqual(r_adm.status, 200)
+                    self.assertEqual(r_adm.getheader("Content-Encoding"), "gzip")
+                    of_etag = r_adm.getheader("ETag")
+                    self.assertTrue(of_etag and of_etag.startswith('"'))
+
+                    adm_body = json.loads(gzip.decompress(adm_gz).decode("utf-8"))
+                    self.assertTrue(adm_body["available"])
+                    snap = adm_body["snapshot"]
+                    self.assertEqual(snap["summary"]["switchesTotal"], 2)
+                    self.assertEqual(snap["summary"]["switchesDirectCount"], 1)
+                    self.assertEqual(snap["summary"]["switchesPeerMirrorCount"], 1)
+                    self.assertEqual(snap["summary"]["linksTotal"], 3)
+                    self.assertEqual(snap["summary"]["actionNowCount"], 1)
+                    self.assertEqual(snap["summary"]["healthyCount"], 2)
+                    self.assertEqual(snap["summary"]["aocExemptCount"], 1)
+                    self.assertEqual(snap["summary"]["unacknowledgedActionCount"], 0)
+                    self.assertEqual(snap["summary"]["byMedia"], {"optical": 1, "aoc": 1, "dac": 1, "pending": 0})
+                    self.assertEqual(snap["switches"][0]["counts"]["spareModules"], 1)
+                    self.assertEqual(snap["links"][0]["canonicalSwitchPort"], "2/0/18")
+                    self.assertEqual(snap["links"][2]["canonicalSwitchPort"], "1/0/49")
+                    self.assertEqual(snap["actionQueue"][0]["serial"], "OPT99887766")
+
+                    conn.request(
+                        "GET",
+                        "/ops-portal/api/optical-fleet",
+                        headers={"If-None-Match": of_etag, "X-Forwarded-User": "ops-admin"},
+                    )
+                    r_304 = conn.getresponse()
+                    self.assertEqual(r_304.read(), b"")
+                    self.assertEqual(r_304.status, 304)
+
+                    conn.request("HEAD", "/api/optical-fleet", headers={"X-Forwarded-User": "ops-admin"})
+                    r_head = conn.getresponse()
+                    self.assertEqual(r_head.read(), b"")
+                    self.assertEqual(r_head.status, 200)
+                finally:
+                    conn.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                col.close()
+
+            public_infra_cfg = dict(admin_only_cfg)
+            public_infra_cfg["views"] = [
+                {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                {"id": "infra", "navLabel": "Infra", "kind": "infra-map", "adminOnly": False},
+            ]
+            srv_pub, col_pub = create_portal_server(
+                host="127.0.0.1",
+                port=0,
+                portal_config=public_infra_cfg,
+                capabilities={"infraMap": True, "opticalFleet": True},
+            )
+            t_pub = threading.Thread(target=srv_pub.serve_forever, daemon=True)
+            t_pub.start()
+            try:
+                conn2 = http.client.HTTPConnection("127.0.0.1", srv_pub.server_address[1], timeout=3)
+                try:
+                    conn2.request("GET", "/api/optical-fleet", headers={"X-Forwarded-User": "regular-user"})
+                    r_v = conn2.getresponse()
+                    v_body = json.loads(r_v.read().decode("utf-8"))
+                    self.assertEqual(r_v.status, 200)
+                    v_raw_str = json.dumps(v_body, ensure_ascii=False)
+                    self.assertNotIn("198.51.100.86", v_raw_str)
+                    self.assertNotIn("198.51.100.254", v_raw_str)
+                    self.assertNotIn("198.51.100.251", v_raw_str)
+                    self.assertNotIn("198.51.100.9", v_raw_str)
+                    self.assertNotIn("OPT99887766", v_raw_str)
+                    self.assertNotIn("S51B4ZA00G3", v_raw_str)
+                    self.assertEqual(v_body["snapshot"]["actionQueue"][0]["serial"], "OPT****766")
+                finally:
+                    conn2.close()
+            finally:
+                srv_pub.shutdown()
+                srv_pub.server_close()
+                col_pub.close()
+
 
 if __name__ == "__main__":
     unittest.main()

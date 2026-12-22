@@ -1,5 +1,5 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v6";
-import { formatMetric } from "./format.js?v=20261222v6";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261222v7";
+import { formatMetric } from "./format.js?v=20261222v7";
 import {
   classifyNodeDomain,
   computeDiskFleetSig,
@@ -9,12 +9,16 @@ import {
   renderDiskFleetStage,
   renderDriveInspector,
   renderNodeDiskSummarySection,
-} from "./infra/disk-fleet-panel.js?v=20261222v6";
+} from "./infra/disk-fleet-panel.js?v=20261222v7";
 import {
   classifySwitchChassisRole,
+  computeOpticalFleetSig,
+  indexOpticalFleet,
+  renderCableOpticalPills,
+  renderSwitchOpticalInspectorSection,
   renderWiringStage,
   SWITCH_ROLE_META,
-} from "./infra/wiring-panel.js?v=20261222v6";
+} from "./infra/wiring-panel.js?v=20261222v7";
 
 const RACK_ROLE_TAG = {
   switch: "SW",
@@ -112,6 +116,7 @@ export function createInfraMapView() {
   let activePlane = "all";
   let activeGroupFilter = "";
   let wiringLinkFilter = "all";
+  let showOpticalWorkorders = false;
   let diskVerdictFilter = "all";
   let diskMediaFilter = "all";
   let diskCohortFilter = "all";
@@ -123,6 +128,8 @@ export function createInfraMapView() {
   let alertsPayload = null;
   let diskFleetPayload = null;
   let diskFleetIdx = indexDiskFleet(null);
+  let opticalFleetPayload = null;
+  let opticalFleetIdx = indexOpticalFleet(null);
   let alertNames = {};
   let pendingFocus = null;
   let dirtyWhileHidden = false;
@@ -145,7 +152,7 @@ export function createInfraMapView() {
     return hasFullMapData(infraCfg) || Boolean(infraMeta && infraMeta.enabled);
   }
 
-  function computeTelemetrySig(t, a, df) {
+  function computeTelemetrySig(t, a, df, of) {
     const tNodes = t?.nodes ? Object.entries(t.nodes) : [];
     const nSig = tNodes
       .map(([nid, rec]) => {
@@ -161,7 +168,7 @@ export function createInfraMapView() {
     const aSig = aList
       .map((it) => `${it.alertname || ""}:${it.node || ""}:${it.acknowledged ? 1 : 0}:${it.silenced ? 1 : 0}`)
       .join(",");
-    return `${t?.telemetry_ok ? 1 : 0}|${nSig}||${aSig}||${computeDiskFleetSig(df)}`;
+    return `${t?.telemetry_ok ? 1 : 0}|${nSig}||${aSig}||${computeDiskFleetSig(df)}||${computeOpticalFleetSig(of)}`;
   }
 
   function indexEntities() {
@@ -355,6 +362,11 @@ export function createInfraMapView() {
         hay.push(p.port, p.agg, p.peerId, p.peerLabel);
       }
     }
+    if (opticalFleetIdx.available) {
+      for (const olk of opticalFleetIdx.getNodeLinks(item.id)) {
+        hay.push(olk.vendor, olk.model, olk.serial, olk.badge, olk.mediaKind);
+      }
+    }
     return hay.some((v) => v && String(v).toLowerCase().includes(q));
   }
 
@@ -472,6 +484,18 @@ export function createInfraMapView() {
         const sumBps = (totals.rx_bps || 0) + (totals.tx_bps || 0);
         addPill(labels.statTraffic || "实时总吞吐", formatMetric(sumBps, "bps"));
       }
+    }
+    if (opticalFleetIdx.available) {
+      const os = opticalFleetIdx.summary || {};
+      const actNow = Number(os.actionNowCount) || 0;
+      const cleanC = Number(os.cleanOrReplaceCount) || 0;
+      const unackedOpt = Number(os.unacknowledgedActionCount) || 0;
+      const optTone = unackedOpt > 0 && actNow > 0 ? "down" : actNow + cleanC > 0 ? "warn" : "up";
+      const optVal =
+        actNow + cleanC > 0
+          ? `${os.linksTotal || 0} 链路 · ${actNow + cleanC} 待维护`
+          : `${os.linksTotal || 0} 链路收光正常`;
+      addPill(labels.statOptics || "光模块 DOM", optVal, optTone, "wiring");
     }
     if (diskFleetIdx.available) {
       const ds = diskFleetIdx.summary || {};
@@ -604,7 +628,7 @@ export function createInfraMapView() {
     input.placeholder =
       mode === "disks"
         ? labels.diskSearchPlaceholder || "搜索主机 / 槽位 / 型号 / 序列号 SN / 备件号..."
-        : labels.searchPlaceholder || "搜索节点 / IP / 端口 (eth-0-35, 1/0/18)...";
+        : labels.searchPlaceholder || "搜索节点 / IP / 端口 (eth-0-35, 1/0/18) / 光模块 SN...";
     input.value = searchQuery;
     input.addEventListener("input", (e) => {
       const caret = e.target.selectionStart;
@@ -1064,7 +1088,7 @@ export function createInfraMapView() {
       }
 
       const wSec = el("div", "insp-section");
-      wSec.appendChild(el("div", "insp-sec-label", "网线连接、交换机端口与实时带宽"));
+      wSec.appendChild(el("div", "insp-sec-label", "网线连接、交换机端口与光模块 DOM"));
 
       for (const lk of item.links || []) {
         const irec = nodeTelem?.interfaces?.[lk.ifName];
@@ -1114,12 +1138,25 @@ export function createInfraMapView() {
           fTop.appendChild(swBtn);
           fRow.appendChild(fTop);
 
+          const linkOpt = opticalFleetIdx.available
+            ? opticalFleetIdx.getLink(item.id, cb.nic, cb.switchId, cb.switchPort)
+            : null;
+          const domPills = renderCableOpticalPills(linkOpt);
+          if (domPills) {
+            fRow.appendChild(domPills);
+          }
+
+          const optModInfo =
+            linkOpt && (linkOpt.vendor || linkOpt.model || linkOpt.serial)
+              ? [linkOpt.vendor, linkOpt.model, linkOpt.serial ? `SN:${linkOpt.serial}` : ""].filter(Boolean).join(" ")
+              : "";
           const fSub = el(
             "div",
             "insp-fiber-sub",
             [
               `${cb.speedGbps} Gbps`,
               cb.mac ? `MAC ${cb.mac}` : "",
+              optModInfo,
               lk.verifiedBy ? `[${lk.verifiedBy}]` : "",
               cb.note || "",
             ]
@@ -1127,6 +1164,18 @@ export function createInfraMapView() {
               .join(" · "),
           );
           fRow.appendChild(fSub);
+
+          if (linkOpt?.sop) {
+            fRow.appendChild(
+              el(
+                "div",
+                `insp-note ${
+                  linkOpt.verdict === "action_now" || linkOpt.verdict === "clean_or_replace" ? "is-warn" : ""
+                }`.trim(),
+                `现场光路 SOP：${linkOpt.sop}`,
+              ),
+            );
+          }
           lCard.appendChild(fRow);
         }
 
@@ -1159,6 +1208,15 @@ export function createInfraMapView() {
 
       aside.appendChild(wSec);
     } else {
+      const optSwSec = renderSwitchOpticalInspectorSection(opticalFleetIdx, item, {
+        onSelectPeer: (peerId) => {
+          if (entityMap.has(peerId)) selectEntity(peerId, "wiring");
+        },
+      });
+      if (optSwSec) {
+        aside.appendChild(optSwSec);
+      }
+
       const swSec = el("div", "insp-section");
       swSec.appendChild(el("div", "insp-sec-label", "交换机规格与上联/级联信息"));
       const metaList = el("div", "insp-kv-list");
@@ -1238,9 +1296,11 @@ export function createInfraMapView() {
             activePlane,
             activeGroupFilter,
             linkFilter: wiringLinkFilter,
+            showOpticalWorkorders,
             searchQuery,
             selectedId,
             telemetry,
+            opticalIdx: opticalFleetIdx,
             entityMap,
             matchesSearch,
             getEntityHealth,
@@ -1263,6 +1323,10 @@ export function createInfraMapView() {
             },
             onLinkFilterChange: (nextLinkFilter) => {
               wiringLinkFilter = nextLinkFilter || "all";
+              render();
+            },
+            onToggleOpticalWorkorders: () => {
+              showOpticalWorkorders = !showOpticalWorkorders;
               render();
             },
           },
@@ -1325,7 +1389,7 @@ export function createInfraMapView() {
     container.appendChild(workspace);
     rootEl.replaceChildren(container);
     dirtyWhileHidden = false;
-    lastTelemSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload);
+    lastTelemSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload, opticalFleetPayload);
   }
 
   function configure(infraCfg = {}, isCapEnabled = true, customAlertNames = {}, infraMeta = null) {
@@ -1376,7 +1440,7 @@ export function createInfraMapView() {
     return true;
   }
 
-  function updateTelemetry(nextTelemetry, nextAlerts, nextDiskFleet) {
+  function updateTelemetry(nextTelemetry, nextAlerts, nextDiskFleet, nextOpticalFleet) {
     if (!enabled) return;
     if (nextTelemetry) telemetry = nextTelemetry;
     if (nextAlerts) {
@@ -1387,8 +1451,12 @@ export function createInfraMapView() {
       diskFleetPayload = nextDiskFleet;
       diskFleetIdx = indexDiskFleet(diskFleetPayload);
     }
+    if (nextOpticalFleet) {
+      opticalFleetPayload = nextOpticalFleet;
+      opticalFleetIdx = indexOpticalFleet(opticalFleetPayload);
+    }
     if (!mapLoaded) return;
-    const nextSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload);
+    const nextSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload, opticalFleetPayload);
     if (rootEl && rootEl.hidden) {
       if (nextSig !== lastTelemSig) {
         dirtyWhileHidden = true;
@@ -1407,7 +1475,7 @@ export function createInfraMapView() {
       render();
       return;
     }
-    const curSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload);
+    const curSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload, opticalFleetPayload);
     if (dirtyWhileHidden || !lastTelemSig || curSig !== lastTelemSig || !rootEl.querySelector(".infra-workspace")) {
       render();
     }

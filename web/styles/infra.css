@@ -2599,3 +2599,120 @@
   border-color: var(--opl-accent);
   color: var(--opl-accent);
 }
+
+/* ==========================================================================
+ * Mode 2 Extension: Optical Transceiver DOM & Error Baseline Patrol Telemetry
+ * ========================================================================== */
+
+.disk-stat-chip.is-chip-active {
+  outline: 2px solid var(--opl-accent);
+  outline-offset: 0;
+}
+
+.opt-exempt-chip {
+  border-style: dashed;
+  border-color: var(--opl-accent-border);
+  background: color-mix(in srgb, var(--opl-accent-soft) 36%, var(--opl-bg-surface));
+  color: var(--opl-accent);
+  cursor: help;
+}
+
+.optical-workorders-grid {
+  padding-block-start: 8px;
+  border-block-start: 1px dashed var(--opl-border-subtle);
+}
+
+.sw-port-jack.opt-action-now {
+  background: var(--opl-danger-soft);
+  border-color: var(--opl-danger);
+  color: var(--opl-danger-ink);
+  box-shadow: inset 0 2.5px 0 var(--opl-danger);
+}
+.sw-port-jack.opt-clean {
+  background: color-mix(in srgb, var(--opl-warn-soft) 62%, var(--opl-bg-surface));
+  border-color: var(--opl-warn);
+  color: var(--opl-warn-ink);
+  box-shadow: inset 0 2.5px 0 var(--opl-warn);
+}
+.sw-port-jack.opt-watch {
+  background: color-mix(in srgb, var(--opl-accent-soft) 42%, var(--opl-bg-surface));
+  border-color: var(--opl-accent-border);
+}
+
+.sw-port-dom {
+  font-family: var(--opl-font-mono);
+  font-size: 7.4px;
+  font-weight: 660;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--opl-ok-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sw-port-dom.is-bad {
+  color: var(--opl-danger-ink);
+  font-weight: 720;
+}
+.sw-port-dom.is-warn {
+  color: var(--opl-warn-ink);
+  font-weight: 700;
+}
+.sw-port-dom.is-accent {
+  color: var(--opl-accent);
+  font-weight: 680;
+}
+.sw-port-jack.st-idle .sw-port-dom {
+  color: var(--opl-ink-muted);
+  font-weight: 560;
+}
+
+.cable-dom-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.cable-dom-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--opl-font-mono);
+  font-size: 0.65rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  padding: 1.5px 5.5px;
+  border-radius: 4px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-subtle);
+  color: var(--opl-ink-secondary);
+  white-space: nowrap;
+}
+.cable-dom-pill.tone-ok {
+  background: color-mix(in srgb, var(--opl-ok-soft) 48%, var(--opl-bg-surface));
+  border-color: var(--opl-ok-border);
+  color: var(--opl-ok-ink);
+}
+.cable-dom-pill.tone-accent {
+  background: color-mix(in srgb, var(--opl-accent-soft) 52%, var(--opl-bg-surface));
+  border-color: var(--opl-accent-border);
+  color: var(--opl-accent);
+}
+.cable-dom-pill.tone-warn {
+  background: var(--opl-warn-soft);
+  border-color: var(--opl-warn-border);
+  color: var(--opl-warn-ink);
+}
+.cable-dom-pill.tone-bad {
+  background: var(--opl-danger-soft);
+  border-color: var(--opl-danger-border);
+  color: var(--opl-danger-ink);
+}
+.cable-dom-pill.tone-neutral {
+  background: var(--opl-bg-inset);
+  border-color: var(--opl-border-strong);
+  color: var(--opl-ink-secondary);
+}
