@@ -591,6 +591,20 @@ assert.equal(optIdx.getSwitchPort("sw-stack-02", "Ten-GE 2/0/18")?.peerRxDbm, -1
 assert.equal(optIdx.getLink("", "", "sw-stack-02", "2/0/18")?.nodeId, "gpu-node-01");
 assert.ok(computeOpticalFleetSig({ available: true, snapshot: { summary: { linksTotal: 2 } } }).includes("|2|"));
 
+const { formatMetricValue, formatRelativeRemaining, resolveThresholdLevel } = await import(
+  "../web/js/metrics/formatters.js"
+);
+assert.equal(formatMetricValue(1024 ** 3 * 2.5, "Bps"), "2.50 GiB/s");
+assert.equal(formatMetricValue(1024 ** 2 * 12.5, "bytes"), "12.5 MiB");
+assert.equal(formatMetricValue(0.0125, "s"), "12.5 ms");
+assert.equal(formatMetricValue(1250, "iops"), "1.25k IOPS");
+assert.equal(formatMetricValue(85.2, "percent"), "85.2%");
+assert.equal(formatMetricValue(63.4, "celsius"), "63.4 °C");
+assert.equal(resolveThresholdLevel(92, [], "percent", "Pool"), "danger");
+assert.equal(resolveThresholdLevel(83, [], "percent", "Pool"), "warn");
+assert.equal(resolveThresholdLevel(42, [], "percent", "Pool"), "ok");
+assert.ok(formatRelativeRemaining(new Date(Date.now() + 7200 * 1000).toISOString()).startsWith("剩余 "));
+
 console.log(
   JSON.stringify({
     ok: true,

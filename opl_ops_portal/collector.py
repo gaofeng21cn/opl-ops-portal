@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .cache import SnapshotCache
 from .http_pool import BoundedHttpJsonPool
+from .metrics_dashboard import evaluate_metrics_dashboard, parse_dashboard_definition, resolve_range_spec
 from .providers.alertmanager import AlertmanagerProvider, correlate_alerts
 from .providers.prometheus import PrometheusProvider
 from .providers.tcp_probe import probe_upstreams
@@ -86,12 +87,19 @@ class PortalCollector:
             ttl_sec=float(capabilities.get("opticalFleetCacheTtlSec", 30.0)),
             max_entries=6,
         )
+        self._metrics_cache = SnapshotCache(
+            ttl_sec=float(capabilities.get("metricsDashboardCacheTtlSec", 15.0)),
+            max_entries=16,
+        )
+        self._metric_names_cache = SnapshotCache(ttl_sec=300.0, max_entries=2)
+        self._dashboard_defs = self._compile_dashboard_defs(portal_config)
         self._bundle_lock = threading.Lock()
         self._cost_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._compute_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._compute_live_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._disk_fleet_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._optical_fleet_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
+        self._metrics_bundles: Dict[Tuple[str, str], Tuple[int, Dict[str, Any]]] = {}
         self._summary_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._alerts_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._infra_telemetry_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
@@ -99,11 +107,43 @@ class PortalCollector:
         self._infra_map_bundle: Optional[Dict[str, Any]] = None
 
     @staticmethod
+    def _compile_dashboard_defs(raw_cfg: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        defs: Dict[str, Dict[str, Any]] = {}
+        pre = raw_cfg.get("_metricsDashboards")
+        if isinstance(pre, dict):
+            for k, v in pre.items():
+                if isinstance(v, dict) and isinstance(v.get("sections"), list):
+                    defs[str(k)] = v
+        for v in raw_cfg.get("views") or []:
+            if not isinstance(v, dict) or v.get("kind") != "metrics-dashboard":
+                continue
+            vid = str(v["id"])
+            if vid in defs:
+                continue
+            inline_def = v.get("dashboard")
+            if isinstance(inline_def, dict):
+                parsed = parse_dashboard_definition(inline_def)
+                if v.get("title"):
+                    parsed["title"] = str(v["title"]).strip()
+                if v.get("defaultRange"):
+                    parsed["defaultRange"] = str(v["defaultRange"]).strip().lower()
+                if v.get("refreshSec"):
+                    parsed["refreshSec"] = int(v["refreshSec"])
+                defs[vid] = parsed
+        return defs
+
+    @staticmethod
     def _compile_client_configs(raw_cfg: Dict[str, Any]) -> Dict[Tuple[bool, str], Dict[str, Any]]:
         out: Dict[Tuple[bool, str], Dict[str, Any]] = {}
         for is_admin in (True, False):
             full = copy.deepcopy(raw_cfg)
             full.pop("adminUsers", None)
+            full.pop("_metricsDashboards", None)
+            if isinstance(full.get("views"), list):
+                for v_obj in full["views"]:
+                    if isinstance(v_obj, dict):
+                        v_obj.pop("dashboardPath", None)
+                        v_obj.pop("dashboard", None)
             if isinstance(full.get("providers"), dict):
                 for priv_prov in ("computeStatus", "costLedger", "diskFleet", "opticalFleet"):
                     p_obj = full["providers"].get(priv_prov)
@@ -1515,3 +1555,277 @@ class PortalCollector:
         for k, v in counts.items():
             out = out.replace("{" + k + "}", str(v))
         return out
+
+    def _find_view(self, view_id: str) -> Optional[Dict[str, Any]]:
+        for v in self._config.get("views") or []:
+            if isinstance(v, dict) and str(v.get("id")) == view_id:
+                return v
+        return None
+
+    def get_metrics_dashboard_bundle(
+        self,
+        view_id: str,
+        range_key: Optional[str] = None,
+        is_admin: bool = True,
+    ) -> Tuple[int, Optional[Dict[str, Any]], str]:
+        if not self._capabilities.get("metricsDashboards", True):
+            return 404, None, "metrics dashboards disabled"
+        view = self._find_view(view_id)
+        if not view or view.get("kind") != "metrics-dashboard":
+            return 404, None, "dashboard not found"
+        if view.get("adminOnly") and not is_admin:
+            return 403, None, "admin required"
+        defn = self._dashboard_defs.get(view_id)
+        if defn is None:
+            return 404, None, "dashboard definition not loaded"
+        prom_cfg = (self._config.get("providers") or {}).get("prometheus") or {}
+        if not (prom_cfg.get("enabled") and prom_cfg.get("baseUrl")):
+            return 503, None, "prometheus provider unavailable"
+
+        resolved_range, _, _ = resolve_range_spec(
+            range_key, fallback=str(defn.get("defaultRange") or "1h")
+        )
+        cache_key = f"md:{view_id}:{resolved_range}"
+        base_url = str(prom_cfg["baseUrl"])
+        timeout = max(5.0, float(prom_cfg.get("timeoutSec", 4.0)))
+
+        def _compute() -> Dict[str, Any]:
+            payload = evaluate_metrics_dashboard(
+                defn, self._prom, base_url, range_key=resolved_range, timeout=timeout
+            )
+            payload["viewId"] = view_id
+            payload["updated_at"] = (
+                datetime.datetime.now(datetime.timezone.utc)
+                .astimezone()
+                .isoformat(timespec="seconds")
+            )
+            return payload
+
+        payload = self._metrics_cache.get_or_compute(cache_key, _compute)
+        obj_id = id(payload)
+        bkey = (view_id, resolved_range)
+        with self._bundle_lock:
+            cached = self._metrics_bundles.get(bkey)
+            if cached is not None and cached[0] == obj_id:
+                return 200, cached[1], ""
+        etag_basis = {k: v for k, v in payload.items() if k not in ("updated_at", "start", "end")}
+        bundle = self._encode_http_bundle(payload, etag_basis)
+        with self._bundle_lock:
+            if len(self._metrics_bundles) >= 24:
+                self._metrics_bundles.clear()
+            self._metrics_bundles[bkey] = (obj_id, bundle)
+        return 200, bundle, ""
+
+    def _invalidate_snapshot_cache(self) -> None:
+        self._cache.invalidate("snapshot")
+        with self._bundle_lock:
+            self._summary_bundle = None
+            self._alerts_bundle = None
+
+    def get_silences_payload(self) -> Tuple[int, Dict[str, Any]]:
+        if not self._capabilities.get("alertsConsole", True):
+            return 404, {"ok": False, "error": "alerts console disabled"}
+        am_cfg = (self._config.get("providers") or {}).get("alertmanager") or {}
+        if not (am_cfg.get("enabled") and am_cfg.get("baseUrl")):
+            return 503, {"ok": False, "error": "alertmanager provider unavailable"}
+        try:
+            raw_list = self._am.fetch_silences(
+                str(am_cfg["baseUrl"]), timeout=float(am_cfg.get("timeoutSec", 4.0))
+            )
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"failed to fetch silences: {exc}"}
+
+        state_order = {"active": 0, "pending": 1, "expired": 2}
+        raw_list.sort(
+            key=lambda s: (
+                state_order.get(str((s.get("status") or {}).get("state") or "expired"), 3),
+                str(s.get("endsAt") or ""),
+            )
+        )
+        return 200, {
+            "ok": True,
+            "silences": raw_list,
+            "updated_at": (
+                datetime.datetime.now(datetime.timezone.utc)
+                .astimezone()
+                .isoformat(timespec="seconds")
+            ),
+        }
+
+    def create_silence(self, body: Any, actor: str = "admin") -> Tuple[int, Dict[str, Any]]:
+        if not self._capabilities.get("alertsConsole", True):
+            return 404, {"ok": False, "error": "alerts console disabled"}
+        am_cfg = (self._config.get("providers") or {}).get("alertmanager") or {}
+        if not (am_cfg.get("enabled") and am_cfg.get("baseUrl")):
+            return 503, {"ok": False, "error": "alertmanager provider unavailable"}
+        if not isinstance(body, dict):
+            return 400, {"ok": False, "error": "request body must be a JSON object"}
+
+        raw_matchers = body.get("matchers")
+        if not isinstance(raw_matchers, list) or len(raw_matchers) == 0:
+            return 400, {"ok": False, "error": "at least one matcher is required"}
+        norm_matchers: List[Dict[str, Any]] = []
+        for idx, m in enumerate(raw_matchers):
+            if not isinstance(m, dict):
+                return 400, {"ok": False, "error": f"matcher[{idx}] must be an object"}
+            name = str(m.get("name") or "").strip()
+            value = str(m.get("value") if m.get("value") is not None else "")
+            if not name:
+                return 400, {"ok": False, "error": f"matcher[{idx}].name is required"}
+            is_regex = bool(m.get("isRegex", False))
+            is_equal = bool(m.get("isEqual", True))
+            norm_matchers.append(
+                {
+                    "name": name,
+                    "value": value,
+                    "isRegex": is_regex,
+                    "isEqual": is_equal,
+                }
+            )
+
+        comment = str(body.get("comment") or "").strip()
+        if not comment:
+            return 400, {"ok": False, "error": "comment is required"}
+        created_by = str(body.get("createdBy") or actor or "admin").strip() or "admin"
+
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        raw_starts = str(body.get("startsAt") or "").strip()
+        raw_ends = str(body.get("endsAt") or "").strip()
+        duration_sec = body.get("durationSec")
+
+        def _parse_iso(val: str) -> Optional[datetime.datetime]:
+            text = val.strip()
+            if text.endswith("Z"):
+                text = text[:-1] + "+00:00"
+            try:
+                dt = datetime.datetime.fromisoformat(text)
+                return dt if dt.tzinfo else dt.replace(tzinfo=datetime.timezone.utc)
+            except ValueError:
+                return None
+
+        starts_dt = _parse_iso(raw_starts) if raw_starts else now_utc
+        if starts_dt is None:
+            return 400, {"ok": False, "error": "invalid startsAt timestamp"}
+
+        if raw_ends:
+            ends_dt = _parse_iso(raw_ends)
+            if ends_dt is None:
+                return 400, {"ok": False, "error": "invalid endsAt timestamp"}
+        elif isinstance(duration_sec, (int, float)) and not isinstance(duration_sec, bool) and duration_sec > 0:
+            clamped = max(60.0, min(365 * 86400.0, float(duration_sec)))
+            ends_dt = starts_dt + datetime.timedelta(seconds=clamped)
+        else:
+            ends_dt = starts_dt + datetime.timedelta(hours=2)
+
+        if ends_dt <= starts_dt:
+            return 400, {"ok": False, "error": "endsAt must be after startsAt"}
+
+        am_payload: Dict[str, Any] = {
+            "matchers": norm_matchers,
+            "startsAt": starts_dt.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+            "endsAt": ends_dt.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+            "createdBy": created_by[:120],
+            "comment": comment[:500],
+        }
+        try:
+            resp = self._am.create_silence(
+                str(am_cfg["baseUrl"]), am_payload, timeout=float(am_cfg.get("timeoutSec", 4.0))
+            )
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"failed to create silence: {exc}"}
+
+        self._invalidate_snapshot_cache()
+        return 200, {"ok": True, "silenceID": str(resp.get("silenceID") or "")}
+
+    def delete_silence(self, silence_id: str) -> Tuple[int, Dict[str, Any]]:
+        if not self._capabilities.get("alertsConsole", True):
+            return 404, {"ok": False, "error": "alerts console disabled"}
+        am_cfg = (self._config.get("providers") or {}).get("alertmanager") or {}
+        if not (am_cfg.get("enabled") and am_cfg.get("baseUrl")):
+            return 503, {"ok": False, "error": "alertmanager provider unavailable"}
+        try:
+            self._am.delete_silence(
+                str(am_cfg["baseUrl"]), silence_id, timeout=float(am_cfg.get("timeoutSec", 4.0))
+            )
+        except ValueError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"failed to delete silence: {exc}"}
+
+        self._invalidate_snapshot_cache()
+        return 200, {"ok": True, "silenceID": str(silence_id).strip()}
+
+    def run_promql_query(self, expr: str) -> Tuple[int, Dict[str, Any]]:
+        if not self._capabilities.get("promqlConsole", True):
+            return 404, {"ok": False, "error": "promql console disabled"}
+        q = str(expr or "").strip()
+        if not q:
+            return 400, {"ok": False, "error": "expr is required"}
+        if len(q) > 2048:
+            return 400, {"ok": False, "error": "expr exceeds 2048 characters"}
+        prom_cfg = (self._config.get("providers") or {}).get("prometheus") or {}
+        if not (prom_cfg.get("enabled") and prom_cfg.get("baseUrl")):
+            return 503, {"ok": False, "error": "prometheus provider unavailable"}
+        try:
+            res = self._prom.query_instant_raw(
+                str(prom_cfg["baseUrl"]), q, timeout=max(5.0, float(prom_cfg.get("timeoutSec", 4.0)))
+            )
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"prometheus request failed: {exc}"}
+        return 200, {"ok": res.get("status") == "success", "mode": "instant", "query": q, **res}
+
+    def run_promql_range(self, expr: str, range_key: Optional[str] = None) -> Tuple[int, Dict[str, Any]]:
+        if not self._capabilities.get("promqlConsole", True):
+            return 404, {"ok": False, "error": "promql console disabled"}
+        q = str(expr or "").strip()
+        if not q:
+            return 400, {"ok": False, "error": "expr is required"}
+        if len(q) > 2048:
+            return 400, {"ok": False, "error": "expr exceeds 2048 characters"}
+        prom_cfg = (self._config.get("providers") or {}).get("prometheus") or {}
+        if not (prom_cfg.get("enabled") and prom_cfg.get("baseUrl")):
+            return 503, {"ok": False, "error": "prometheus provider unavailable"}
+        import math as _math
+        import time as _time
+
+        resolved_range, duration_sec, step_sec = resolve_range_spec(range_key, fallback="1h")
+        end_ts = _math.floor(_time.time() / step_sec) * step_sec
+        start_ts = end_ts - duration_sec
+        try:
+            res = self._prom.query_range_raw(
+                str(prom_cfg["baseUrl"]),
+                q,
+                start=start_ts,
+                end=end_ts,
+                step=step_sec,
+                timeout=max(6.0, float(prom_cfg.get("timeoutSec", 4.0))),
+            )
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"prometheus range request failed: {exc}"}
+        return 200, {
+            "ok": res.get("status") == "success",
+            "mode": "range",
+            "query": q,
+            "range": resolved_range,
+            "start": start_ts,
+            "end": end_ts,
+            "step": step_sec,
+            **res,
+        }
+
+    def get_metric_names(self) -> Tuple[int, Dict[str, Any]]:
+        if not self._capabilities.get("promqlConsole", True):
+            return 404, {"ok": False, "error": "promql console disabled"}
+        prom_cfg = (self._config.get("providers") or {}).get("prometheus") or {}
+        if not (prom_cfg.get("enabled") and prom_cfg.get("baseUrl")):
+            return 503, {"ok": False, "error": "prometheus provider unavailable"}
+        try:
+            names = self._metric_names_cache.get_or_compute(
+                "metric_names",
+                lambda: self._prom.list_metric_names(
+                    str(prom_cfg["baseUrl"]), timeout=max(3.0, float(prom_cfg.get("timeoutSec", 3.0)))
+                ),
+            )
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"failed to list metric names: {exc}"}
+        return 200, {"ok": True, "metrics": names}

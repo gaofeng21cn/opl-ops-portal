@@ -128,6 +128,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             etag: Optional[str] = None,
             pre_gzipped: Optional[bytes] = None,
             allow_gzip: bool = False,
+            close_conn: bool = False,
         ) -> None:
             vary_gzip = bool(pre_gzipped is not None or allow_gzip)
             if code == 200 and etag and _etag_matches(self.headers.get("If-None-Match"), etag):
@@ -156,6 +157,9 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            if close_conn:
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
             if send_body:
                 self.wfile.write(out_bytes)
@@ -166,6 +170,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             payload: Dict[str, Any],
             send_body: bool = True,
             allow_gzip: bool = True,
+            close_conn: bool = False,
         ) -> None:
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             self._send_bytes(
@@ -174,6 +179,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 body,
                 send_body=send_body,
                 allow_gzip=allow_gzip,
+                close_conn=close_conn,
             )
 
         def _send_bundle(self, bundle: Dict[str, Any], send_body: bool = True) -> None:
@@ -449,6 +455,43 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 viewer_override=viewer,
             )
 
+        def _has_action_csrf_header(self) -> bool:
+            return str(self.headers.get("X-OPL-Action") or "").strip() == "1"
+
+        def _read_json_body(self, max_bytes: int = 65536) -> Tuple[bool, Any, str]:
+            raw_len = (self.headers.get("Content-Length") or "").strip()
+            if not raw_len:
+                return False, None, "missing Content-Length"
+            try:
+                length = int(raw_len)
+            except ValueError:
+                return False, None, "invalid Content-Length"
+            if length <= 0 or length > max_bytes:
+                return False, None, f"payload size must be between 1 and {max_bytes} bytes"
+            raw = self.rfile.read(length)
+            try:
+                return True, json.loads(raw.decode("utf-8")), ""
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return False, None, f"invalid JSON body: {exc}"
+
+        def _handle_metrics_dashboard(self, query_str: str, send_body: bool = True) -> None:
+            qs = urllib.parse.parse_qs(query_str)
+            view_id = (qs.get("id") or [""])[0].strip()
+            range_key = (qs.get("range") or [""])[0].strip() or None
+            if not view_id:
+                self._send_json(400, {"ok": False, "error": "id is required"}, send_body=send_body)
+                return
+            viewer = self._resolve_viewer()
+            code, bundle, err = collector.get_metrics_dashboard_bundle(
+                view_id=view_id,
+                range_key=range_key,
+                is_admin=viewer["isAdmin"],
+            )
+            if code != 200 or bundle is None:
+                self._send_json(code, {"ok": False, "error": err or "unavailable"}, send_body=send_body)
+                return
+            self._send_bundle(bundle, send_body=send_body)
+
         @staticmethod
         def _is_slim_query(query_str: str) -> bool:
             if not query_str:
@@ -565,6 +608,29 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     else collector.get_compute_status_bundle(is_admin=viewer["isAdmin"])
                 )
                 self._send_bundle(bundle, send_body=False)
+                return
+
+            if raw_path == "/api/metrics-dashboard" or raw_path.endswith("/api/metrics-dashboard"):
+                self._handle_metrics_dashboard(parsed.query, send_body=False)
+                return
+
+            if raw_path == "/api/silences" or raw_path.endswith("/api/silences"):
+                viewer = self._resolve_viewer()
+                if not viewer["isAdmin"]:
+                    self._send_json(403, {"ok": False, "error": "admin required"}, send_body=False)
+                    return
+                self._send_bytes(200, "application/json; charset=utf-8", b"{}", send_body=False)
+                return
+
+            if (
+                raw_path in ("/api/promql/query", "/api/promql/query_range", "/api/promql/metrics")
+                or raw_path.endswith(("/api/promql/query", "/api/promql/query_range", "/api/promql/metrics"))
+            ):
+                viewer = self._resolve_viewer()
+                if not viewer["isAdmin"]:
+                    self._send_json(403, {"ok": False, "error": "admin required"}, send_body=False)
+                    return
+                self._send_bytes(200, "application/json; charset=utf-8", b"{}", send_body=False)
                 return
 
             idx_web = raw_path.find("/web/")
@@ -699,6 +765,51 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bundle(bundle)
                 return
 
+            if raw_path == "/api/metrics-dashboard" or raw_path.endswith("/api/metrics-dashboard"):
+                self._handle_metrics_dashboard(parsed.query, send_body=True)
+                return
+
+            if raw_path == "/api/silences" or raw_path.endswith("/api/silences"):
+                viewer = self._resolve_viewer()
+                if not viewer["isAdmin"]:
+                    self._send_json(403, {"ok": False, "error": "admin required"})
+                    return
+                code, payload = collector.get_silences_payload()
+                self._send_json(code, payload)
+                return
+
+            if raw_path == "/api/promql/metrics" or raw_path.endswith("/api/promql/metrics"):
+                viewer = self._resolve_viewer()
+                if not viewer["isAdmin"]:
+                    self._send_json(403, {"ok": False, "error": "admin required"})
+                    return
+                code, payload = collector.get_metric_names()
+                self._send_json(code, payload)
+                return
+
+            if raw_path == "/api/promql/query" or raw_path.endswith("/api/promql/query"):
+                viewer = self._resolve_viewer()
+                if not viewer["isAdmin"]:
+                    self._send_json(403, {"ok": False, "error": "admin required"})
+                    return
+                qs = urllib.parse.parse_qs(parsed.query)
+                expr = (qs.get("expr") or qs.get("query") or [""])[0]
+                code, payload = collector.run_promql_query(expr)
+                self._send_json(code, payload)
+                return
+
+            if raw_path == "/api/promql/query_range" or raw_path.endswith("/api/promql/query_range"):
+                viewer = self._resolve_viewer()
+                if not viewer["isAdmin"]:
+                    self._send_json(403, {"ok": False, "error": "admin required"})
+                    return
+                qs = urllib.parse.parse_qs(parsed.query)
+                expr = (qs.get("expr") or qs.get("query") or [""])[0]
+                range_key = (qs.get("range") or [""])[0] or None
+                code, payload = collector.run_promql_range(expr, range_key=range_key)
+                self._send_json(code, payload)
+                return
+
             idx_web = raw_path.find("/web/")
             if idx_web != -1:
                 rel = raw_path[idx_web + len("/web/") :]
@@ -706,6 +817,46 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 return
 
             self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            raw_path = urllib.parse.unquote(parsed.path or "/")
+            if not (raw_path == "/api/silences" or raw_path.endswith("/api/silences")):
+                self._send_json(404, {"ok": False, "error": "not found"}, close_conn=True)
+                return
+            viewer = self._resolve_viewer()
+            if not viewer["isAdmin"]:
+                self._send_json(403, {"ok": False, "error": "admin required"}, close_conn=True)
+                return
+            if not self._has_action_csrf_header():
+                self._send_json(403, {"ok": False, "error": "missing X-OPL-Action header"}, close_conn=True)
+                return
+            ok, body, err = self._read_json_body(max_bytes=65536)
+            if not ok:
+                self._send_json(400, {"ok": False, "error": err}, close_conn=True)
+                return
+            actor = viewer["username"] or "admin"
+            code, payload = collector.create_silence(body, actor=actor)
+            self._send_json(code, payload)
+
+        def do_DELETE(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            raw_path = urllib.parse.unquote(parsed.path or "/")
+            marker = "/api/silences/"
+            idx = raw_path.find(marker)
+            if idx == -1:
+                self._send_json(404, {"ok": False, "error": "not found"})
+                return
+            silence_id = raw_path[idx + len(marker) :].strip("/")
+            viewer = self._resolve_viewer()
+            if not viewer["isAdmin"]:
+                self._send_json(403, {"ok": False, "error": "admin required"})
+                return
+            if not self._has_action_csrf_header():
+                self._send_json(403, {"ok": False, "error": "missing X-OPL-Action header"})
+                return
+            code, payload = collector.delete_silence(silence_id)
+            self._send_json(code, payload)
 
     return PortalRequestHandler
 

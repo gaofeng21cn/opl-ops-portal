@@ -23,6 +23,10 @@ class SnapshotCache:
         with self._guard:
             self._entries.clear()
 
+    def invalidate(self, key: str) -> None:
+        with self._guard:
+            self._entries.pop(key, None)
+
     def get_or_compute(self, key: str, compute_fn: Callable[[], Any]) -> Any:
         if self._ttl_sec <= 0.0:
             return compute_fn()

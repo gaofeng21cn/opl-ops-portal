@@ -79,7 +79,16 @@ class BoundedHttpJsonPool:
         for q in pools:
             self._drain_queue(q)
 
-    def get_json(self, url: str, timeout: float = 2.5) -> Any:
+    def request_json(
+        self,
+        method: str,
+        url: str,
+        body: Optional[Any] = None,
+        headers: Optional[Dict[str, str]] = None,
+        timeout: float = 2.5,
+        allow_error_json: bool = False,
+    ) -> Any:
+        verb = (method or "GET").upper()
         parsed = urllib.parse.urlsplit(url)
         scheme = (parsed.scheme or "http").lower()
         host = parsed.hostname or "localhost"
@@ -88,21 +97,31 @@ class BoundedHttpJsonPool:
         if parsed.query:
             target = f"{target}?{parsed.query}"
 
+        req_headers: Dict[str, str] = {
+            "Accept": "application/json",
+            "Connection": "keep-alive",
+            "User-Agent": "opl-ops-portal/0.1",
+        }
+        if headers:
+            req_headers.update(headers)
+
+        payload_bytes: Optional[bytes] = None
+        if body is not None:
+            if isinstance(body, (bytes, bytearray)):
+                payload_bytes = bytes(body)
+            else:
+                payload_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                req_headers.setdefault("Content-Type", "application/json; charset=utf-8")
+            req_headers["Content-Length"] = str(len(payload_bytes))
+
         deadline = max(0.2, float(timeout))
+        max_attempts = 2 if verb == "GET" else 1
         last_err: Optional[BaseException] = None
 
-        for attempt in range(2):
+        for attempt in range(max_attempts):
             conn, reused = self._checkout(scheme, host, port, deadline)
             try:
-                conn.request(
-                    "GET",
-                    target,
-                    headers={
-                        "Accept": "application/json",
-                        "Connection": "keep-alive",
-                        "User-Agent": "opl-ops-portal/0.1",
-                    },
-                )
+                conn.request(verb, target, body=payload_bytes, headers=req_headers)
                 resp = conn.getresponse()
                 raw = resp.read(self._max_bytes + 1)
                 if len(raw) > self._max_bytes:
@@ -115,9 +134,23 @@ class BoundedHttpJsonPool:
                 else:
                     conn.close()
 
-                if status < 200 or status >= 300:
-                    raise RuntimeError(f"HTTP {status} from {host}:{port}")
-                return json.loads(raw.decode("utf-8"))
+                text = raw.decode("utf-8", errors="replace").strip() if raw else ""
+                if status == 204 or not text:
+                    parsed_body: Any = {}
+                else:
+                    try:
+                        parsed_body = json.loads(text)
+                    except json.JSONDecodeError:
+                        parsed_body = text
+
+                if 200 <= status < 300:
+                    return (status, parsed_body) if allow_error_json else parsed_body
+
+                if allow_error_json:
+                    return status, parsed_body
+
+                excerpt = text[:240].replace("\n", " ")
+                raise RuntimeError(f"HTTP {status} from {host}:{port}: {excerpt}" if excerpt else f"HTTP {status} from {host}:{port}")
             except (
                 http.client.RemoteDisconnected,
                 BrokenPipeError,
@@ -125,7 +158,7 @@ class BoundedHttpJsonPool:
             ) as exc:
                 conn.close()
                 last_err = exc
-                if not reused or attempt == 1:
+                if verb != "GET" or not reused or attempt + 1 >= max_attempts:
                     raise
             except BaseException as exc:
                 conn.close()
@@ -135,3 +168,6 @@ class BoundedHttpJsonPool:
         if last_err is not None:
             raise last_err
         raise RuntimeError("Unexpected HTTP pool state")
+
+    def get_json(self, url: str, timeout: float = 2.5) -> Any:
+        return self.request_json("GET", url, timeout=timeout)

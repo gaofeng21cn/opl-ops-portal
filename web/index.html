@@ -17,10 +17,10 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="web/styles/opl-brand-tokens.css?v=20261223v1">
-  <link rel="stylesheet" href="web/styles/opl-workbench.css?v=20261223v1">
-  <link rel="stylesheet" href="web/styles/portal.css?v=20261223v1">
-  <link rel="stylesheet" href="web/styles/compute.css?v=20261223v1">
+  <link rel="stylesheet" href="web/styles/opl-brand-tokens.css?v=20261223v2">
+  <link rel="stylesheet" href="web/styles/opl-workbench.css?v=20261223v2">
+  <link rel="stylesheet" href="web/styles/portal.css?v=20261223v2">
+  <link rel="stylesheet" href="web/styles/compute.css?v=20261223v2">
 </head>
 <body>
   <header class="opl-wb-topbar">
@@ -197,6 +197,9 @@
 
     <section id="view-infra" class="infra-pane" aria-label="机房机柜与网络接线拓扑" hidden></section>
     <section id="view-compute" class="compute-pane" aria-label="算力协调与成员账单" hidden></section>
+    <section id="view-metrics" class="obs-pane" aria-label="实时指标看板" hidden></section>
+    <section id="view-alerts" class="obs-pane" aria-label="告警与静默管理" hidden></section>
+    <section id="view-promql" class="obs-pane" aria-label="PromQL 指标查询台" hidden></section>
 
     <div id="frame-stage" class="frame-stage" hidden>
       <div id="frame-containers" style="width:100%;height:100%"></div>
@@ -213,6 +216,6 @@
     </div>
   </main>
 
-  <script type="module" src="web/js/app.js?v=20261223v1"></script>
+  <script type="module" src="web/js/app.js?v=20261223v2"></script>
 </body>
 </html>
