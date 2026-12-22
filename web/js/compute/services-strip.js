@@ -3,10 +3,18 @@ import {
   fmtStorageGib,
   getUserDisplayParts,
   parseStorageVolumeDisplay,
-} from "../cost/format.js?v=20261222v7";
-import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261222v7";
+} from "../cost/format.js?v=20261222v8";
+import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261222v8";
 
-export function renderHeaderBar({ cfg, stats, filterMode, syncBadgeSpec, onSetFilterMode }) {
+export function renderHeaderBar({
+  cfg,
+  stats,
+  filterMode,
+  viewMode = "2d",
+  syncBadgeSpec,
+  onSetFilterMode,
+  onSetViewMode,
+}) {
   const bar = el("div", "compute-head-card");
   const left = el("div", "compute-head-left");
 
@@ -45,6 +53,31 @@ export function renderHeaderBar({ cfg, stats, filterMode, syncBadgeSpec, onSetFi
   bar.appendChild(left);
 
   const right = el("div", "compute-head-controls");
+  if (typeof onSetViewMode === "function") {
+    const modeGroup = el("div", "alert-filter-bar compute-filter-seg compute-view-seg");
+    modeGroup.setAttribute("role", "tablist");
+    modeGroup.setAttribute("aria-label", "切换视图呈现形态");
+    const modeDefs = [
+      { id: "2d", label: "2D 精密面板", title: "零延迟瑞士网格精密遥测矩阵" },
+      { id: "3d", label: "3D 算力沙盘", title: "微缩超算科研大厅 · 双维物理卡槽与跨节点资源星座" },
+    ];
+    for (const md of modeDefs) {
+      const btn = el(
+        "button",
+        `alert-filter-btn ${viewMode === md.id ? "is-active" : ""}`.trim(),
+        md.label,
+      );
+      btn.type = "button";
+      btn.dataset.computeViewToggle = md.id;
+      btn.title = md.title;
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(viewMode === md.id));
+      btn.addEventListener("click", () => onSetViewMode(md.id));
+      modeGroup.appendChild(btn);
+    }
+    right.appendChild(modeGroup);
+  }
+
   if (stats) {
     const filterGroup = el("div", "alert-filter-bar compute-filter-seg");
     filterGroup.setAttribute("role", "tablist");

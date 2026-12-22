@@ -30,6 +30,7 @@ MIME_OVERRIDES = {
     ".webp": "image/webp",
     ".png": "image/png",
     ".ico": "image/x-icon",
+    ".glb": "model/gltf-binary",
 }
 
 _COMPRESSIBLE_STATIC_EXTS = {".html", ".css", ".js", ".mjs", ".json", ".svg"}
@@ -756,6 +757,17 @@ def run_self_test(
             assert "immutable" in (r.headers.get("Cache-Control") or "")
             css = r.read().decode("utf-8")
             assert "#0369a1" in css and "#38bdf8" in css
+
+        with urllib.request.urlopen(f"{base}/web/compute-3d/index.html", timeout=3) as r:
+            assert r.status == 200
+            c3d_html = r.read().decode("utf-8")
+            assert "3D 算力沙盘" in c3d_html
+
+        with urllib.request.urlopen(f"{base}/web/compute-3d/models/researcher.glb?v=selftest", timeout=3) as r:
+            assert r.status == 200
+            assert r.headers.get("Content-Type") == "model/gltf-binary"
+            assert "immutable" in (r.headers.get("Cache-Control") or "")
+            assert r.read(4) == b"glTF"
 
         for sheet in ("portal.css", "compute.css", "infra.css", "cost.css"):
             with urllib.request.urlopen(f"{base}/web/styles/{sheet}?v=selftest", timeout=3) as r:

@@ -37,7 +37,7 @@ function walk(dir) {
       continue;
     }
     if (SKIP_FILES.has(entry.name)) continue;
-    if (/\.(webp|png|jpg|jpeg|ico|woff2?)$/i.test(entry.name)) continue;
+    if (/\.(webp|png|jpg|jpeg|ico|woff2?|glb)$/i.test(entry.name)) continue;
 
     const rel = path.relative(rootDir, full);
     const content = fs.readFileSync(full, "utf8");

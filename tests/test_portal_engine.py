@@ -2509,5 +2509,69 @@ class PortalEngineTests(unittest.TestCase):
                 col_pub.close()
 
 
+    def test_compute_3d_static_bundle_and_glb_mime_serving(self) -> None:
+        import http.client
+
+        portal_cfg = validate_portal_config(
+            {
+                "providers": {"prometheus": {"enabled": False}, "alertmanager": {"enabled": False}},
+                "views": [{"id": "compute", "navLabel": "Compute", "kind": "compute-status"}],
+            }
+        )
+        srv, col = create_portal_server(
+            host="127.0.0.1",
+            port=0,
+            portal_config=portal_cfg,
+            capabilities={"computeStatus": True},
+        )
+        t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+        t_srv.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=3)
+            try:
+                conn.request("GET", "/ops-portal/web/compute-3d/index.html?v=20261222v8")
+                r_html = conn.getresponse()
+                html_body = r_html.read().decode("utf-8")
+                self.assertEqual(r_html.status, 200)
+                self.assertIn("text/html", r_html.getheader("Content-Type") or "")
+                self.assertIn("./assets/", html_body)
+
+                for glb_name in (
+                    "researcher.glb",
+                    "accel_pod_base.glb",
+                    "llm_reactor_dome.glb",
+                    "bigmem_tower.glb",
+                    "cpu_blade_rack.glb",
+                    "storage_silo.glb",
+                    "cold_vault.glb",
+                    "ledger_owl.glb",
+                    "xunxun_rabbit.glb",
+                ):
+                    conn.request("GET", f"/ops-portal/web/compute-3d/models/{glb_name}?v=20261222v8")
+                    r_glb = conn.getresponse()
+                    glb_bytes = r_glb.read()
+                    self.assertEqual(r_glb.status, 200, glb_name)
+                    self.assertEqual(r_glb.getheader("Content-Type"), "model/gltf-binary")
+                    self.assertIn("immutable", r_glb.getheader("Cache-Control") or "")
+                    self.assertEqual(glb_bytes[:4], b"glTF")
+                    etag = r_glb.getheader("ETag")
+                    self.assertTrue(etag)
+
+                conn.request(
+                    "GET",
+                    "/ops-portal/web/compute-3d/models/xunxun_rabbit.glb?v=20261222v8",
+                    headers={"If-None-Match": etag},
+                )
+                r_304 = conn.getresponse()
+                self.assertEqual(r_304.read(), b"")
+                self.assertEqual(r_304.status, 304)
+            finally:
+                conn.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            col.close()
+
+
 if __name__ == "__main__":
     unittest.main()
