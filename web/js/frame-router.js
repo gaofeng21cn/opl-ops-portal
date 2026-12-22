@@ -1,4 +1,4 @@
-import { effectiveTheme } from "./theme.js?v=20261223v1";
+import { effectiveTheme } from "./theme.js?v=20261223v2";
 
 function interpolateUrl(template, theme) {
   if (!template) return "#";
@@ -9,6 +9,9 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
   const overviewEl = document.getElementById("view-overview");
   const infraEl = document.getElementById("view-infra");
   const computeEl = document.getElementById("view-compute");
+  const metricsEl = document.getElementById("view-metrics");
+  const alertsEl = document.getElementById("view-alerts");
+  const promqlEl = document.getElementById("view-promql");
   const frameStage = document.getElementById("frame-stage");
   const frameContainers = document.getElementById("frame-containers");
   const offlineGuard = document.getElementById("frame-offline-guard");
@@ -64,40 +67,72 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
     return interpolateUrl(tpl, effectiveTheme());
   }
 
+  function syncExternalLink(v) {
+    if (v && v.externalUrlTemplate) {
+      extLink.hidden = false;
+      extLink.href = resolveUrl(v, true);
+    } else {
+      extLink.hidden = true;
+    }
+  }
+
+  function hideAllNativePanes() {
+    overviewEl.hidden = true;
+    if (infraEl) infraEl.hidden = true;
+    if (computeEl) computeEl.hidden = true;
+    if (metricsEl) metricsEl.hidden = true;
+    if (alertsEl) alertsEl.hidden = true;
+    if (promqlEl) promqlEl.hidden = true;
+    frameStage.hidden = true;
+  }
+
   function syncActiveFrameVisibility() {
     const v = viewMap.get(currentView);
     const kind = v?.kind || "native";
 
     if (kind === "infra-map") {
-      overviewEl.hidden = true;
+      hideAllNativePanes();
       if (infraEl) infraEl.hidden = false;
-      if (computeEl) computeEl.hidden = true;
-      frameStage.hidden = true;
-      extLink.hidden = true;
+      syncExternalLink(v);
       return;
     }
 
     if (kind === "compute-status") {
-      overviewEl.hidden = true;
-      if (infraEl) infraEl.hidden = true;
+      hideAllNativePanes();
       if (computeEl) computeEl.hidden = false;
-      frameStage.hidden = true;
-      extLink.hidden = true;
+      syncExternalLink(v);
+      return;
+    }
+
+    if (kind === "metrics-dashboard") {
+      hideAllNativePanes();
+      if (metricsEl) metricsEl.hidden = false;
+      syncExternalLink(v);
+      return;
+    }
+
+    if (kind === "alerts-console") {
+      hideAllNativePanes();
+      if (alertsEl) alertsEl.hidden = false;
+      syncExternalLink(v);
+      return;
+    }
+
+    if (kind === "promql-console") {
+      hideAllNativePanes();
+      if (promqlEl) promqlEl.hidden = false;
+      syncExternalLink(v);
       return;
     }
 
     if (kind !== "iframe") {
+      hideAllNativePanes();
       overviewEl.hidden = false;
-      if (infraEl) infraEl.hidden = true;
-      if (computeEl) computeEl.hidden = true;
-      frameStage.hidden = true;
-      extLink.hidden = true;
+      syncExternalLink(v);
       return;
     }
 
-    overviewEl.hidden = true;
-    if (infraEl) infraEl.hidden = true;
-    if (computeEl) computeEl.hidden = true;
+    hideAllNativePanes();
     frameStage.hidden = false;
     extLink.hidden = false;
     extLink.href = resolveUrl(v, true);
@@ -170,15 +205,21 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
       }
     }
     const cur = viewMap.get(currentView);
-    if (cur && cur.kind === "iframe") {
-      extLink.href = resolveUrl(cur, true);
+    if (cur && (cur.kind === "iframe" || cur.externalUrlTemplate)) {
+      syncExternalLink(cur);
     }
   }
 
   function isNativePolledView() {
     const v = viewMap.get(currentView);
     const kind = v?.kind || "native";
-    return kind === "native" || kind === "infra-map" || kind === "compute-status";
+    return (
+      kind === "native" ||
+      kind === "infra-map" ||
+      kind === "compute-status" ||
+      kind === "metrics-dashboard" ||
+      kind === "alerts-console"
+    );
   }
 
   function getCurrentViewKind() {

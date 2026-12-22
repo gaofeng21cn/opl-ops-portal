@@ -1,11 +1,12 @@
-import { createAlertsDrawer } from "./alerts-drawer.js?v=20261223v1";
-import { renderCodeRichText } from "./format.js?v=20261223v1";
-import { createFrameRouter } from "./frame-router.js?v=20261223v1";
-import { createKpiSection } from "./kpi-cards.js?v=20261223v1";
-import { createServiceNavigation } from "./service-cards.js?v=20261223v1";
-import { onThemeChange, toggleTheme } from "./theme.js?v=20261223v1";
+import { createAlertsDrawer } from "./alerts-drawer.js?v=20261223v2";
+import { renderCodeRichText } from "./format.js?v=20261223v2";
+import { createFrameRouter } from "./frame-router.js?v=20261223v2";
+import { createKpiSection } from "./kpi-cards.js?v=20261223v2";
+import { createServiceNavigation } from "./service-cards.js?v=20261223v2";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261223v2";
 
-const INFRA_CSS_HREF = "web/styles/infra.css?v=20261223v1";
+const INFRA_CSS_HREF = "web/styles/infra.css?v=20261223v2";
+const OBS_CSS_HREF = "web/styles/observability.css?v=20261223v2";
 const POST_LOGIN_HASH_KEY = "opl_post_login_hash";
 
 let portalConfig = null;
@@ -14,6 +15,7 @@ let viewerPayload = null;
 let viewerIsAdmin = true;
 let hasComputeView = false;
 let hasInfraView = false;
+let activeViewsList = [];
 let pollTimer = null;
 let inFlightRefresh = null;
 let inFlightInfraMap = null;
@@ -25,10 +27,18 @@ let hasRenderedAlertsOnce = false;
 
 let infraView = null;
 let computeView = null;
+let metricsView = null;
+let alertsConsoleView = null;
+let promqlView = null;
 let infraModulePromise = null;
 let computeModulePromise = null;
+let metricsModulePromise = null;
+let alertsConsoleModulePromise = null;
+let promqlModulePromise = null;
 let infraCssPromise = null;
+let obsCssPromise = null;
 const infraEntitySet = new Set();
+const metricsFetchedAt = new Map();
 
 const etags = {
   summary: "",
@@ -48,6 +58,7 @@ const cached = {
   opticalFleet: null,
   compute: null,
   infraMap: null,
+  silences: null,
 };
 
 function hasFullInfraConfig(infraCfg) {
@@ -110,7 +121,7 @@ async function ensureInfraView() {
   infraModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureInfraStylesheet(),
-      import("./infra-map.js?v=20261223v1"),
+      import("./infra-map.js?v=20261223v2"),
     ]);
     const view = mod.createInfraMapView();
     if (portalConfig) {
@@ -140,7 +151,7 @@ async function ensureComputeView() {
   if (computeView) return computeView;
   if (computeModulePromise) return computeModulePromise;
   computeModulePromise = (async () => {
-    const mod = await import("./compute-status.js?v=20261223v1");
+    const mod = await import("./compute-status.js?v=20261223v2");
     const view = mod.createComputeStatusView({
       canLocateInfra: (nodeId) => canLocateInfraEntity(nodeId),
       onLocateInfra: async (nodeId) => {
@@ -168,6 +179,141 @@ async function ensureComputeView() {
     throw err;
   });
   return computeModulePromise;
+}
+
+function ensureObsStylesheet() {
+  if (obsCssPromise) return obsCssPromise;
+  if (document.querySelector('link[data-opl-obs-css="1"]')) {
+    obsCssPromise = Promise.resolve();
+    return obsCssPromise;
+  }
+  obsCssPromise = new Promise((resolve) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = OBS_CSS_HREF;
+    link.dataset.oplObsCss = "1";
+    const timer = setTimeout(resolve, 1200);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    link.addEventListener("load", done, { once: true });
+    link.addEventListener("error", done, { once: true });
+    document.head.appendChild(link);
+  });
+  return obsCssPromise;
+}
+
+async function fetchMetricsDashboard(viewId, rangeOverride = null, { force = false } = {}) {
+  const mv = await ensureMetricsView();
+  const rangeKey = rangeOverride || mv.getSelectedRange(viewId);
+  const lastAt = metricsFetchedAt.get(`${viewId}:${rangeKey}`) || 0;
+  const minIntervalMs = Math.max(10000, mv.getRefreshSec(viewId) * 1000 - 2000);
+  if (!force && lastAt > 0 && Date.now() - lastAt < minIntervalMs) {
+    return;
+  }
+  const cacheKey = `md:${viewId}:${rangeKey}`;
+  try {
+    const res = await fetchConditionalJson(
+      `api/metrics-dashboard?id=${encodeURIComponent(viewId)}&range=${encodeURIComponent(rangeKey)}`,
+      cacheKey,
+      { force },
+    );
+    if (!res.ok) {
+      mv.showError(viewId, `指标看板请求失败（HTTP ${res.status}）`);
+      return;
+    }
+    metricsFetchedAt.set(`${viewId}:${rangeKey}`, Date.now());
+    if (!res.notModified || force) {
+      mv.updateData(viewId, res.data);
+    }
+  } catch (err) {
+    mv.showError(viewId, `指标看板网络异常：${err.message || err}`);
+  }
+}
+
+async function ensureMetricsView() {
+  if (metricsView) return metricsView;
+  if (metricsModulePromise) return metricsModulePromise;
+  metricsModulePromise = (async () => {
+    const [, mod] = await Promise.all([
+      ensureObsStylesheet(),
+      import("./metrics-dashboard.js?v=20261223v2"),
+    ]);
+    const view = mod.createMetricsDashboardView({
+      onRangeChange: (viewId, nextRange) => {
+        fetchMetricsDashboard(viewId, nextRange, { force: true });
+      },
+    });
+    view.configure(activeViewsList);
+    metricsView = view;
+    return view;
+  })().catch((err) => {
+    metricsModulePromise = null;
+    throw err;
+  });
+  return metricsModulePromise;
+}
+
+async function fetchSilences() {
+  if (!viewerIsAdmin) return;
+  try {
+    const res = await fetch("api/silences", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.silences)) {
+      cached.silences = data.silences;
+      if (alertsConsoleView) alertsConsoleView.updateSilences(data.silences);
+    }
+  } catch (_e) {}
+}
+
+async function ensureAlertsConsoleView() {
+  if (alertsConsoleView) return alertsConsoleView;
+  if (alertsConsoleModulePromise) return alertsConsoleModulePromise;
+  alertsConsoleModulePromise = (async () => {
+    const [, mod] = await Promise.all([
+      ensureObsStylesheet(),
+      import("./alerts-console.js?v=20261223v2"),
+    ]);
+    const view = mod.createAlertsConsoleView({
+      onSilencesChanged: async () => {
+        await Promise.all([fetchSilences(), refreshAll({ force: true })]);
+      },
+    });
+    view.configure({
+      alertNames: portalConfig?.alerts?.alertNames || {},
+      username: viewerPayload?.username || "admin",
+    });
+    if (cached.alerts) view.updateAlerts(cached.alerts);
+    if (cached.silences) view.updateSilences(cached.silences);
+    alertsConsoleView = view;
+    return view;
+  })().catch((err) => {
+    alertsConsoleModulePromise = null;
+    throw err;
+  });
+  return alertsConsoleModulePromise;
+}
+
+async function ensurePromqlView() {
+  if (promqlView) return promqlView;
+  if (promqlModulePromise) return promqlModulePromise;
+  promqlModulePromise = (async () => {
+    const [, mod] = await Promise.all([
+      ensureObsStylesheet(),
+      import("./promql-console.js?v=20261223v2"),
+    ]);
+    const view = mod.createPromqlConsoleView();
+    const promCfg = activeViewsList.find((v) => v.kind === "promql-console") || {};
+    view.configure(promCfg);
+    promqlView = view;
+    return view;
+  })().catch((err) => {
+    promqlModulePromise = null;
+    throw err;
+  });
+  return promqlModulePromise;
 }
 
 function scheduleIdleModulePrefetch(initialKind) {
@@ -286,6 +432,25 @@ const router = createFrameRouter({
             refreshAll();
           }
         })
+        .catch(() => {});
+    } else if (curKind === "metrics-dashboard") {
+      ensureMetricsView()
+        .then((mv) => {
+          mv.setActiveView(viewId);
+          fetchMetricsDashboard(viewId, null, { force: false });
+        })
+        .catch(() => {});
+    } else if (curKind === "alerts-console") {
+      ensureAlertsConsoleView()
+        .then((av) => {
+          av.renderNow();
+          if (!isBooting) refreshAll();
+          fetchSilences();
+        })
+        .catch(() => {});
+    } else if (curKind === "promql-console") {
+      ensurePromqlView()
+        .then((pv) => pv.onActivate())
         .catch(() => {});
     }
   },
@@ -588,7 +753,14 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
 
       if (!hasRenderedAlertsOnce || (alertsRes && alertsRes.ok && !alertsRes.notModified)) {
         alertsDrawer.render(alertsData, capabilities.nativeAlertDrawer !== false);
+        if (alertsConsoleView) alertsConsoleView.updateAlerts(alertsData);
         hasRenderedAlertsOnce = true;
+      }
+
+      if (curKind === "metrics-dashboard") {
+        fetchMetricsDashboard(router.getCurrentView(), null, { force });
+      } else if (curKind === "alerts-console") {
+        fetchSilences();
       }
 
       if (
@@ -663,8 +835,12 @@ async function boot() {
     (v) =>
       (isAdmin || !v.adminOnly) &&
       (v.kind !== "infra-map" || (capabilities.infraMap !== false && hasInfraCapabilityData(portalConfig))) &&
-      (v.kind !== "compute-status" || capabilities.computeStatus !== false),
+      (v.kind !== "compute-status" || capabilities.computeStatus !== false) &&
+      (v.kind !== "metrics-dashboard" || capabilities.metricsDashboards !== false) &&
+      (v.kind !== "alerts-console" || capabilities.alertsConsole !== false) &&
+      (v.kind !== "promql-console" || capabilities.promqlConsole !== false),
   );
+  activeViewsList = activeViews;
   const foundInfraView = activeViews.find((v) => v.kind === "infra-map");
   if (foundInfraView) infraViewId = foundInfraView.id;
   hasInfraView = Boolean(foundInfraView);
@@ -736,6 +912,8 @@ async function boot() {
   onThemeChange((theme) => {
     syncThemeButtonCopy(theme);
     router.syncEmbeddedThemes(theme);
+    if (metricsView) metricsView.redrawCharts();
+    if (promqlView) promqlView.redrawCharts();
   });
 
   document.getElementById("pill-alerts").addEventListener("click", (e) => {
@@ -751,6 +929,13 @@ async function boot() {
 
   const refreshBtn = document.getElementById("btn-refresh");
   refreshBtn.addEventListener("click", () => {
+    if (router.getCurrentViewKind() === "promql-console" && promqlView) {
+      refreshBtn.classList.add("is-spinning");
+      Promise.resolve(promqlView.rerun()).finally(() => {
+        setTimeout(() => refreshBtn.classList.remove("is-spinning"), 300);
+      });
+      return;
+    }
     if (!router.reloadCurrentFrame()) {
       refreshBtn.classList.add("is-spinning");
       refreshAll({ force: true }).finally(() => {
@@ -779,6 +964,12 @@ async function boot() {
     await ensureComputeView();
   } else if (initialKind === "infra-map" && hasInfraView) {
     await ensureInfraView();
+  } else if (initialKind === "metrics-dashboard") {
+    await ensureMetricsView();
+  } else if (initialKind === "alerts-console") {
+    await ensureAlertsConsoleView();
+  } else if (initialKind === "promql-console") {
+    await ensurePromqlView();
   }
 
   router.setView(targetViewId, Boolean(restoredHash));

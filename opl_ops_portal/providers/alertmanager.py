@@ -9,7 +9,9 @@ SEV_RANK = {"critical": 0, "warning": 1, "info": 2}
 
 
 class AlertmanagerProvider:
-    """Read-only Alertmanager v2 alerts provider."""
+    """Read/manage Alertmanager v2 alerts and silences."""
+
+    _SILENCE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,128}$")
 
     def __init__(self, pool: BoundedHttpJsonPool) -> None:
         self._pool = pool
@@ -23,6 +25,37 @@ class AlertmanagerProvider:
         if not isinstance(data, list):
             return []
         return [a for a in data if isinstance(a, dict)]
+
+    def fetch_silences(
+        self, base_url: str, timeout: float = 3.0
+    ) -> List[Dict[str, Any]]:
+        root = base_url.rstrip("/")
+        url = "/".join([root, "api", "v2", "silences"])
+        data = self._pool.get_json(url, timeout=timeout)
+        if not isinstance(data, list):
+            return []
+        return [s for s in data if isinstance(s, dict)]
+
+    def create_silence(
+        self, base_url: str, payload: Dict[str, Any], timeout: float = 4.0
+    ) -> Dict[str, Any]:
+        root = base_url.rstrip("/")
+        url = "/".join([root, "api", "v2", "silences"])
+        resp = self._pool.request_json("POST", url, body=payload, timeout=timeout)
+        if isinstance(resp, dict):
+            return resp
+        return {"silenceID": ""}
+
+    def delete_silence(
+        self, base_url: str, silence_id: str, timeout: float = 4.0
+    ) -> Dict[str, Any]:
+        sid = str(silence_id or "").strip()
+        if not self._SILENCE_ID_RE.fullmatch(sid):
+            raise ValueError("Invalid silence ID format")
+        root = base_url.rstrip("/")
+        url = "/".join([root, "api", "v2", "silence", sid])
+        resp = self._pool.request_json("DELETE", url, timeout=timeout)
+        return resp if isinstance(resp, dict) else {"ok": True}
 
 
 def _label_fingerprint(labels: Dict[str, Any]) -> Tuple[Tuple[str, str], ...]:

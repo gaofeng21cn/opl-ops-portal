@@ -2723,6 +2723,299 @@ class PortalEngineTests(unittest.TestCase):
             srv.server_close()
             col.close()
 
+    def test_native_observability_views_metrics_silences_and_promql(self) -> None:
+        import http.client
+        from opl_ops_portal.metrics_dashboard import parse_dashboard_definition
+
+        state: Dict[str, Any] = {
+            "silences": [
+                {
+                    "id": "sil-existing-01",
+                    "status": {"state": "active"},
+                    "matchers": [{"name": "alertname", "value": "DiskTempHigh", "isRegex": False, "isEqual": True}],
+                    "startsAt": "2026-12-23T00:00:00Z",
+                    "endsAt": "2026-12-24T00:00:00Z",
+                    "createdBy": "alice",
+                    "comment": "Scheduled thermal check",
+                }
+            ],
+            "deleted": [],
+            "created": [],
+        }
+
+        class MockObsHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: Any) -> None:
+                return
+
+            def _reply(self, code: int, body: Any) -> None:
+                raw = json.dumps(body).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:
+                parsed = urllib.parse.urlsplit(self.path)
+                qs = urllib.parse.parse_qs(parsed.query)
+                if parsed.path == "/api/v1/query":
+                    expr = (qs.get("query") or [""])[0]
+                    if "bad_syntax(" in expr:
+                        self._reply(400, {"status": "error", "errorType": "bad_data", "error": "parse error"})
+                        return
+                    self._reply(
+                        200,
+                        {
+                            "status": "success",
+                            "data": {
+                                "resultType": "vector",
+                                "result": [
+                                    {"metric": {"node": "node-a"}, "value": [1700000000, "42.5"]},
+                                    {"metric": {"node": "node-b"}, "value": [1700000000, "88.2"]},
+                                ],
+                            },
+                        },
+                    )
+                    return
+                if parsed.path == "/api/v1/query_range":
+                    self._reply(
+                        200,
+                        {
+                            "status": "success",
+                            "data": {
+                                "resultType": "matrix",
+                                "result": [
+                                    {
+                                        "metric": {"node": "node-a"},
+                                        "values": [[1700000000, "10.0"], [1700000030, "20.0"], [1700000060, "NaN"]],
+                                    },
+                                    {
+                                        "metric": {"node": "node-b"},
+                                        "values": [[1700000000, "5.0"], [1700000030, "15.0"]],
+                                    },
+                                ],
+                            },
+                        },
+                    )
+                    return
+                if parsed.path == "/api/v1/label/__name__/values":
+                    self._reply(200, {"status": "success", "data": ["node_cpu_seconds_total", "up"]})
+                    return
+                if parsed.path == "/api/v1/alerts":
+                    self._reply(200, {"status": "success", "data": {"alerts": []}})
+                    return
+                if parsed.path == "/api/v2/alerts":
+                    self._reply(200, [])
+                    return
+                if parsed.path == "/api/v2/silences":
+                    self._reply(200, state["silences"])
+                    return
+                self._reply(404, {"error": "not found"})
+
+            def do_POST(self) -> None:
+                if self.path == "/api/v2/silences":
+                    length = int(self.headers.get("Content-Length") or "0")
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                    state["created"].append(payload)
+                    self._reply(200, {"silenceID": "sil-new-999"})
+                    return
+                self._reply(404, {})
+
+            def do_DELETE(self) -> None:
+                if self.path.startswith("/api/v2/silence/"):
+                    sid = self.path.split("/")[-1]
+                    state["deleted"].append(sid)
+                    self._reply(200, {})
+                    return
+                self._reply(404, {})
+
+        mock_srv = ThreadingHTTPServer(("127.0.0.1", 0), MockObsHandler)
+        mock_port = mock_srv.server_address[1]
+        t_mock = threading.Thread(target=mock_srv.serve_forever, daemon=True)
+        t_mock.start()
+
+        sample_grafana = {
+            "title": "Sample Storage Dashboard",
+            "refresh": "15s",
+            "time": {"from": "now-1h", "to": "now"},
+            "panels": [
+                {"type": "row", "title": "Overview"},
+                {
+                    "id": 1,
+                    "type": "stat",
+                    "title": "Pool Usage",
+                    "gridPos": {"w": 6},
+                    "fieldConfig": {"defaults": {"unit": "percent"}},
+                    "targets": [{"expr": "pool_usage", "legendFormat": "{{node}}"}],
+                },
+                {
+                    "id": 2,
+                    "type": "bargauge",
+                    "title": "Node Temp",
+                    "gridPos": {"w": 12},
+                    "fieldConfig": {"defaults": {"unit": "celsius"}},
+                    "targets": [{"expr": "node_temp", "legendFormat": "{{node}}"}],
+                },
+                {
+                    "id": 3,
+                    "type": "timeseries",
+                    "title": "Throughput",
+                    "gridPos": {"w": 24},
+                    "fieldConfig": {"defaults": {"unit": "Bps"}},
+                    "targets": [{"expr": "io_bps", "legendFormat": "{{node}} IO"}],
+                },
+            ],
+        }
+        parsed_def = parse_dashboard_definition(sample_grafana)
+        self.assertEqual(parsed_def["defaultRange"], "1h")
+        self.assertEqual(parsed_def["refreshSec"], 15)
+        self.assertEqual(len(parsed_def["sections"]), 1)
+        self.assertEqual(len(parsed_def["sections"][0]["panels"]), 3)
+
+        portal_cfg = validate_portal_config(
+            {
+                "adminUsers": ["alice"],
+                "providers": {
+                    "prometheus": {"enabled": True, "baseUrl": f"http://127.0.0.1:{mock_port}", "timeoutSec": 3},
+                    "alertmanager": {"enabled": True, "baseUrl": f"http://127.0.0.1:{mock_port}", "timeoutSec": 3},
+                },
+                "upstreams": {
+                    "prometheus": {"label": "Prom", "port": mock_port, "required": True},
+                    "alertmanager": {"label": "AM", "port": mock_port, "required": True},
+                },
+                "views": [
+                    {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                    {
+                        "id": "storage",
+                        "navLabel": "Storage",
+                        "kind": "metrics-dashboard",
+                        "dashboard": sample_grafana,
+                        "externalUrlTemplate": "/ext/storage?theme={theme}",
+                    },
+                    {"id": "alerts", "navLabel": "Alerts", "kind": "alerts-console", "adminOnly": True},
+                    {
+                        "id": "prometheus",
+                        "navLabel": "PromQL",
+                        "kind": "promql-console",
+                        "adminOnly": True,
+                        "presets": [{"category": "Core", "label": "Up", "expr": "up", "mode": "instant"}],
+                    },
+                ],
+            }
+        )
+        srv, col = create_portal_server(host="127.0.0.1", port=0, portal_config=portal_cfg)
+        t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+        t_srv.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=4)
+            try:
+                # 1. metrics-dashboard evaluates Grafana JSON cleanly & strips internal payload from client config
+                conn.request("GET", "/api/metrics-dashboard?id=storage&range=3h", headers={"X-Forwarded-User": "bob"})
+                r = conn.getresponse()
+                md = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(r.status, 200)
+                self.assertEqual(md["range"], "3h")
+                self.assertEqual(md["panelCount"], 3)
+                ts_panel = md["sections"][0]["panels"][2]
+                self.assertEqual(ts_panel["series"][0]["label"], "node-a IO")
+                self.assertIsNone(ts_panel["series"][0]["values"][2][1])  # NaN -> None
+                bar_panel = md["sections"][0]["panels"][1]
+                self.assertGreater(bar_panel["items"][0]["value"], bar_panel["items"][1]["value"])  # sorted desc
+
+                # 2. Viewer RBAC enforcement on admin-only APIs
+                for ep in ("/api/silences", "/api/promql/metrics", "/api/promql/query?expr=up", "/api/promql/query_range?expr=up&range=1h"):
+                    conn.request("GET", ep, headers={"X-Forwarded-User": "bob"})
+                    rr = conn.getresponse()
+                    rr.read()
+                    self.assertEqual(rr.status, 403, ep)
+
+                # 3. CSRF header enforced on POST/DELETE
+                body_bytes = json.dumps(
+                    {
+                        "matchers": [{"name": "alertname", "value": "TestAlert", "isRegex": False, "isEqual": True}],
+                        "durationSec": 3600,
+                        "comment": "test silence",
+                    }
+                ).encode("utf-8")
+                conn.request(
+                    "POST",
+                    "/api/silences",
+                    body=body_bytes,
+                    headers={"X-Forwarded-User": "alice", "Content-Type": "application/json"},
+                )
+                r_csrf = conn.getresponse()
+                r_csrf.read()
+                self.assertEqual(r_csrf.status, 403)
+
+                # 4. Admin GET / POST / DELETE silences
+                conn.request("GET", "/api/silences", headers={"X-Forwarded-User": "alice"})
+                r_list = conn.getresponse()
+                sil_data = json.loads(r_list.read().decode("utf-8"))
+                self.assertEqual(r_list.status, 200)
+                self.assertEqual(len(sil_data["silences"]), 1)
+
+                conn.request(
+                    "POST",
+                    "/api/silences",
+                    body=body_bytes,
+                    headers={
+                        "X-Forwarded-User": "alice",
+                        "Content-Type": "application/json",
+                        "X-OPL-Action": "1",
+                    },
+                )
+                r_create = conn.getresponse()
+                create_data = json.loads(r_create.read().decode("utf-8"))
+                self.assertEqual(r_create.status, 200)
+                self.assertEqual(create_data["silenceID"], "sil-new-999")
+                self.assertEqual(state["created"][0]["createdBy"], "alice")
+
+                conn.request(
+                    "DELETE",
+                    "/api/silences/sil-new-999",
+                    headers={"X-Forwarded-User": "alice", "X-OPL-Action": "1"},
+                )
+                r_del = conn.getresponse()
+                r_del.read()
+                self.assertEqual(r_del.status, 200)
+                self.assertEqual(state["deleted"], ["sil-new-999"])
+
+                # 5. Admin PromQL error pass-through & metric list
+                conn.request("GET", "/api/promql/metrics", headers={"X-Forwarded-User": "alice"})
+                r_m = conn.getresponse()
+                self.assertEqual(json.loads(r_m.read().decode("utf-8"))["metrics"], ["node_cpu_seconds_total", "up"])
+
+                conn.request("GET", "/api/promql/query?expr=bad_syntax(", headers={"X-Forwarded-User": "alice"})
+                r_err = conn.getresponse()
+                err_data = json.loads(r_err.read().decode("utf-8"))
+                self.assertEqual(r_err.status, 200)
+                self.assertFalse(err_data["ok"])
+                self.assertEqual(err_data["errorType"], "bad_data")
+
+                conn.request("GET", "/api/promql/query_range?expr=up&range=15m", headers={"X-Forwarded-User": "alice"})
+                r_rng = conn.getresponse()
+                rng_data = json.loads(r_rng.read().decode("utf-8"))
+                self.assertEqual(r_rng.status, 200)
+                self.assertTrue(rng_data["ok"])
+                self.assertEqual(rng_data["range"], "15m")
+
+                # 6. Client config excludes raw dashboard JSON
+                conn.request("GET", "/api/config", headers={"X-Forwarded-User": "alice"})
+                r_cfg = conn.getresponse()
+                cfg_data = json.loads(r_cfg.read().decode("utf-8"))
+                self.assertNotIn("_metricsDashboards", cfg_data["config"])
+                st_view = [v for v in cfg_data["config"]["views"] if v["id"] == "storage"][0]
+                self.assertNotIn("dashboard", st_view)
+                self.assertNotIn("dashboardPath", st_view)
+            finally:
+                conn.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            col.close()
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

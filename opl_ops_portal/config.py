@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from .metrics_dashboard import parse_dashboard_definition
+
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PACKAGE_ROOT / "config" / "portal.config.json"
 FALLBACK_EXAMPLE_PATH = PACKAGE_ROOT / "config" / "portal.example.json"
@@ -25,15 +27,27 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "computeStatus": True,
     "diskFleet": True,
     "opticalFleet": True,
+    "metricsDashboards": True,
+    "alertsConsole": True,
+    "promqlConsole": True,
     "snapshotCacheTtlSec": 2.5,
     "publicOverviewCacheTtlSec": 30.0,
     "computeStatusCacheTtlSec": 15.0,
     "costLedgerCacheTtlSec": 30.0,
     "diskFleetCacheTtlSec": 30.0,
     "opticalFleetCacheTtlSec": 30.0,
+    "metricsDashboardCacheTtlSec": 15.0,
 }
 
-VALID_VIEW_KINDS = {"native", "iframe", "infra-map", "compute-status"}
+VALID_VIEW_KINDS = {
+    "native",
+    "iframe",
+    "infra-map",
+    "compute-status",
+    "metrics-dashboard",
+    "alerts-console",
+    "promql-console",
+}
 
 
 class ConfigValidationError(ValueError):
@@ -211,6 +225,39 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             raise ConfigValidationError(
                 f"View '{vid}' has unsupported kind '{v['kind']}' (expected one of {sorted(VALID_VIEW_KINDS)})."
             )
+        if v["kind"] == "metrics-dashboard":
+            dp = v.get("dashboardPath")
+            if dp is not None and (not isinstance(dp, str) or not dp.strip() or "\x00" in dp):
+                raise ConfigValidationError(f"View '{vid}' dashboardPath must be a non-empty relative path string.")
+            if "refreshSec" in v and v["refreshSec"] is not None:
+                rs = v["refreshSec"]
+                if not isinstance(rs, (int, float)) or isinstance(rs, bool) or not (10 <= float(rs) <= 300):
+                    raise ConfigValidationError(f"View '{vid}' refreshSec must be a number between 10 and 300.")
+                v["refreshSec"] = int(rs)
+        if v["kind"] == "promql-console" and v.get("presets") is not None:
+            raw_presets = v.get("presets")
+            if not isinstance(raw_presets, list):
+                raise ConfigValidationError(f"View '{vid}' presets must be an array.")
+            norm_presets = []
+            for p_idx, item in enumerate(raw_presets):
+                if not isinstance(item, dict):
+                    raise ConfigValidationError(f"View '{vid}' presets[{p_idx}] must be an object.")
+                label = str(item.get("label") or "").strip()
+                expr = str(item.get("expr") or "").strip()
+                if not label or not expr:
+                    raise ConfigValidationError(f"View '{vid}' presets[{p_idx}] requires non-empty 'label' and 'expr'.")
+                mode = str(item.get("mode") or "range").strip().lower()
+                if mode not in ("range", "instant"):
+                    mode = "range"
+                norm_presets.append(
+                    {
+                        "category": str(item.get("category") or "").strip(),
+                        "label": label,
+                        "expr": expr,
+                        "mode": mode,
+                    }
+                )
+            v["presets"] = norm_presets
 
     view_redirects = out.get("viewRedirects")
     if view_redirects is not None:
@@ -364,11 +411,18 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(of_ttl, (int, float)) or isinstance(of_ttl, bool) or of_ttl < 0 or of_ttl > 900:
         raise ConfigValidationError("'opticalFleetCacheTtlSec' must be a number between 0 and 900.")
     merged["opticalFleetCacheTtlSec"] = float(of_ttl)
+    md_ttl = merged.get("metricsDashboardCacheTtlSec", 15.0)
+    if not isinstance(md_ttl, (int, float)) or isinstance(md_ttl, bool) or md_ttl < 0 or md_ttl > 300:
+        raise ConfigValidationError("'metricsDashboardCacheTtlSec' must be a number between 0 and 300.")
+    merged["metricsDashboardCacheTtlSec"] = float(md_ttl)
     merged["publicOverview"] = bool(merged.get("publicOverview", True))
     merged["infraMap"] = bool(merged.get("infraMap", True))
     merged["computeStatus"] = bool(merged.get("computeStatus", True))
     merged["diskFleet"] = bool(merged.get("diskFleet", True))
     merged["opticalFleet"] = bool(merged.get("opticalFleet", True))
+    merged["metricsDashboards"] = bool(merged.get("metricsDashboards", True))
+    merged["alertsConsole"] = bool(merged.get("alertsConsole", True))
+    merged["promqlConsole"] = bool(merged.get("promqlConsole", True))
     return merged
 
 
@@ -399,6 +453,38 @@ def _resolve_companion_json(base_cfg_path: Path, rel_path_str: str) -> Dict[str,
             f"'infraMapPath' ('{rel_path_str}') escapes config directory '{base_dir}'."
         ) from exc
     return _read_json_file(resolved)
+
+
+def _resolve_dashboard_json(base_cfg_path: Path, rel_path_str: str) -> Dict[str, Any]:
+    cand_raw = Path(rel_path_str)
+    if cand_raw.is_absolute():
+        raise ConfigValidationError(f"'dashboardPath' must be relative, got '{rel_path_str}'.")
+    base_dir = base_cfg_path.parent.resolve()
+    resolved = (base_dir / cand_raw).resolve()
+    try:
+        resolved.relative_to(base_dir)
+    except ValueError as exc:
+        raise ConfigValidationError(
+            f"'dashboardPath' ('{rel_path_str}') escapes config directory '{base_dir}'."
+        ) from exc
+    if resolved.is_file():
+        return _read_json_file(resolved)
+    env_dash_dir = os.environ.get("OPL_PORTAL_DASHBOARDS_DIR")
+    if env_dash_dir:
+        dash_base = Path(env_dash_dir).expanduser().resolve()
+        alt = (dash_base / cand_raw.name).resolve()
+        try:
+            alt.relative_to(dash_base)
+        except ValueError as exc:
+            raise ConfigValidationError(
+                f"'dashboardPath' ('{rel_path_str}') escapes OPL_PORTAL_DASHBOARDS_DIR '{dash_base}'."
+            ) from exc
+        if alt.is_file():
+            return _read_json_file(alt)
+    raise ConfigValidationError(
+        f"Unable to locate dashboard JSON '{rel_path_str}' relative to '{base_dir}'"
+        + (f" or OPL_PORTAL_DASHBOARDS_DIR '{env_dash_dir}'." if env_dash_dir else ".")
+    )
 
 
 def load_runtime_configs(
@@ -433,6 +519,32 @@ def load_runtime_configs(
     portal_cfg = validate_portal_config(raw_portal_cfg)
     raw_caps = _read_json_file(resolved_cap_path) if resolved_cap_path else None
     capabilities = validate_capabilities(raw_caps)
+
+    compiled_dashboards: Dict[str, Dict[str, Any]] = {}
+    if isinstance(portal_cfg.get("_metricsDashboards"), dict):
+        for dk, dv in portal_cfg["_metricsDashboards"].items():
+            if isinstance(dv, dict):
+                compiled_dashboards[str(dk)] = dv
+    for v in portal_cfg.get("views") or []:
+        if not isinstance(v, dict) or v.get("kind") != "metrics-dashboard":
+            continue
+        vid = str(v["id"])
+        raw_def: Optional[Dict[str, Any]] = None
+        if isinstance(v.get("dashboard"), dict):
+            raw_def = v["dashboard"]
+        elif v.get("dashboardPath"):
+            raw_def = _resolve_dashboard_json(resolved_cfg_path, str(v["dashboardPath"]).strip())
+        if raw_def is not None:
+            parsed_def = parse_dashboard_definition(raw_def)
+            if v.get("title"):
+                parsed_def["title"] = str(v["title"]).strip()
+            if v.get("defaultRange"):
+                parsed_def["defaultRange"] = str(v["defaultRange"]).strip().lower()
+            if v.get("refreshSec"):
+                parsed_def["refreshSec"] = int(v["refreshSec"])
+            compiled_dashboards[vid] = parsed_def
+    if compiled_dashboards:
+        portal_cfg["_metricsDashboards"] = compiled_dashboards
 
     prom_override = os.environ.get("OPL_PORTAL_PROM_BASE")
     if prom_override:
