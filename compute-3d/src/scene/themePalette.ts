@@ -167,18 +167,19 @@ export function getCampusTheme(mode: ThemeMode): CampusThemePalette {
 
 /**
  * 10-color fresh campus faction palette (high perceptual separation in both light and dark modes).
+ * Strictly avoids Emerald (#10b981 = Free) and Amber (#f59e0b = Hold / Caution).
  */
 export const CAMPUS_FACTION_PALETTE = [
-  '#ef6c57', // Coral Tangerine
-  '#2b8ce6', // Cobalt Blue
-  '#14b886', // Mint Emerald
-  '#8b5cf6', // Soft Violet
-  '#ec4899', // Rose Berry
-  '#0891b2', // Cerulean Teal
-  '#e09f2d', // Honey Amber
-  '#d9466f', // Raspberry
-  '#4f6ef7', // Periwinkle Indigo
-  '#65a30d', // Fresh Lime
+  '#7c3aed', // Vivid Violet
+  '#0284c7', // Sky Cobalt
+  '#ec4899', // Coral Magenta
+  '#06b6d4', // Electric Cyan
+  '#f97316', // Tangerine Coral
+  '#6366f1', // Royal Indigo
+  '#14b8a6', // Precision Teal
+  '#e11d48', // Crimson Rose
+  '#2563eb', // Ultramarine Blue
+  '#a855f7', // Orchid Purple
 ] as const;
 
 /**

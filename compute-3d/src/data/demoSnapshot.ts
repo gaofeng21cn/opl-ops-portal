@@ -246,7 +246,7 @@ export const DEMO_COMPUTE_ENVELOPE: ComputeLiveEnvelope = {
         label: '公共大模型推理底座',
         hardwareGroup: 'hw-accel',
         nodeMode: 'inference_service',
-        serviceSummary: 'DeepSeek-V4.1-Flash (:8001)',
+        serviceSummary: 'LLM 公共推理网关 · 2×TP4 自动发现',
         ok: true,
         cpuCores: 128,
         cpuUtilPct1m: 38,
@@ -270,7 +270,7 @@ export const DEMO_COMPUTE_ENVELOPE: ComputeLiveEnvelope = {
           vramTotalMib: 98304,
           tempC: 57,
           powerW: 265,
-          ownerDetails: [{ serviceName: 'DeepSeek-V4.1-Flash (:8001)' }],
+          ownerDetails: [{ userId: 'service', serviceName: 'LLM 公共推理网关' }],
         })),
       },
       {

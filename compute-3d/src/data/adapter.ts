@@ -19,6 +19,31 @@ import type {
   UserConstellationProfile,
 } from '../types';
 
+const GENERIC_SERVICE_OWNERS = new Set(['公共推理网关', '公共推理服务']);
+
+function resolveScopedHostUsage(
+  u: RawUserResource,
+  hostKeys: Set<string>,
+): { cpuCores: number; memGib: number; matched: boolean } {
+  if (u.hostUsage && typeof u.hostUsage === 'object') {
+    let cpuCores = 0;
+    let memGib = 0;
+    let matched = false;
+    const seen = new Set<string>();
+    for (const k of hostKeys) {
+      if (!k || seen.has(k)) continue;
+      const entry = u.hostUsage[k];
+      if (!entry) continue;
+      seen.add(k);
+      matched = true;
+      cpuCores += Number(entry.cpuCores) || 0;
+      memGib += Number(entry.memGib) || 0;
+    }
+    return { cpuCores, memGib, matched };
+  }
+  return { cpuCores: 0, memGib: 0, matched: false };
+}
+
 export function normalizeUserKey(raw?: string | null): string {
   const s = String(raw || '').trim().toLowerCase();
   return s ? s.split('@')[0].trim() : '';
@@ -374,7 +399,7 @@ export function buildCommonsSceneGraph(
       const ownerName = String(firstOwner?.displayName || meta?.displayName || ownerId || '').trim();
       const ownerColor = ownerKey ? getUserColor(ownerKey) : '#10b981';
       const svcName = String(firstOwner?.serviceName || h.serviceSummary || '').trim();
-      if (svcName) liveServices.add(svcName);
+      if (svcName && !GENERIC_SERVICE_OWNERS.has(svcName)) liveServices.add(svcName);
 
       const prefix =
         g.vendor === 'ppu' ? `PPU #${g.index}` : g.vendor === 'ascend' ? `NPU #${g.index}` : `GPU #${g.index}`;
@@ -514,7 +539,9 @@ export function buildCommonsSceneGraph(
       serviceSummary:
         liveServices.size > 0
           ? [...liveServices].join(' + ')
-          : String(h.serviceSummary || '公共大模型推理网关'),
+          : isInferenceService && serviceCards === 0
+            ? '当前无常驻服务加载'
+            : String(h.serviceSummary || '公共大模型推理网关'),
       position: centerPos,
       deckSize: [deckW, deckD],
       freeCards,
@@ -581,14 +608,15 @@ export function buildCommonsSceneGraph(
     const memUsedGib = Math.max(0, memTotalGib - memAvailGib);
 
     const matchedUsers: CpuNodeUserSlice[] = [];
+    const hostKeys = new Set([nodeId, String(h.id || ''), String(h.hostName || '')].filter(Boolean));
     for (const u of rawUsers) {
       const uid = String(u.userId || u.account || u.user || '').trim();
       const uKey = normalizeUserKey(uid);
       if (!uKey) continue;
-      const scoped = u.hostUsage?.[nodeId];
-      if (scoped && ((Number(scoped.cpuCores) || 0) >= 1 || (Number(scoped.memGib) || 0) >= 8)) {
-        const cores = Number(scoped.cpuCores) || 0;
-        const memGib = Number(scoped.memGib) || 0;
+      const scoped = resolveScopedHostUsage(u, hostKeys);
+      if (scoped.matched && (scoped.cpuCores >= 1 || scoped.memGib >= 8)) {
+        const cores = scoped.cpuCores;
+        const memGib = scoped.memGib;
         const shareRatio =
           totalCores > 0
             ? Math.max(0.05, Math.min(1, cores / totalCores))
