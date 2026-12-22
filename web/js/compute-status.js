@@ -85,17 +85,61 @@ function normalizeUserKey(raw) {
 
 function parseNodeSlurmInfo(rawSlurm) {
   const s = String(rawSlurm || "").trim();
-  if (!s) return { raw: "", allocCores: null, totalCores: null, state: "", isDrained: false };
+  if (!s) return { raw: "", partitions: [], allocCores: null, totalCores: null, state: "", isDrained: false };
+  const partSection = s.split("·")[0] || "";
+  const partitions = [];
+  for (const tok of partSection.split(/[\s,|/]+/)) {
+    const cleaned = tok.replace(/\*+$/, "").trim();
+    if (cleaned && /^[a-zA-Z0-9_-]+$/.test(cleaned) && !partitions.includes(cleaned)) {
+      partitions.push(cleaned);
+    }
+  }
   const allocMatch = s.match(/已分配\s*(\d+)\s*\/\s*(\d+)\s*核/);
   const stateMatch = s.match(/\(([a-zA-Z0-9_+-]+)\)\s*$/);
   const state = stateMatch ? stateMatch[1].toLowerCase() : "";
   return {
     raw: s,
+    partitions,
     allocCores: allocMatch ? Number(allocMatch[1]) : null,
     totalCores: allocMatch ? Number(allocMatch[2]) : null,
     state,
     isDrained: state.includes("drain") || state.includes("drng") || state.includes("down"),
   };
+}
+
+function getUserScopeUsage(u, hostKeys) {
+  if (u && u.hostUsage && typeof u.hostUsage === "object" && !Array.isArray(u.hostUsage)) {
+    let cpuCores = 0;
+    let memGib = 0;
+    let matched = false;
+    const seen = new Set();
+    for (const key of hostKeys) {
+      if (!key || seen.has(key)) continue;
+      const entry = u.hostUsage[key];
+      if (!entry || typeof entry !== "object") continue;
+      seen.add(key);
+      matched = true;
+      cpuCores += Number(entry.cpuCores) || 0;
+      memGib += Number(entry.memGib) || 0;
+    }
+    return { cpuCores, memGib, scoped: true, matched };
+  }
+  const activeHit =
+    Array.isArray(u?.activeHosts) && u.activeHosts.some((ah) => hostKeys.has(ah));
+  if (!activeHit) {
+    return { cpuCores: 0, memGib: 0, scoped: false, matched: false };
+  }
+  return {
+    cpuCores: Number(u.cpuCoresUsed) || 0,
+    memGib: Number(u.memUsedGib) || 0,
+    scoped: false,
+    matched: true,
+  };
+}
+
+function formatScopedCores(val) {
+  const n = Number(val) || 0;
+  return n >= 10 ? String(Math.round(n)) : n.toFixed(1);
 }
 
 function parseSlurmQueueOverview(services) {
@@ -595,16 +639,15 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       const cpuHeavyUsers = isInferenceHost
         ? []
         : users
-            .filter((u) => {
+            .map((u) => {
               const uk = u.userId || u.user;
-              return (
-                Array.isArray(u.activeHosts) &&
-                u.activeHosts.some((ah) => hostKeys.has(ah)) &&
-                !activeByOwner.has(uk) &&
-                !holdByOwner.has(uk) &&
-                ((u.cpuCoresUsed || 0) >= 1 || (u.memUsedGib || 0) >= 8)
-              );
+              if (activeByOwner.has(uk) || holdByOwner.has(uk)) return null;
+              const usage = getUserScopeUsage(u, hostKeys);
+              if (!usage.matched || (usage.cpuCores < 1 && usage.memGib < 8)) return null;
+              return { ...u, scopedCpuCores: usage.cpuCores, scopedMemGib: usage.memGib, usageScoped: usage.scoped };
             })
+            .filter(Boolean)
+            .sort((a, b) => b.scopedCpuCores - a.scopedCpuCores || b.scopedMemGib - a.scopedMemGib)
             .slice(0, 4);
 
       const liveServiceSummary =
@@ -1204,13 +1247,17 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     }
     for (const u of row.cpuHeavyUsers) {
       const uparts = getUserDisplayParts(u);
-      chips.appendChild(
-        el(
-          "span",
-          "badge badge-neutral",
-          `${uparts.pairedLabel} · CPU ${(u.cpuCoresUsed || 0).toFixed(1)}核 / ${(u.memUsedGib || 0).toFixed(0)}G`,
-        ),
+      const dispCores = typeof u.scopedCpuCores === "number" ? u.scopedCpuCores : u.cpuCoresUsed || 0;
+      const dispMem = typeof u.scopedMemGib === "number" ? u.scopedMemGib : u.memUsedGib || 0;
+      const uChip = el(
+        "span",
+        "badge badge-neutral",
+        `${uparts.pairedLabel} · CPU ${formatScopedCores(dispCores)}核 / ${dispMem.toFixed(0)}G`,
       );
+      if (u.usageScoped) {
+        uChip.title = "仅统计本节点上的实时核数与内存（非全集群总计）";
+      }
+      chips.appendChild(uChip);
     }
     if (chips.childNodes.length > 0) {
       occStrip.appendChild(chips);
@@ -1504,10 +1551,46 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
           : "";
       const memSpec =
         maxNodeMemGib >= 950 ? "1 TB 内存" : maxNodeMemGib > 0 ? `${Math.round(maxNodeMemGib)} GiB 内存` : "";
+
+      const rowSet = new Set(rows);
+      const extraRows = cpuRows.filter(
+        (cand) => !rowSet.has(cand) && Array.isArray(cand.slurmInfo?.partitions) && cand.slurmInfo.partitions.includes(pid),
+      );
+      const sharedWithParts = [];
+      for (const r of rows) {
+        for (const pName of r.slurmInfo?.partitions || []) {
+          if (pName && pName !== pid && !sharedWithParts.includes(pName)) {
+            sharedWithParts.push(pName);
+          }
+        }
+      }
+      let overlapNote = "";
+      if (extraRows.length > 0) {
+        const allPartRows = [...rows, ...extraRows];
+        const allOnline = allPartRows.filter((r) => r.host.ok);
+        let fullSlurmAlloc = 0;
+        let fullSlurmTotal = 0;
+        let fullHasSlurm = allOnline.length > 0;
+        for (const r of allOnline) {
+          if (r.slurmInfo.allocCores !== null && r.slurmInfo.totalCores !== null) {
+            fullSlurmAlloc += r.slurmInfo.allocCores;
+            fullSlurmTotal += r.slurmInfo.totalCores;
+          } else {
+            fullHasSlurm = false;
+          }
+        }
+        overlapNote = fullHasSlurm && fullSlurmTotal > 0
+          ? `-p ${pid} 含全池 ${allPartRows.length} 台（空闲 ${Math.max(0, fullSlurmTotal - fullSlurmAlloc)} / ${fullSlurmTotal} 核）`
+          : `-p ${pid} 含全池 ${allPartRows.length} 台节点`;
+      } else if (sharedWithParts.length > 0) {
+        overlapNote = `同时纳入 -p ${sharedWithParts.join("/")}`;
+      }
+
       const specSummary = [
-        `${onlineRows.length}/${rows.length} 台在线`,
+        extraRows.length > 0 ? `${onlineRows.length}/${rows.length} 台本组在线` : `${onlineRows.length}/${rows.length} 台在线`,
         coreRangeSpec ? `单机 ${coreRangeSpec}` : "",
         memSpec,
+        overlapNote,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -1562,7 +1645,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
           "div",
           "compute-mono-sub",
           hasSlurm
-            ? `已分配 ${slurmAlloc} 核 (${slurmAllocPct}%) · 物理空闲 ~${physFreeCores} 核`
+            ? `${extraRows.length > 0 ? `本组 ${rows.length} 台` : ""}已分配 ${slurmAlloc} 核 (${slurmAllocPct}%) · 物理空闲 ~${physFreeCores} 核`
             : `总计 ${totalCores} 物理核心`,
         ),
       );
@@ -1581,32 +1664,46 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
       m2Bar.appendChild(m2Fill);
       m2.appendChild(m2Bar);
       m2.appendChild(
-        el("div", "compute-mono-sub", `已用 ${usedMemGib.toFixed(0)} GiB (${memUsedPct}%)`),
+        el(
+          "div",
+          "compute-mono-sub",
+          `${extraRows.length > 0 ? `本组 ${rows.length} 台` : ""}已用 ${usedMemGib.toFixed(0)} GiB (${memUsedPct}%)`,
+        ),
       );
       metricsBox.appendChild(m2);
 
       pCard.appendChild(metricsBox);
 
-      // Zone 3: Always-present Active Users Strip
+      // Zone 3: Always-present Active Users Strip (scoped strictly to this node group)
       const occStrip = el("div", "compute-occupant-strip");
-      const partUsersMap = new Map();
+      const partHostKeys = new Set();
       for (const r of rows) {
-        for (const u of r.cpuHeavyUsers) {
-          const uk = u.userId || u.user;
-          if (!partUsersMap.has(uk)) partUsersMap.set(uk, u);
+        const nh = r.host || {};
+        for (const k of [nh.nodeId, nh.id, nh.hostName, nh.collectorHost]) {
+          if (k) partHostKeys.add(k);
         }
       }
-      if (partUsersMap.size > 0) {
+      const scopedUsers = [];
+      for (const u of stats.users || []) {
+        const usage = getUserScopeUsage(u, partHostKeys);
+        if (!usage.matched || (usage.cpuCores < 1 && usage.memGib < 8)) continue;
+        scopedUsers.push({ user: u, cpuCores: usage.cpuCores, memGib: usage.memGib, scoped: usage.scoped });
+      }
+      scopedUsers.sort((a, b) => b.cpuCores - a.cpuCores || b.memGib - a.memGib);
+
+      if (scopedUsers.length > 0) {
         const uChips = el("div", "compute-chip-wrap");
-        for (const u of [...partUsersMap.values()].slice(0, 5)) {
-          const uparts = getUserDisplayParts(u);
-          uChips.appendChild(
-            el(
-              "span",
-              "badge badge-neutral",
-              `${uparts.pairedLabel} · ${(u.cpuCoresUsed || 0).toFixed(0)}核 / ${(u.memUsedGib || 0).toFixed(0)}G`,
-            ),
+        for (const item of scopedUsers.slice(0, 5)) {
+          const uparts = getUserDisplayParts(item.user);
+          const chip = el(
+            "span",
+            "badge badge-neutral",
+            `${uparts.pairedLabel} · ${formatScopedCores(item.cpuCores)}核 / ${Math.round(item.memGib)}G`,
           );
+          chip.title = item.scoped
+            ? "仅统计本组节点上的实时核数与内存（非全集群总计）"
+            : "当前快照缺少单节点明细，暂展示全集群合计";
+          uChips.appendChild(chip);
         }
         occStrip.appendChild(uChips);
       } else {
@@ -1635,7 +1732,9 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
         el(
           "summary",
           "compute-host-details-sum",
-          `展开 ${rows.length} 台节点队列分配、物理负载与本地存储明细`,
+          extraRows.length > 0
+            ? `展开 ${rows.length} 台本组节点队列分配、物理负载与本地存储明细`
+            : `展开 ${rows.length} 台节点队列分配、物理负载与本地存储明细`,
         ),
       );
 

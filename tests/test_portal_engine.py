@@ -1644,6 +1644,7 @@ class PortalEngineTests(unittest.TestCase):
                     "storageUsedGib": 2048.0,
                     "procCount": 2,
                     "activeHosts": ["gpu-node-01"],
+                    "hostUsage": {"gpu-node-01": {"cpuCores": 12.0, "memGib": 24.0}},
                     "topCommand": "python3",
                     "storageQuota": {"quotaGib": 5120.0, "usedGib": 2048.0, "usedPct": 40.0},
                     "storageBreakdown": [{"label": "ICFS #1 AI区 (698.5 TiB)", "usedGib": 2048.0}],
@@ -1775,6 +1776,7 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertNotIn("storageBreakdown", u0)
                     self.assertNotIn("storageQuota", u0)
                     self.assertEqual(u0["storageUsedGib"], 2048.0)
+                    self.assertEqual(u0["hostUsage"], {"gpu-node-01": {"cpuCores": 12.0, "memGib": 24.0}})
                     self.assertEqual(cs_payload["snapshot"]["pveHosts"][0]["ip"], "已隐藏")
 
                     conn.request(
