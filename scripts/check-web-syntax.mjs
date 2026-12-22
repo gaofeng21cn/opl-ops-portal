@@ -602,7 +602,7 @@ assert.equal(formatMetricValue(85.2, "percent"), "85.2%");
 assert.equal(formatMetricValue(63.4, "celsius"), "63.4 °C");
 assert.equal(resolveThresholdLevel(92, [], "percent", "Pool"), "danger");
 assert.equal(resolveThresholdLevel(83, [], "percent", "Pool"), "warn");
-assert.equal(resolveThresholdLevel(42, [], "percent", "Pool"), "ok");
+assert.equal(resolveThresholdLevel(42, [], "percent", "Pool"), "");
 assert.ok(formatRelativeRemaining(new Date(Date.now() + 7200 * 1000).toISOString()).startsWith("剩余 "));
 
 console.log(

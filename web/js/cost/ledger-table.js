@@ -1,4 +1,4 @@
-import { downloadLedgerCsv } from "./export-csv.js?v=20261223v3";
+import { downloadLedgerCsv } from "./export-csv.js?v=20261223v4";
 import {
   compactVolumeLabel,
   el,
@@ -17,7 +17,7 @@ import {
   renderDeltaBadge,
   SORT_COL_LABELS,
   zhCollator,
-} from "./format.js?v=20261223v3";
+} from "./format.js?v=20261223v4";
 
 export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, hasCost, hasTokenCost, colCount) {
   const trDet = el("tr", "cost-detail-row");
