@@ -3,7 +3,8 @@ import { useMemo, useRef, useState } from 'react';
 import { RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { CpuNode3D, FilterMode, ThemeMode } from '../types';
+import type { CpuBladeGroupSummary3D, CpuNode3D, FilterMode, ThemeMode } from '../types';
+import { fmtCompactGib } from '../data/adapter';
 import { GLB_PATHS, cloneSceneWithShadows } from './glbRegistry';
 
 interface CpuNodeUnitProps {
@@ -35,7 +36,7 @@ function BigMemTowerUnit({
   const [hovered, setHovered] = useState(false);
 
   const { scene, fanL, fanR } = useMemo(() => {
-    const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: isDimmed ? 0.35 : 1 });
+    const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: isDimmed ? 0.32 : 1 });
     let fl: THREE.Object3D | null = null;
     let fr: THREE.Object3D | null = null;
     cloned.traverse((o) => {
@@ -62,6 +63,7 @@ function BigMemTowerUnit({
 
   // Right 16-cell (4x4) 3D CPU Core Matrix lit proportionally to coreRatio
   const litCells = Math.round(node.coreRatio * 16);
+  const ownerAccent = node.leadColorHex || (theme === 'dark' ? '#38bdf8' : '#0284c7');
 
   return (
     <group
@@ -82,7 +84,7 @@ function BigMemTowerUnit({
     >
       <primitive object={scene} />
 
-      {/* Sapphire RAM Glass Tube & Glowing Liquid Level */}
+      {/* Sapphire RAM Glass Tube & Glowing Owner-Tinted / Amber High-Mem Liquid Level */}
       <mesh position={[-0.26, 0.80, 0.39]}>
         <boxGeometry args={[0.20, 1.12, 0.035]} />
         <meshPhysicalMaterial
@@ -96,11 +98,11 @@ function BigMemTowerUnit({
       <mesh position={[-0.26, ramY, 0.392]}>
         <boxGeometry args={[0.165, ramH, 0.032]} />
         <meshStandardMaterial
-          color={node.memRatio >= 0.88 ? '#f59e0b' : '#38bdf8'}
-          emissive={node.memRatio >= 0.88 ? '#d97706' : '#0284c7'}
-          emissiveIntensity={isDimmed ? 0.2 : theme === 'dark' ? 1.3 : 0.95}
+          color={node.memRatio >= 0.88 ? '#f59e0b' : ownerAccent}
+          emissive={node.memRatio >= 0.88 ? '#d97706' : ownerAccent}
+          emissiveIntensity={isDimmed ? 0.2 : theme === 'dark' ? 1.25 : 0.9}
           transparent={isDimmed}
-          opacity={isDimmed ? 0.35 : 0.95}
+          opacity={isDimmed ? 0.32 : 0.95}
         />
       </mesh>
 
@@ -111,7 +113,7 @@ function BigMemTowerUnit({
         const cx = 0.07 + col * 0.092;
         const cy = 0.38 + row * 0.26;
         const isLit = idx < litCells;
-        const cellColor = isLit ? (theme === 'dark' ? '#38bdf8' : '#0284c7') : '#10b981';
+        const cellColor = isLit ? ownerAccent : '#10b981';
         return (
           <mesh key={idx} position={[cx, cy, 0.395]}>
             <boxGeometry args={[0.068, 0.20, isLit ? 0.042 : 0.022]} />
@@ -126,17 +128,22 @@ function BigMemTowerUnit({
         );
       })}
 
-      {/* Selection / Hover Floor Accent */}
-      {(isSelected || hovered) && (
-        <mesh position={[0, 0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.62, 0.72, 28]} />
-          <meshBasicMaterial color={isSelected ? '#facc15' : '#38bdf8'} side={THREE.DoubleSide} />
+      {/* Lead Owner Halo Ring at Base of BigMem Tower */}
+      {node.leadColorHex && !isDimmed && (
+        <mesh position={[0, 0.014, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.58, isSelected || hovered ? 0.72 : 0.66, 28]} />
+          <meshBasicMaterial
+            color={isSelected ? '#facc15' : node.leadColorHex}
+            transparent
+            opacity={isSelected || hovered ? 0.96 : 0.72}
+            side={THREE.DoubleSide}
+          />
         </mesh>
       )}
 
-      {/* BigMem Staggered Plaque */}
+      {/* BigMem Staggered Plaque with Both Core & RAM Quantitative Readout */}
       <SceneHtml
-        position={[0, index % 2 === 0 ? 1.70 : 2.12, 0.12]}
+        position={[0, index % 2 === 0 ? 1.72 : 2.12, 0.12]}
         center
         distanceFactor={16}
         zIndexRange={[14, 0]}
@@ -149,9 +156,14 @@ function BigMemTowerUnit({
             onSelectCpuNode(node);
           }}
         >
-          <span className="c3d-plaque-dot" style={{ background: node.freeCores >= 32 ? '#10b981' : '#38bdf8' }} />
-          <span className="c3d-plaque-id">{node.nodeId}</span>
-          <span className="c3d-plaque-spec">空{node.freeCores}核</span>
+          <span
+            className="c3d-plaque-dot"
+            style={{ background: node.leadColorHex || (node.freeCores >= 32 ? '#10b981' : '#38bdf8') }}
+          />
+          <span className="c3d-plaque-id">{node.shortId}</span>
+          <span className="c3d-plaque-spec">
+            {node.allocCores}/{node.totalCores}核 · {fmtCompactGib(node.memUsedGib)}
+          </span>
         </button>
       </SceneHtml>
     </group>
@@ -176,7 +188,7 @@ function CpuBladeRackUnit({
   const [hovered, setHovered] = useState(false);
 
   const { scene, fanNode } = useMemo(() => {
-    const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: isDimmed ? 0.35 : 1 });
+    const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: isDimmed ? 0.32 : 1 });
     let fn: THREE.Object3D | null = null;
     cloned.traverse((o) => {
       if (o.name === 'RackFan') fn = o;
@@ -191,6 +203,7 @@ function CpuBladeRackUnit({
   });
 
   const busyBlades = Math.round(node.coreRatio * 8);
+  const activeBarColor = node.leadColorHex || '#38bdf8';
 
   return (
     <group
@@ -211,18 +224,32 @@ function CpuBladeRackUnit({
     >
       <primitive object={scene} />
 
-      {/* 8 Front Blade Load LED Strips (Sky-Cobalt allocated vs Emerald idle available) */}
+      {/* Top Owner Crown Bar on Rack Chassis */}
+      {node.leadColorHex && (
+        <mesh position={[0, 1.32, 0.35]}>
+          <boxGeometry args={[0.72, 0.045, 0.04]} />
+          <meshStandardMaterial
+            color={node.leadColorHex}
+            emissive={node.leadColorHex}
+            emissiveIntensity={isDimmed ? 0.15 : 1.05}
+            transparent={isDimmed}
+            opacity={isDimmed ? 0.3 : 0.96}
+          />
+        </mesh>
+      )}
+
+      {/* 8 Front Blade Load LED Strips (Owner Signature Color allocated vs Emerald idle available) */}
       {Array.from({ length: 8 }, (_, bi) => {
         const by = 0.20 + bi * 0.135;
         const isAllocated = bi < busyBlades;
-        const barColor = !node.ok ? '#ef4444' : isAllocated ? '#38bdf8' : '#10b981';
+        const barColor = !node.ok ? '#ef4444' : isAllocated ? activeBarColor : '#10b981';
         return (
           <mesh key={bi} position={[0.05, by, 0.372]}>
-            <boxGeometry args={[0.46, 0.032, 0.018]} />
+            <boxGeometry args={[0.46, 0.034, 0.020]} />
             <meshStandardMaterial
               color={barColor}
               emissive={barColor}
-              emissiveIntensity={isDimmed ? 0.14 : isAllocated ? (theme === 'dark' ? 1.2 : 0.85) : 0.55}
+              emissiveIntensity={isDimmed ? 0.14 : isAllocated ? (theme === 'dark' ? 1.18 : 0.85) : 0.55}
               transparent={isDimmed}
               opacity={isDimmed ? 0.3 : 0.95}
             />
@@ -233,16 +260,20 @@ function CpuBladeRackUnit({
       {(isSelected || hovered) && (
         <mesh position={[0, 0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.50, 0.58, 24]} />
-          <meshBasicMaterial color={isSelected ? '#facc15' : '#38bdf8'} side={THREE.DoubleSide} />
+          <meshBasicMaterial color={isSelected ? '#facc15' : activeBarColor} side={THREE.DoubleSide} />
         </mesh>
       )}
 
       {(hovered || isSelected) && (
-        <SceneHtml position={[0, 1.50, 0]} center distanceFactor={15} zIndexRange={[25, 0]} style={{ pointerEvents: 'none' }}>
+        <SceneHtml position={[0, 1.54, 0]} center distanceFactor={15} zIndexRange={[25, 0]} style={{ pointerEvents: 'none' }}>
           <div className="c3d-pod-tooltip">
-            <strong>{node.nodeId}</strong>
+            <strong>
+              {node.nodeId}
+              {node.topUsers[0] ? ` · 主用: ${node.topUsers[0].displayName}` : ''}
+            </strong>
             <span>
-              空闲 {node.freeCores}/{node.totalCores} 核 · 内存余 {Math.round(node.memTotalGib - node.memUsedGib)}G
+              已用 {node.allocCores}/{node.totalCores} 核 (空{node.freeCores}核) · 内存 {Math.round(node.memUsedGib)}/
+              {Math.round(node.memTotalGib)}G
             </span>
           </div>
         </SceneHtml>
@@ -288,6 +319,57 @@ export function CpuNodeUnit({
       isDimmed={isDimmed}
       onSelectCpuNode={onSelectCpuNode}
     />
+  );
+}
+
+export function CpuBladeGroupPlaque({
+  group,
+  filterMode,
+  focusedUserKey,
+  onSelectUser,
+}: {
+  group: CpuBladeGroupSummary3D;
+  filterMode: FilterMode;
+  focusedUserKey: string | null;
+  onSelectUser: (userKey: string) => void;
+}) {
+  const isDimmed =
+    filterMode === 'hold' ||
+    (focusedUserKey !== null && !group.topOwners.some((o) => o.userKey === focusedUserKey));
+
+  return (
+    <SceneHtml
+      position={group.position}
+      center
+      distanceFactor={16}
+      zIndexRange={[14, 0]}
+    >
+      <div className={`c3d-node-plaque is-compact ${isDimmed ? 'is-dimmed' : ''}`}>
+        <span
+          className="c3d-plaque-dot"
+          style={{ background: group.freeCores >= 64 ? '#10b981' : '#38bdf8' }}
+        />
+        <span className="c3d-plaque-id">{group.label}</span>
+        <span className="c3d-plaque-spec">
+          已用 {group.allocCores}/{group.totalCores}核 · {fmtCompactGib(group.usedMemGib)}
+        </span>
+        {group.topOwners.map((ow) => (
+          <button
+            key={ow.userKey}
+            type="button"
+            className="c3d-inline-owner-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectUser(ow.userKey);
+            }}
+            title={`点击查看 ${ow.displayName} 的跨节点资源星座`}
+          >
+            <span className="c3d-owner-dot" style={{ background: ow.colorHex }} />
+            <span>{ow.displayName}</span>
+          </button>
+        ))}
+      </div>
+    </SceneHtml>
   );
 }
 

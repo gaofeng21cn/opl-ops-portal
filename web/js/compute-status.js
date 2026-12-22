@@ -1,24 +1,24 @@
-import { renderUnifiedAcceleratorStage } from "./compute/accel-stage.js?v=20261223v4";
-import { renderCpuPartitionsSection } from "./compute/cpu-partitions.js?v=20261223v4";
+import { renderUnifiedAcceleratorStage } from "./compute/accel-stage.js?v=20261223v5";
+import { renderCpuPartitionsSection } from "./compute/cpu-partitions.js?v=20261223v5";
 import {
   renderCollapsibleFoundationStrip,
   renderHeaderBar,
   renderPersonalSpotlight,
   renderTopMetricRail,
-} from "./compute/services-strip.js?v=20261223v4";
+} from "./compute/services-strip.js?v=20261223v5";
 import {
   analyzeCluster,
   computePayloadSig,
   dedupeVolumes,
   normalizeUserKey,
-} from "./compute/state.js?v=20261223v4";
-import { renderStorageGuidanceSection } from "./compute/storage-panel.js?v=20261223v4";
-import { el } from "./cost/format.js?v=20261223v4";
-import { formatDurationSince } from "./format.js?v=20261223v4";
-import { effectiveTheme, onThemeChange } from "./theme.js?v=20261223v4";
+} from "./compute/state.js?v=20261223v5";
+import { renderStorageGuidanceSection } from "./compute/storage-panel.js?v=20261223v5";
+import { el } from "./cost/format.js?v=20261223v5";
+import { formatDurationSince } from "./format.js?v=20261223v5";
+import { effectiveTheme, onThemeChange } from "./theme.js?v=20261223v5";
 
 const COMPUTE_VIEW_STORAGE_KEY = "opl_compute_view_mode";
-const COMPUTE_3D_ENTRY_SRC = "web/compute-3d/index.html?v=20261223v4";
+const COMPUTE_3D_ENTRY_SRC = "web/compute-3d/index.html?v=20261223v5";
 
 function resolveInitialComputeViewMode() {
   try {

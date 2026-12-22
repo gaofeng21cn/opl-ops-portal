@@ -155,6 +155,17 @@ export interface QuickLaunchResolvedLink {
   external: boolean;
 }
 
+export interface PlatformOwnerShare {
+  userId: string;
+  userKey: string;
+  displayName: string;
+  colorHex: string;
+  cards: number;
+  lowUtilCards: number;
+  vramGib: number;
+  avgUtilPct: number;
+}
+
 export interface PodSlot3D {
   id: string;
   nodeId: string;
@@ -162,6 +173,7 @@ export interface PodSlot3D {
   prefixLabel: string;
   modelShort: string;
   state: GpuSlotState;
+  isLowUtil: boolean;
   utilPct: number;
   vramUsedGib: number;
   vramTotalGib: number;
@@ -169,7 +181,9 @@ export interface PodSlot3D {
   tempC: number | null;
   powerW: number | null;
   ownerId: string;
+  ownerKey: string;
   ownerName: string;
+  ownerColorHex: string;
   serviceLabel: string;
   localOffset: [number, number, number];
   worldPos: [number, number, number];
@@ -187,6 +201,9 @@ export interface ResearcherAvatar3D {
   slotId?: string;
   worldPos: [number, number, number];
   rotationY: number;
+  badgeLiftY: number;
+  metricBadge: string;
+  lowUtilHint?: string;
   summaryTag: string;
 }
 
@@ -203,9 +220,12 @@ export interface AccelPlatform3D {
   deckSize: [number, number];
   freeCards: number;
   holdCards: number;
+  lowUtilCards: number;
   activeCards: number;
   serviceCards: number;
+  reservedCards: number;
   totalCards: number;
+  usedVramGib: number;
   freeVramGib: number;
   totalVramGib: number;
   avgUtilPct: number;
@@ -215,12 +235,14 @@ export interface AccelPlatform3D {
   memTotalGib: number;
   canLocateInfra: boolean;
   quickLaunches: QuickLaunchResolvedLink[];
+  ownerShares: PlatformOwnerShare[];
   pods: PodSlot3D[];
 }
 
 export interface CpuNode3D {
   nodeId: string;
   title: string;
+  shortId: string;
   archetype: 'bigmem' | 'blade';
   partitionId: string;
   ok: boolean;
@@ -234,9 +256,36 @@ export interface CpuNode3D {
   memUsedGib: number;
   memTotalGib: number;
   memRatio: number;
+  leadColorHex: string | null;
   canLocateInfra: boolean;
   quickLaunches: QuickLaunchResolvedLink[];
-  topUsers: Array<{ userId: string; userKey: string; displayName: string; cpuCores: number; memGib: number; colorHex: string }>;
+  topUsers: Array<{
+    userId: string;
+    userKey: string;
+    displayName: string;
+    cpuCores: number;
+    memGib: number;
+    colorHex: string;
+  }>;
+}
+
+export interface CpuBladeGroupSummary3D {
+  id: string;
+  label: string;
+  position: [number, number, number];
+  nodeCount: number;
+  allocCores: number;
+  totalCores: number;
+  freeCores: number;
+  usedMemGib: number;
+  totalMemGib: number;
+  topOwners: Array<{
+    userKey: string;
+    displayName: string;
+    colorHex: string;
+    cores: number;
+    memGib: number;
+  }>;
 }
 
 export interface StorageUnit3D {
@@ -264,10 +313,13 @@ export interface UserConstellationProfile {
   isViewer: boolean;
   activeCards: number;
   holdCards: number;
+  lowUtilCards: number;
   totalVramGib: number;
   cpuCores: number;
   memGib: number;
   storageGib: number;
+  hostCount: number;
+  gpuNodesSummary: string;
   anchorPos: [number, number, number];
   targets: Array<{
     kind: 'gpu_active' | 'gpu_hold' | 'cpu' | 'storage';
@@ -284,6 +336,7 @@ export interface CommonsSceneGraph {
   summary: {
     dispatchCardsFree: number;
     dispatchCardsHold: number;
+    dispatchCardsLowUtil: number;
     dispatchCardsTotal: number;
     serviceCardsTotal: number;
     allCardsTotal: number;
@@ -297,6 +350,7 @@ export interface CommonsSceneGraph {
   accelPlatforms: AccelPlatform3D[];
   llmReactors: AccelPlatform3D[];
   cpuNodes: CpuNode3D[];
+  cpuBladeGroups: CpuBladeGroupSummary3D[];
   storageUnits: StorageUnit3D[];
   avatars: ResearcherAvatar3D[];
   users: UserConstellationProfile[];

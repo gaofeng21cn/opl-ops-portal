@@ -1,7 +1,7 @@
-import { createCostLedgerRenderer, el } from "./cost-ledger.js?v=20261223v4";
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261223v4";
-import { renderIconSvg } from "./icons.js?v=20261223v4";
-import { onThemeChange, toggleTheme } from "./theme.js?v=20261223v4";
+import { createCostLedgerRenderer, el } from "./cost-ledger.js?v=20261223v5";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261223v5";
+import { renderIconSvg } from "./icons.js?v=20261223v5";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261223v5";
 
 const rootEl = document.getElementById("view-cost");
 const footerEl = document.getElementById("cost-footer");

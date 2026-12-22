@@ -1,6 +1,6 @@
 import { Cpu, Database, ExternalLink, HardDrive, Layers, MapPin, Sparkles, X, Zap } from 'lucide-react';
 import type { AccelPlatform3D, CpuNode3D, PodSlot3D, StorageUnit3D } from '../types';
-import { normalizeUserKey } from '../data/adapter';
+import { fmtCompactGib, normalizeUserKey } from '../data/adapter';
 
 export type InspectorSelection =
   | { kind: 'pod'; platform: AccelPlatform3D; pod: PodSlot3D }
@@ -17,12 +17,13 @@ interface InspectorDrawerProps {
   onSelectPodInPlatform: (platform: AccelPlatform3D, pod: PodSlot3D) => void;
 }
 
-function stateBadgeLabel(state: PodSlot3D['state']): { text: string; cls: string } {
-  if (state === 'free') return { text: '空闲可直连', cls: 'is-free' };
-  if (state === 'hold') return { text: '低负载占卡 (≤5%)', cls: 'is-hold' };
-  if (state === 'active') return { text: '高算力运行中', cls: 'is-busy' };
-  if (state === 'service') return { text: '公共推理常驻', cls: 'is-service' };
-  if (state === 'reserved') return { text: '调度预留', cls: 'is-muted' };
+function stateBadgeLabel(pod: PodSlot3D): { text: string; cls: string } {
+  if (pod.state === 'free') return { text: '空闲可直连', cls: 'is-free' };
+  if (pod.state === 'hold') return { text: '交互占卡打盹 (≤5%)', cls: 'is-hold' };
+  if (pod.isLowUtil) return { text: '作业低算力空转 (≤5%)', cls: 'is-hold' };
+  if (pod.state === 'active') return { text: '高算力运行中', cls: 'is-busy' };
+  if (pod.state === 'service') return { text: '公共推理常驻', cls: 'is-service' };
+  if (pod.state === 'reserved') return { text: '调度预留', cls: 'is-muted' };
   return { text: '离线维护', cls: 'is-bad' };
 }
 
@@ -37,8 +38,8 @@ export function InspectorDrawer({
 
   if (selection.kind === 'pod') {
     const { platform, pod } = selection;
-    const badge = stateBadgeLabel(pod.state);
-    const ownerKey = normalizeUserKey(pod.ownerId);
+    const badge = stateBadgeLabel(pod);
+    const ownerKey = pod.ownerKey || normalizeUserKey(pod.ownerId);
 
     return (
       <aside className="c3d-inspector" aria-label="加速卡槽详情面板">
@@ -73,7 +74,10 @@ export function InspectorDrawer({
             <div className="c3d-bar">
               <div
                 className={`c3d-bar-fill ${badge.cls}`}
-                style={{ width: `${Math.max(3, Math.round(pod.vramRatio * 100))}%` }}
+                style={{
+                  width: `${Math.max(3, Math.round(pod.vramRatio * 100))}%`,
+                  background: pod.ownerKey && !pod.isLowUtil ? pod.ownerColorHex : undefined,
+                }}
               />
             </div>
           </div>
@@ -86,7 +90,10 @@ export function InspectorDrawer({
             <div className="c3d-bar">
               <div
                 className={`c3d-bar-fill ${badge.cls}`}
-                style={{ width: `${Math.max(2, Math.round(pod.utilPct))}%` }}
+                style={{
+                  width: `${Math.max(2, Math.round(pod.utilPct))}%`,
+                  background: pod.ownerKey && !pod.isLowUtil ? pod.ownerColorHex : undefined,
+                }}
               />
             </div>
           </div>
@@ -95,7 +102,16 @@ export function InspectorDrawer({
         <div className="c3d-kv-grid">
           <div className="c3d-kv">
             <span>当前占用者</span>
-            <strong>{pod.ownerName || pod.serviceLabel || (pod.state === 'free' ? '未占用 (可申请)' : '--')}</strong>
+            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {pod.ownerKey && (
+                <span className="c3d-user-swatch" style={{ background: pod.ownerColorHex }} />
+              )}
+              <span>
+                {pod.ownerName ||
+                  (pod.state === 'service' ? platform.serviceSummary : '') ||
+                  (pod.state === 'free' ? '未占用 (可申请)' : '--')}
+              </span>
+            </strong>
           </div>
           {(pod.tempC !== null || pod.powerW !== null) && (
             <div className="c3d-kv">
@@ -107,9 +123,9 @@ export function InspectorDrawer({
           )}
         </div>
 
-        {pod.state === 'hold' && (
+        {pod.isLowUtil && (
           <div className="c3d-hold-callout">
-            此卡槽显存已被交互会话驻留，但计算核心利用率 ≤ 5%（沙盘中显示为<strong>打盹小人 zZ</strong>）。若调试已结束，释放会话即可让出显存舱位。
+            此卡槽显存已被驻留（{pod.vramUsedGib.toFixed(1)} GiB），但计算核心利用率 ≤ 5%（沙盘顶部显示<strong>琥珀警示环</strong>）。若任务等待或调试已结束，释放会话即可让出显存舱位。
           </div>
         )}
 
@@ -121,7 +137,7 @@ export function InspectorDrawer({
               onClick={() => onFocusUser(ownerKey)}
             >
               <Sparkles size={13} />
-              <span>查看 {pod.ownerName || pod.ownerId} 的跨节点资源星座</span>
+              <span>点亮 {pod.ownerName || pod.ownerId} 的跨节点资源星座</span>
             </button>
           )}
 
@@ -173,21 +189,22 @@ export function InspectorDrawer({
         <div className="c3d-insp-badges">
           <span className="c3d-pill is-mono">{platform.specSummary}</span>
           {platform.isInferenceService ? (
-            <span className="c3d-pill is-service">常驻服务: {platform.serviceSummary}</span>
+            <span className="c3d-pill is-service">{platform.serviceSummary}</span>
           ) : platform.freeCards > 0 ? (
             <span className="c3d-pill is-free">空闲 {platform.freeCards}/{platform.totalCards} 卡</span>
-          ) : platform.holdCards > 0 ? (
-            <span className="c3d-pill is-hold">低负载占卡 {platform.holdCards} 卡</span>
+          ) : platform.lowUtilCards > 0 ? (
+            <span className="c3d-pill is-hold">低算力占卡 {platform.lowUtilCards} 卡</span>
           ) : (
-            <span className="c3d-pill is-busy">满载运行</span>
+            <span className="c3d-pill is-busy">满载运行 ({platform.totalCards} 卡)</span>
           )}
         </div>
 
         <div className="c3d-kv-grid">
           <div className="c3d-kv">
-            <span>空闲显存池</span>
+            <span>显存已用 / 总量</span>
             <strong>
-              {platform.freeVramGib.toFixed(0)} / {platform.totalVramGib.toFixed(0)} GiB
+              {platform.usedVramGib.toFixed(0)} / {platform.totalVramGib.toFixed(0)} GiB (余{' '}
+              {platform.freeVramGib.toFixed(0)}G)
             </strong>
           </div>
           <div className="c3d-kv">
@@ -197,29 +214,61 @@ export function InspectorDrawer({
           <div className="c3d-kv">
             <span>节点 CPU / 内存</span>
             <strong>
-              空闲 {platform.freeCores}/{platform.cpuCores} 核 · {Math.round(platform.memTotalGib)}G
+              空闲 {platform.freeCores}/{platform.cpuCores} 核 · 已用 {Math.round(platform.memUsedGib)}/
+              {Math.round(platform.memTotalGib)}G
             </strong>
           </div>
         </div>
 
-        {!platform.isInferenceService && (
-          <div className="c3d-mini-slots">
-            {platform.pods.map((pod) => {
-              const b = stateBadgeLabel(pod.state);
-              return (
-                <button
-                  key={pod.id}
-                  type="button"
-                  className={`c3d-mini-slot ${b.cls}`}
-                  onClick={() => onSelectPodInPlatform(platform, pod)}
-                >
-                  <span>#{pod.index}</span>
-                  <span>{pod.state === 'free' ? '空闲' : `${pod.utilPct.toFixed(0)}%`}</span>
-                </button>
-              );
-            })}
+        {/* Per-Owner Quantitative Breakdown inside Platform Drawer */}
+        {!platform.isInferenceService && platform.ownerShares.length > 0 && (
+          <div className="c3d-user-chip-list">
+            {platform.ownerShares.map((sh) => (
+              <button
+                key={sh.userKey}
+                type="button"
+                className="c3d-mini-user-btn"
+                onClick={() => onFocusUser(sh.userKey)}
+              >
+                <span className="c3d-user-swatch" style={{ background: sh.colorHex }} />
+                <strong>{sh.displayName}</strong>
+                <span className="c3d-muted">
+                  {sh.cards}卡 · {fmtCompactGib(sh.vramGib)} · 算力{sh.avgUtilPct}%
+                  {sh.lowUtilCards > 0 ? ` (${sh.lowUtilCards}空转)` : ''}
+                </span>
+              </button>
+            ))}
           </div>
         )}
+
+        <div className="c3d-mini-slots">
+          {platform.pods.map((pod) => {
+            const b = stateBadgeLabel(pod);
+            return (
+              <button
+                key={pod.id}
+                type="button"
+                className={`c3d-mini-slot ${b.cls}`}
+                style={
+                  pod.ownerKey && !pod.isLowUtil
+                    ? { borderColor: pod.ownerColorHex }
+                    : undefined
+                }
+                onClick={() => onSelectPodInPlatform(platform, pod)}
+                title={pod.ownerName ? `${pod.prefixLabel} · ${pod.ownerName}` : pod.prefixLabel}
+              >
+                <span>
+                  #{pod.index} {pod.ownerName ? pod.ownerName.slice(0, 2) : ''}
+                </span>
+                <span>
+                  {pod.state === 'free'
+                    ? '空'
+                    : `${Math.round(pod.vramUsedGib)}G/${pod.utilPct.toFixed(0)}%`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
         <div className="c3d-insp-actions">
           {platform.quickLaunches.map((ql) => (
@@ -268,7 +317,7 @@ export function InspectorDrawer({
 
         <div className="c3d-insp-badges">
           <span className={`c3d-pill ${node.freeCores >= 16 ? 'is-free' : 'is-busy'}`}>
-            空闲 {node.freeCores} / {node.totalCores} 核
+            已分配 {node.allocCores}/{node.totalCores} 核 (空 {node.freeCores} 核)
           </span>
           {node.partitionId && <span className="c3d-pill is-mono">分区: {node.partitionId}</span>}
         </div>
@@ -313,7 +362,7 @@ export function InspectorDrawer({
                 onClick={() => onFocusUser(u.userKey)}
               >
                 <span className="c3d-user-swatch" style={{ background: u.colorHex }} />
-                <span>{u.displayName}</span>
+                <strong>{u.displayName}</strong>
                 <span className="c3d-muted">{Math.round(u.cpuCores)}核 · {Math.round(u.memGib)}G</span>
               </button>
             ))}

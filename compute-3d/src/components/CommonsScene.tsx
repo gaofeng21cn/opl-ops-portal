@@ -15,7 +15,7 @@ import type {
   UserConstellationProfile,
 } from '../types';
 import { AccelPlatformDeck, LlmReactorDomeUnit } from './AccelBayStage';
-import { CpuNodeUnit, SlurmWaitingLounge } from './CpuWingStage';
+import { CpuBladeGroupPlaque, CpuNodeUnit, SlurmWaitingLounge } from './CpuWingStage';
 import { ResearcherAvatar } from './ResearcherAvatar';
 import { StorageVaultWall, XunxunCorridorPatrol } from './StorageVaultWall';
 import { UserConstellationArcs } from './UserConstellationArcs';
@@ -108,6 +108,7 @@ interface CommonsSceneProps {
   onSelectCpuNode: (n: CpuNode3D) => void;
   onSelectStorage: (u: StorageUnit3D) => void;
   onSelectUser: (userKey: string) => void;
+  onHoverUser?: (userKey: string | null) => void;
   onClearSelection: () => void;
 }
 
@@ -125,6 +126,7 @@ export function CommonsScene({
   onSelectCpuNode,
   onSelectStorage,
   onSelectUser,
+  onHoverUser,
   onClearSelection,
 }: CommonsSceneProps) {
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -189,7 +191,7 @@ export function CommonsScene({
       <OrbitControls
         ref={controlsRef}
         makeDefault
-        target={[0.2, 0.55, 0.4]}
+        target={[0.1, 0.5, 0.55]}
         enableDamping
         dampingFactor={0.08}
         minDistance={6.5}
@@ -206,10 +208,10 @@ export function CommonsScene({
         }}
       >
         <RoundedBox
-          args={[25.6, 0.36, 15.8]}
+          args={[26.2, 0.36, 16.4]}
           radius={0.10}
           smoothness={4}
-          position={[0.1, -0.18, -0.2]}
+          position={[0.1, -0.18, 0.0]}
           receiveShadow
         >
           <meshStandardMaterial
@@ -221,10 +223,10 @@ export function CommonsScene({
 
         {/* Outer Titanium / Obsidian Bezel Frame */}
         <RoundedBox
-          args={[26.0, 0.30, 16.2]}
+          args={[26.6, 0.30, 16.8]}
           radius={0.12}
           smoothness={4}
-          position={[0.1, -0.23, -0.2]}
+          position={[0.1, -0.23, 0.0]}
         >
           <meshStandardMaterial
             color={theme === 'dark' ? '#1e2534' : '#cbd5e1'}
@@ -236,12 +238,12 @@ export function CommonsScene({
         {/* Subtle Swiss Architectural Floor Grid */}
         <gridHelper
           args={[
-            24,
-            24,
+            25,
+            25,
             theme === 'dark' ? '#1e293b' : '#cbd5e1',
             theme === 'dark' ? '#161e2c' : '#e2e8f0',
           ]}
-          position={[0.1, 0.004, -0.2]}
+          position={[0.1, 0.004, 0.0]}
         />
       </group>
 
@@ -258,7 +260,7 @@ export function CommonsScene({
       {/* Central Optical Corridor Mascot: Xunxun Rabbit Bounding Patrol */}
       <XunxunCorridorPatrol activeFlow={activeFlowRatio} />
 
-      {/* Zone B: Left Wing Slurm CPU & BigMem Liquid-Cooled Monoliths + Waiting Lounge */}
+      {/* Zone B: Left Wing Slurm CPU & BigMem Liquid-Cooled Monoliths + Blade Row Summaries + Waiting Lounge */}
       {graph.cpuNodes.map((node, idx) => (
         <CpuNodeUnit
           key={node.nodeId}
@@ -269,6 +271,16 @@ export function CommonsScene({
           isSelected={selectedNodeId === node.nodeId}
           focusedUserKey={focusedUser?.userKey || null}
           onSelectCpuNode={onSelectCpuNode}
+        />
+      ))}
+
+      {graph.cpuBladeGroups.map((grp) => (
+        <CpuBladeGroupPlaque
+          key={grp.id}
+          group={grp}
+          filterMode={filterMode}
+          focusedUserKey={focusedUser?.userKey || null}
+          onSelectUser={onSelectUser}
         />
       ))}
 
@@ -292,6 +304,8 @@ export function CommonsScene({
           focusedUserKey={focusedUser?.userKey || null}
           onSelectPlatform={onSelectPlatform}
           onSelectPod={onSelectPod}
+          onSelectUser={onSelectUser}
+          onHoverUser={onHoverUser}
         />
       ))}
 
@@ -308,7 +322,7 @@ export function CommonsScene({
         />
       ))}
 
-      {/* Articulated Researchers (Active Tuning, Sleeping Hold zZ, and Queued) */}
+      {/* Articulated Researchers with Always-On Quantitative Work Badges */}
       {graph.avatars.map((av) => (
         <ResearcherAvatar
           key={av.id}
