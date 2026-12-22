@@ -1277,7 +1277,7 @@
 }
 
 /* ==========================================================================
- * Mode 3 & Top Card: Physical Disk Fleet Health, Work-Orders & Per-Bay Matrix
+ * Mode 3 & Top Card: Physical Disk Fleet — Swiss Hardware Chassis Telemetry
  * ========================================================================== */
 
 .infra-stat-pill.is-clickable {
@@ -1289,6 +1289,16 @@
 .infra-stat-pill.is-clickable:hover {
   border-color: var(--opl-accent);
   background: color-mix(in srgb, var(--opl-accent-soft) 45%, var(--opl-bg-surface));
+}
+
+.rack-tag-bw.is-rack-btn {
+  appearance: none;
+  cursor: pointer;
+  transition: border-color 110ms var(--opl-ease), color 110ms var(--opl-ease);
+}
+.rack-tag-bw.is-rack-btn:hover {
+  border-color: var(--opl-accent);
+  color: var(--opl-accent);
 }
 
 .disk-overview-banner {
@@ -1527,7 +1537,7 @@
   gap: 8px 12px;
 }
 .disk-matrix-head {
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 .disk-section-title-wrap {
   display: grid;
@@ -1538,16 +1548,136 @@
   font-size: 0.73rem;
   color: var(--opl-ink-muted);
 }
-.disk-filter-group {
+
+.disk-controls-stack {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--opl-border-subtle);
+  background: var(--opl-bg-app);
+}
+.disk-filter-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
 }
+.disk-filter-lbl {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--opl-ink-muted);
+  margin-inline-end: 3px;
+  white-space: nowrap;
+}
 .disk-filter-sep {
   color: var(--opl-border-strong);
-  padding-inline: 2px;
+  padding-inline: 3px;
   user-select: none;
+}
+
+/* Dual-Axis Legend Strip */
+.disk-visual-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding-block-start: 7px;
+  border-block-start: 1px dashed var(--opl-border-subtle);
+  font-size: 0.71rem;
+  color: var(--opl-ink-muted);
+}
+.disk-visual-legend__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 11px;
+}
+.disk-visual-legend__k {
+  font-weight: 650;
+  color: var(--opl-ink-secondary);
+}
+.disk-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4.5px;
+  white-space: nowrap;
+}
+.disk-legend-swatch {
+  inline-size: 11px;
+  block-size: 11px;
+  border-radius: 3px;
+  border: 1px solid var(--opl-border);
+  display: inline-block;
+}
+.disk-legend-swatch.is-bad {
+  background: var(--opl-danger-soft);
+  border-color: var(--opl-danger);
+}
+.disk-legend-swatch.is-warn {
+  background: var(--opl-warn-soft);
+  border-color: var(--opl-warn);
+}
+.disk-legend-swatch.is-watch {
+  background: color-mix(in srgb, var(--opl-accent-soft) 72%, var(--opl-bg-surface));
+  border-color: var(--opl-accent);
+}
+.disk-legend-swatch.is-ok {
+  background: color-mix(in srgb, var(--opl-ok-soft) 60%, var(--opl-bg-surface));
+  border-color: var(--opl-ok-border);
+}
+
+/* Hardware Tier Nameplates (Neutral Structural Tokens — Never Collide with Alarm Red/Amber) */
+.disk-tier-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--opl-font-mono);
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.15;
+  padding: 1.5px 5.5px;
+  border-radius: 4px;
+  border: 1px solid var(--opl-border-strong);
+  background: var(--opl-bg-surface);
+  color: var(--opl-ink-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.disk-tier-chip.tier-boss {
+  border-inline-start: 3px double var(--opl-ink-secondary);
+  background: var(--opl-bg-inset);
+  color: var(--opl-ink-primary);
+}
+.disk-tier-chip.tier-nvme {
+  border-color: color-mix(in srgb, var(--opl-accent) 52%, var(--opl-border));
+  background: color-mix(in srgb, var(--opl-accent-soft) 38%, var(--opl-bg-surface));
+  color: var(--opl-ink-primary);
+}
+.disk-tier-chip.tier-ssd {
+  border-color: var(--opl-border-strong);
+  background: var(--opl-bg-subtle);
+  color: var(--opl-ink-secondary);
+}
+.disk-tier-chip.tier-hdd {
+  border-block-start: 2px solid var(--opl-ink-muted);
+  background: var(--opl-bg-surface);
+  color: var(--opl-ink-secondary);
+}
+.disk-tier-chip.tier-hs {
+  border-style: dashed;
+  border-color: var(--opl-ok-border);
+  background: color-mix(in srgb, var(--opl-ok-soft) 40%, var(--opl-bg-surface));
+  color: var(--opl-ok-ink);
+}
+
+.insp-tier-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .disk-workorders-grid {
@@ -1627,33 +1757,163 @@
   overflow-wrap: anywhere;
 }
 
+/* Macro Domain & Homogeneous Cohort Architecture Blocks */
+.disk-domains-stack {
+  display: grid;
+  gap: 18px;
+  min-inline-size: 0;
+}
+.disk-domain-block {
+  display: grid;
+  gap: 11px;
+  padding: 12px 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--opl-border);
+  background: color-mix(in srgb, var(--opl-bg-subtle) 55%, var(--opl-bg-surface));
+  min-inline-size: 0;
+}
+.disk-domain-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--opl-border);
+}
+.disk-domain-head__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.disk-domain-marker {
+  inline-size: 4px;
+  block-size: 16px;
+  border-radius: 2px;
+  background: var(--opl-ink-secondary);
+  flex-shrink: 0;
+}
+.disk-domain-marker.is-storage {
+  background: var(--opl-ok);
+}
+.disk-domain-marker.is-compute {
+  background: var(--opl-accent);
+}
+.disk-domain-marker.is-control {
+  background: var(--opl-ink-secondary);
+}
+.disk-domain-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--opl-ink-primary);
+}
+.disk-domain-sub {
+  font-size: 0.72rem;
+  color: var(--opl-ink-muted);
+}
+
+.disk-cohorts-stack {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+}
+.disk-cohort-section {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.disk-cohort-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 2px 2px 0;
+}
+.disk-cohort-head__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 9px;
+  min-inline-size: 0;
+}
+.disk-cohort-title {
+  font-size: 0.82rem;
+  font-weight: 680;
+  color: var(--opl-ink-primary);
+}
+.disk-cohort-arch {
+  font-family: var(--opl-font-mono);
+  font-size: 0.69rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--opl-bg-surface);
+  border: 1px solid var(--opl-border-subtle);
+  color: var(--opl-ink-muted);
+}
+.disk-cohort-head__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Cohort-Matched Chassis Grids (Never Jumble 60-Bay ZFS with 2-Bay Blades) */
 .disk-nodes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-inline-size: 0;
 }
+@media (min-width: 960px) {
+  .disk-nodes-grid.is-cols-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .disk-nodes-grid.is-cols-triple {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .disk-nodes-grid.is-cols-quad {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1260px) {
+  .disk-nodes-grid.is-cols-triple {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .disk-nodes-grid.is-cols-quad {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .disk-node-card {
   border-radius: 10px;
   border: 1px solid var(--opl-border);
-  background: var(--opl-bg-app);
-  padding: 10px 12px;
+  background: var(--opl-bg-surface);
+  padding: 10px 12px 11px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
   display: grid;
   align-content: start;
   gap: 8px;
   min-inline-size: 0;
 }
-.disk-node-card.is-wide {
+.disk-node-card.is-wide-chassis {
   grid-column: 1 / -1;
 }
 .disk-node-card.worst-bad {
   border-color: var(--opl-danger-border);
+  border-inline-start: 3.5px solid var(--opl-danger);
 }
 .disk-node-card.worst-warn {
   border-color: var(--opl-warn-border);
+  border-inline-start: 3.5px solid var(--opl-warn);
 }
 .disk-node-card.is-node-selected {
-  border-color: var(--opl-accent);
+  outline: 2px solid var(--opl-accent);
+  outline-offset: -1px;
 }
 
 .disk-node-card__head {
@@ -1662,7 +1922,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 6px 10px;
-  padding-block-end: 6px;
+  padding-block-end: 7px;
   border-block-end: 1px solid var(--opl-border-subtle);
 }
 .disk-node-card__title-wrap {
@@ -1678,9 +1938,14 @@
 }
 .disk-node-card__name {
   font-family: var(--opl-font-mono);
-  font-size: 0.84rem;
-  font-weight: 680;
+  font-size: 0.85rem;
+  font-weight: 700;
   color: var(--opl-ink-primary);
+}
+.disk-node-card__model {
+  font-family: var(--opl-font-mono);
+  font-size: 0.68rem;
+  color: var(--opl-ink-muted);
 }
 .disk-node-card__sub {
   font-size: 0.71rem;
@@ -1695,28 +1960,102 @@
   gap: 4px;
 }
 
+/* Intra-Server Hardware Tier Sub-Lanes (BOSS M.2 -> NVMe -> SSD -> HDD Backplane) */
+.disk-lanes-stack {
+  display: grid;
+  gap: 7px;
+  min-inline-size: 0;
+}
+.disk-tier-lane {
+  padding: 6px 8px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--opl-border-subtle);
+  background: var(--opl-bg-app);
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+.disk-tier-lane.is-lane-boss {
+  background: color-mix(in srgb, var(--opl-bg-inset) 70%, var(--opl-bg-surface));
+  border-style: solid;
+}
+.disk-tier-lane.is-lane-nvme {
+  background: color-mix(in srgb, var(--opl-accent-soft) 18%, var(--opl-bg-app));
+  border-color: color-mix(in srgb, var(--opl-accent-border) 55%, var(--opl-border-subtle));
+}
+.disk-tier-lane.is-lane-ssd {
+  background: color-mix(in srgb, var(--opl-bg-subtle) 75%, var(--opl-bg-surface));
+}
+
+.disk-tier-lane__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+.disk-tier-lane__title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  min-inline-size: 0;
+}
+.disk-tier-lane__title {
+  font-size: 0.71rem;
+  font-weight: 660;
+  color: var(--opl-ink-secondary);
+}
+.disk-tier-lane__mounts {
+  font-family: var(--opl-font-mono);
+  font-size: 0.66rem;
+  color: var(--opl-ink-muted);
+}
+.disk-tier-lane__spec {
+  font-family: var(--opl-font-mono);
+  font-size: 0.67rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--opl-ink-muted);
+  white-space: nowrap;
+}
+
+/* Distinct Form-Factor Grids per Media Tier */
 .disk-bays-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
   gap: 4.5px;
   min-inline-size: 0;
 }
+.disk-bays-grid.is-grid-boss {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 6px;
+}
+.disk-bays-grid.is-grid-nvme,
+.disk-bays-grid.is-grid-ssd {
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 5px;
+}
+.disk-bays-grid.is-grid-hdd {
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+}
 .disk-bays-grid.is-dense {
-  grid-template-columns: repeat(auto-fill, minmax(62px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 4px;
 }
 
+/* Bay Carrier Tiles: Geometry = Form Factor, Fill/Border = Health Verdict */
 .disk-bay-tile {
   appearance: none;
   font: inherit;
   font-family: var(--opl-font-mono);
-  padding: 4px 4px;
+  padding: 4.5px 5px;
   border-radius: 6px;
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-surface);
   color: var(--opl-ink-primary);
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   justify-content: center;
   gap: 1.5px;
   cursor: pointer;
@@ -1728,9 +2067,33 @@
   transform: translateY(-1px);
   border-color: var(--opl-accent);
 }
+
+/* 1. Form-Factor Silhouettes */
+.disk-bay-tile.is-tier-boss {
+  border-radius: 5px;
+  border-inline-start-width: 3.5px;
+  border-inline-start-style: double;
+  padding: 5px 7px;
+}
+.disk-bay-tile.is-tier-nvme {
+  border-radius: 6px;
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--opl-accent) 48%, transparent);
+}
+.disk-bay-tile.is-tier-ssd {
+  border-radius: 7px;
+}
+.disk-bay-tile.is-tier-hdd {
+  border-radius: 4.5px;
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--opl-ink-muted) 30%, transparent);
+}
+.disk-bay-tile.is-hotspare {
+  border-style: dashed;
+}
+
+/* 2. Health Verdict Color Semantic Layer */
 .disk-bay-tile.is-healthy {
-  background: color-mix(in srgb, var(--opl-ok-soft) 45%, var(--opl-bg-surface));
-  border-color: color-mix(in srgb, var(--opl-ok-border) 75%, var(--opl-border));
+  background: color-mix(in srgb, var(--opl-ok-soft) 40%, var(--opl-bg-surface));
+  border-color: color-mix(in srgb, var(--opl-ok-border) 72%, var(--opl-border));
 }
 .disk-bay-tile.is-watch {
   background: color-mix(in srgb, var(--opl-accent-soft) 58%, var(--opl-bg-surface));
@@ -1740,11 +2103,13 @@
   background: var(--opl-warn-soft);
   border-color: var(--opl-warn);
   color: var(--opl-warn-ink);
+  box-shadow: inset 0 2px 0 var(--opl-warn);
 }
 .disk-bay-tile.is-replace-now {
   background: var(--opl-danger-soft);
   border-color: var(--opl-danger);
   color: var(--opl-danger-ink);
+  box-shadow: inset 0 2px 0 var(--opl-danger);
 }
 .disk-bay-tile.is-empty-bay {
   border-style: dashed;
@@ -1756,17 +2121,52 @@
   z-index: 2;
 }
 
+.disk-bay-tile__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  min-inline-size: 0;
+  inline-size: 100%;
+}
 .disk-bay-tile__slot {
-  font-size: 0.67rem;
+  font-size: 0.66rem;
   font-weight: 700;
   line-height: 1.1;
   white-space: nowrap;
-  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.disk-bay-tile__tag {
+  font-size: 0.54rem;
+  font-weight: 700;
+  line-height: 1.1;
+  padding: 0.5px 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--opl-bg-inset) 82%, transparent);
+  color: var(--opl-ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.disk-bay-tile__tag.tag-nvme {
+  background: color-mix(in srgb, var(--opl-accent-soft) 72%, var(--opl-bg-surface));
+  color: var(--opl-accent);
+}
+.disk-bay-tile__tag.is-hs {
+  background: color-mix(in srgb, var(--opl-ok-soft) 80%, var(--opl-bg-surface));
+  color: var(--opl-ok-ink);
+}
+.disk-bay-tile.is-replace-now .disk-bay-tile__tag {
+  background: color-mix(in srgb, var(--opl-danger) 18%, transparent);
+  color: var(--opl-danger-ink);
+}
+.disk-bay-tile.is-replace-preventive .disk-bay-tile__tag {
+  background: color-mix(in srgb, var(--opl-warn) 20%, transparent);
+  color: var(--opl-warn-ink);
+}
+
 .disk-bay-tile__cap {
-  font-size: 0.6rem;
+  font-size: 0.59rem;
   line-height: 1.15;
   color: var(--opl-ink-secondary);
   white-space: nowrap;
@@ -1775,7 +2175,7 @@
   text-overflow: ellipsis;
 }
 .disk-bay-tile__hint {
-  font-size: 0.59rem;
+  font-size: 0.58rem;
   font-weight: 630;
   line-height: 1.15;
   color: var(--opl-ink-muted);

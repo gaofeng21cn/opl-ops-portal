@@ -239,7 +239,14 @@ assert.equal(clusterState.mySummary.holdCards, 1);
 const volState = dedupeVolumes(v2Fixture);
 assert.equal(volState.writableVols.length, 1);
 
-const { computeDiskFleetSig, indexDiskFleet } = await import("../web/js/infra/disk-fleet-panel.js");
+const {
+  classifyDriveHardwareTier,
+  classifyServerCohort,
+  computeDiskFleetSig,
+  indexDiskFleet,
+  isHotspareDrive,
+  partitionNodeDriveLanes,
+} = await import("../web/js/infra/disk-fleet-panel.js");
 const diskIdx = indexDiskFleet({
   ok: true,
   available: true,
@@ -251,18 +258,18 @@ const diskIdx = indexDiskFleet({
     summary: {
       nodesTotal: 2,
       nodesScanned: 2,
-      drivesTotal: 3,
+      drivesTotal: 5,
       replaceNowCount: 1,
       replacePreventiveCount: 1,
       watchCount: 0,
-      healthyCount: 1,
-      unacknowledgedActionCount: 1,
+      healthyCount: 3,
+      unacknowledgedActionCount: 0,
       deltaCount: 1,
     },
     actionQueue: [
       {
-        nodeId: "node-storage-01",
-        driveId: "node-storage-01:Slot 1",
+        nodeId: "stor-arch-d06",
+        driveId: "stor-arch-d06:Slot 1",
         slot: "Slot 1",
         verdict: "replace_now",
         verdictLabel: "立即更换",
@@ -271,20 +278,102 @@ const diskIdx = indexDiskFleet({
     ],
     nodes: [
       {
-        id: "node-storage-01",
+        id: "stor-arch-d06",
+        group: "grp-dell",
         worstVerdict: "replace_now",
-        counts: { total: 2, replaceNow: 1, replacePreventive: 1, watch: 0, healthy: 0 },
+        counts: { total: 5, replaceNow: 1, replacePreventive: 1, watch: 0, healthy: 3 },
         drives: [
-          { id: "node-storage-01:Slot 1", slot: "Slot 1", media: "HDD", verdict: "replace_now", verdictLabel: "立即更换" },
-          { id: "node-storage-01:Slot 2", slot: "Slot 2", media: "HDD", verdict: "replace_preventive", verdictLabel: "预防性更换" },
+          {
+            id: "stor-arch-d06:BOSS M.2 Slot 0",
+            slot: "BOSS M.2 Slot 0",
+            device: "iDRAC:DELLBOSS",
+            media: "SSD",
+            capacityLabel: "480 GB",
+            role: "DELLBOSS M.2 RAID1 系统盘 (/)",
+            verdict: "healthy",
+            verdictLabel: "健康在役",
+          },
+          {
+            id: "stor-arch-d06:NVMe 0",
+            slot: "NVMe 0",
+            device: "/dev/nvme0n1",
+            media: "NVMe",
+            capacityLabel: "1.92 TB",
+            role: "高速缓存 (/cache)",
+            verdict: "healthy",
+            verdictLabel: "健康在役",
+          },
+          {
+            id: "stor-arch-d06:Disk sdb",
+            slot: "Disk sdb",
+            device: "/dev/sdb",
+            media: "SSD",
+            capacityLabel: "960 GB",
+            role: "热数据 SSD",
+            verdict: "healthy",
+            verdictLabel: "健康在役",
+          },
+          {
+            id: "stor-arch-d06:Slot 0",
+            slot: "Slot 0",
+            device: "megaraid,0",
+            media: "HDD",
+            capacityLabel: "12 TB",
+            role: "RAID 全局热备盘 (Global)",
+            verdict: "healthy",
+            verdictLabel: "健康在役",
+          },
+          {
+            id: "stor-arch-d06:Slot 1",
+            slot: "Slot 1",
+            device: "megaraid,1",
+            media: "HDD",
+            capacityLabel: "12 TB",
+            verdict: "replace_now",
+            verdictLabel: "立即更换",
+          },
+          {
+            id: "stor-arch-d06:Slot 23",
+            slot: "Slot 23",
+            device: "空盘位",
+            media: "BAY",
+            capacityLabel: "12 TB 槽位",
+            verdict: "replace_preventive",
+            verdictLabel: "待补热备盘",
+          },
         ],
       },
     ],
   },
 });
 assert.equal(diskIdx.available, true);
-assert.equal(diskIdx.driveMap.size, 2);
-assert.ok(computeDiskFleetSig({ available: true, snapshot: { summary: { drivesTotal: 3 } } }).includes("|3|"));
+assert.equal(diskIdx.driveMap.size, 6);
+assert.deepEqual(diskIdx.tierTotals, { BOSS: 1, NVMe: 1, SSD: 1, HDD: 2 });
+assert.ok(computeDiskFleetSig({ available: true, snapshot: { summary: { drivesTotal: 5 } } }).includes("|5|"));
+
+// Verify 9-cohort server taxonomy & 4-tier intra-chassis lane partitioning
+assert.equal(classifyServerCohort({ id: "stor-arch-z01", group: "grp-zfs" }).id, "stor-zfs");
+assert.equal(classifyServerCohort({ id: "stor-arch-d06", group: "grp-dell" }).id, "stor-dell");
+assert.equal(classifyServerCohort({ id: "stor-icfs2p-01", group: "grp-icfs" }).id, "stor-icfs2p");
+assert.equal(classifyServerCohort({ id: "stor-icfs1p-02", group: "grp-icfs" }).id, "stor-icfs1p");
+assert.equal(classifyServerCohort({ id: "ai-a100-01", group: "grp-ai" }).id, "comp-gpu");
+assert.equal(classifyServerCohort({ id: "cpu-epyc-03", group: "grp-cpu" }).id, "comp-epyc");
+assert.equal(classifyServerCohort({ id: "cpu-std-01", group: "grp-cpu" }).id, "comp-std");
+assert.equal(classifyServerCohort({ id: "cpu-xeon-04", group: "grp-cpu" }).id, "comp-xeon");
+assert.equal(classifyServerCohort({ id: "svc-edge-01", group: "grp-ctrl" }).id, "ctrl-edge");
+
+const sampleNode = diskIdx.nodeMap.get("stor-arch-d06");
+const lanes = partitionNodeDriveLanes(sampleNode.drives);
+assert.deepEqual(
+  lanes.map((l) => l.tierId),
+  ["BOSS", "NVMe", "SSD", "HDD"],
+);
+assert.equal(lanes[0].physicalCount, 1);
+assert.equal(lanes[3].physicalCount, 2);
+assert.equal(lanes[3].hotspareCount, 1);
+assert.equal(lanes[3].emptyBayCount, 1);
+assert.equal(classifyDriveHardwareTier(sampleNode.drives[0]), "BOSS");
+assert.equal(isHotspareDrive(sampleNode.drives[3]), true);
 
 console.log(
   JSON.stringify({
