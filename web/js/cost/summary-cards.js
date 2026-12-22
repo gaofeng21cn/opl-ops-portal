@@ -11,7 +11,7 @@ import {
   makeSplitBar,
   renderDeltaBadge,
   svgEl,
-} from "./format.js?v=20261223v3";
+} from "./format.js?v=20261223v4";
 
 export function renderRateDrawer({ rateDrawerOpen, cloudCost, sym, onClose }) {
   if (!rateDrawerOpen || !cloudCost) return null;

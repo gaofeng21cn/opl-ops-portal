@@ -113,7 +113,6 @@ function mapGrafanaColorToLevel(color) {
   const c = String(color || "").toLowerCase();
   if (c.includes("red") || c.includes("danger") || c.includes("crimson")) return "danger";
   if (c.includes("yellow") || c.includes("orange") || c.includes("amber") || c.includes("warn")) return "warn";
-  if (c.includes("green") || c.includes("emerald") || c.includes("ok")) return "ok";
   return "";
 }
 
@@ -137,21 +136,21 @@ export function resolveThresholdLevel(value, thresholds = [], unit = "none", tit
     if (matched) return matched;
   }
 
-  // Sensible OPL semantic defaults when dashboard JSON omits explicit threshold steps
+  // OPL neutral-first defaults: stay calm (ink/accent) in normal range, tint only warn/danger
   const u = String(unit || "none");
   if (u === "percent" || u === "percentunit") {
     const pct = u === "percentunit" ? num * 100 : num;
     if (pct >= 90) return "danger";
     if (pct >= 80) return "warn";
-    return "ok";
+    return "";
   }
   if (u === "celsius") {
     if (num >= 75) return "danger";
     if (num >= 55) return "warn";
-    return "ok";
+    return "";
   }
   if (/告警|严重|Near-Full/i.test(String(title || ""))) {
-    return num > 0 ? "danger" : "ok";
+    return num > 0 ? "danger" : "";
   }
   return "";
 }

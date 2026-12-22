@@ -1,30 +1,30 @@
-import { effectiveTheme } from "../theme.js?v=20261223v3";
-import { formatAxisTickTime, formatMetricValue, formatTooltipTime } from "./formatters.js?v=20261223v3";
+import { effectiveTheme } from "../theme.js?v=20261223v4";
+import { formatAxisTickTime, formatMetricValue, formatTooltipTime } from "./formatters.js?v=20261223v4";
 
 const PALETTE_LIGHT = [
   "#0369a1",
-  "#0f766e",
+  "#0d9488",
+  "#475569",
   "#d97706",
-  "#7c3aed",
-  "#dc2626",
-  "#be185d",
-  "#15803d",
-  "#4338ca",
-  "#c2410c",
-  "#57534e",
+  "#4f46e5",
+  "#0284c7",
+  "#059669",
+  "#64748b",
+  "#0e7490",
+  "#b45309",
 ];
 
 const PALETTE_DARK = [
   "#38bdf8",
   "#2dd4bf",
-  "#fbbf24",
+  "#94a3b8",
+  "#f59e0b",
   "#a78bfa",
-  "#f87171",
-  "#f472b6",
-  "#4ade80",
-  "#818cf8",
-  "#fb923c",
-  "#a8a29e",
+  "#60a5fa",
+  "#34d399",
+  "#cbd5e1",
+  "#22d3ee",
+  "#fbbf24",
 ];
 
 function getPalette() {
@@ -284,7 +284,7 @@ export function createTimeSeriesChart(container, { unit = "none", tall = false, 
       const dimmed = hoveredLegendIdx !== null && hoveredLegendIdx !== idx && isolatedIdx === null;
       ctx.strokeStyle = color;
       ctx.globalAlpha = dimmed ? 0.16 : 0.96;
-      ctx.lineWidth = hoveredLegendIdx === idx || isolatedIdx === idx ? 2.2 : 1.55;
+      ctx.lineWidth = hoveredLegendIdx === idx || isolatedIdx === idx ? 2.3 : 1.6;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
 
@@ -313,8 +313,21 @@ export function createTimeSeriesChart(container, { unit = "none", tall = false, 
 
       if (shouldFillArea && !dimmed && vals.length > 1) {
         ctx.save();
-        ctx.globalAlpha = 0.08;
-        ctx.fillStyle = color;
+        const grad = ctx.createLinearGradient(0, padTop, 0, toY(yMin));
+        const rgb = /^#([0-9a-f]{6})$/i.exec(color);
+        if (rgb) {
+          const n = parseInt(rgb[1], 16);
+          const r = (n >> 16) & 255;
+          const g = (n >> 8) & 255;
+          const b = n & 255;
+          grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.14)`);
+          grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+        } else {
+          grad.addColorStop(0, color);
+          grad.addColorStop(1, "transparent");
+        }
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = grad;
         ctx.lineTo(lastPx, toY(yMin));
         ctx.lineTo(firstPx, toY(yMin));
         ctx.closePath();
