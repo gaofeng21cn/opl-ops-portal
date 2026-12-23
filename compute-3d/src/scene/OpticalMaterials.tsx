@@ -1,19 +1,15 @@
 import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import { Environment, Lightformer } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import { N8AOPostPass } from 'n8ao';
 import {
   BlendFunction,
   BloomEffect,
   DepthOfFieldEffect,
-  EdgeDetectionMode,
   EffectComposer,
   EffectPass,
   KernelSize,
   OutlineEffect,
   RenderPass,
-  SMAAEffect,
-  SMAAPreset,
   ToneMappingEffect,
   ToneMappingMode,
   VignetteEffect,
@@ -190,8 +186,9 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 3. Merged pmndrs Post-Processing Stack: N8AO + MipmapBlur Bloom +          */
-/*    Selective Outline + Miniature Tilt-Shift DoF + SMAA + Vignette + AgX    */
+/* 3. Crystal-Clear 4× MSAA Merged pmndrs Post-FX Stack:                      */
+/*    Tight HDR Bloom + Selective Outline + Opt-In Tilt-Shift DoF +           */
+/*    Khronos PBR Neutral ToneMapping (ZERO Base-AgX gray veil or DoF haze!)  */
 /* -------------------------------------------------------------------------- */
 
 export function OpticalPostFX({
@@ -211,96 +208,95 @@ export function OpticalPostFX({
   const smoothDofTargetRef = useRef(new THREE.Vector3(-0.15, 0.56, -0.15));
 
   const pipeline = useMemo(() => {
-    // Prevent double tone mapping: let ToneMappingEffect(AGX) run once in the merged final pass
+    // Prevent double tone mapping: ToneMappingEffect(NEUTRAL) runs once in the merged final pass,
+    // reading gl.toneMappingExposure while keeping pure 1:1 colorimetric whites & vivid hues!
     gl.toneMapping = THREE.NoToneMapping;
+    gl.toneMappingExposure = theme.toneExposure;
     gl.outputColorSpace = THREE.SRGBColorSpace;
 
     const composer = new EffectComposer(gl, {
       frameBufferType: THREE.HalfFloatType,
-      multisampling: 0,
+      multisampling: 4,
     });
 
     const renderPass = new RenderPass(scene, camera);
 
-    // Half-resolution N8AO with bilateral denoise (zero extra NormalPass overhead!)
-    const n8aoPass = new N8AOPostPass(scene, camera, Math.max(1, size.width), Math.max(1, size.height));
-    n8aoPass.configuration.halfRes = true;
-    n8aoPass.configuration.aoRadius = 0.92;
-    n8aoPass.configuration.distanceFalloff = 0.85;
-    n8aoPass.configuration.intensity = isDark ? 2.15 : 1.32;
-    n8aoPass.configuration.aoSamples = 10;
-    n8aoPass.configuration.denoiseSamples = 4;
-    n8aoPass.configuration.denoiseRadius = 8;
-    n8aoPass.configuration.gammaCorrection = false;
-    n8aoPass.configuration.color = new THREE.Color(isDark ? '#020617' : '#334e73');
-
     const bloomEffect = new BloomEffect({
       mipmapBlur: true,
       luminanceThreshold: theme.bloomThreshold,
-      luminanceSmoothing: 0.16,
+      luminanceSmoothing: 0.14,
       intensity: theme.bloomStrength,
       radius: theme.bloomRadius,
     });
 
     const outlineEffect = new OutlineEffect(scene, camera, {
       blendFunction: BlendFunction.SCREEN,
-      multisampling: 0,
-      edgeStrength: 3.4,
+      multisampling: 4,
+      edgeStrength: 3.6,
       pulseSpeed: 0.0,
       visibleEdgeColor: isDark ? 0x38bdf8 : 0x0284c7,
       hiddenEdgeColor: isDark ? 0x1e3a5f : 0x7dd3fc,
-      resolutionScale: 0.75,
+      resolutionScale: 1.0,
       blur: false,
       xRay: false,
       kernelSize: KernelSize.SMALL,
     });
 
     const dofEffect = new DepthOfFieldEffect(camera, {
-      worldFocusDistance: 36,
-      worldFocusRange: 17.5,
-      bokehScale: tiltShiftEnabled ? 1.45 : 0.0,
-      resolutionScale: 0.5,
+      worldFocusDistance: 40,
+      worldFocusRange: 25,
+      bokehScale: 1.15,
+      resolutionScale: 0.75,
     });
     dofEffect.target = smoothDofTargetRef.current;
 
-    const smaaEffect = new SMAAEffect({
-      preset: SMAAPreset.HIGH,
-      edgeDetectionMode: EdgeDetectionMode.COLOR,
-    });
-
     const vignetteEffect = new VignetteEffect({
       eskil: false,
-      offset: 0.30,
-      darkness: isDark ? 0.30 : 0.04,
+      offset: 0.34,
+      darkness: isDark ? 0.18 : 0.0,
     });
 
     const toneMappingEffect = new ToneMappingEffect({
-      mode: ToneMappingMode.AGX,
+      mode: ToneMappingMode.NEUTRAL,
     });
 
-    const finalPass = new EffectPass(
-      camera,
-      dofEffect,
-      bloomEffect,
-      outlineEffect,
-      smaaEffect,
-      vignetteEffect,
-      toneMappingEffect,
-    );
-
     composer.addPass(renderPass);
-    composer.addPass(n8aoPass);
-    composer.addPass(finalPass);
 
     return {
       composer,
-      n8aoPass,
       bloomEffect,
       outlineEffect,
       dofEffect,
       vignetteEffect,
+      toneMappingEffect,
     };
   }, [gl, scene, camera]);
+
+  // Mount a single active EffectPass (so renderToScreen is always true and DoF is 100% bypassed when OFF)
+  useEffect(() => {
+    const pass = tiltShiftEnabled
+      ? new EffectPass(
+          camera,
+          pipeline.dofEffect,
+          pipeline.bloomEffect,
+          pipeline.outlineEffect,
+          pipeline.vignetteEffect,
+          pipeline.toneMappingEffect,
+        )
+      : new EffectPass(
+          camera,
+          pipeline.bloomEffect,
+          pipeline.outlineEffect,
+          pipeline.vignetteEffect,
+          pipeline.toneMappingEffect,
+        );
+    pipeline.composer.addPass(pass);
+    return () => {
+      pipeline.composer.removePass(pass);
+      // Dispose only the EffectPass fullscreen material, preserving shared effect instances
+      pass.fullscreenMaterial.dispose();
+    };
+  }, [camera, pipeline, tiltShiftEnabled]);
 
   const syncOutlineSelection = useMemo(() => {
     return () => {
@@ -309,7 +305,6 @@ export function OpticalPostFX({
         root.traverse((n) => {
           if ((n as THREE.Mesh).isMesh && n.visible) {
             const mat = (n as THREE.Mesh).material;
-            // Exclude transparent glass envelopes from outline mask for crisp hardware silhouettes
             const isGlass = !Array.isArray(mat) && Boolean((mat as THREE.MeshPhysicalMaterial).transparent);
             if (!isGlass) meshes.push(n);
           }
@@ -333,30 +328,22 @@ export function OpticalPostFX({
     [syncOutlineSelection],
   );
 
-  // Quiet-by-default pixel budget: cap at 2.6MP on desktop / 1.6MP on mobile to keep laptops quiet
+  // Full native 2× Retina DPR for razor-sharp 1px quartz glass rims & tilted Chinese plaques
   useEffect(() => {
-    const maxPixels = size.width <= 640 ? 1_600_000 : 2_600_000;
-    const rawPixels = Math.max(1, size.width * size.height);
-    const budgetDpr = Math.sqrt(maxPixels / rawPixels);
-    const clampedDpr = Math.max(1, Math.min(viewport.dpr, 2, budgetDpr));
-    gl.setPixelRatio(clampedDpr);
+    const nativeDpr = Math.max(1, Math.min(viewport.dpr, 2));
+    gl.setPixelRatio(nativeDpr);
     pipeline.composer.setSize(size.width, size.height, false);
   }, [gl, pipeline, size.width, size.height, viewport.dpr]);
 
   useEffect(() => {
-    pipeline.n8aoPass.configuration.intensity = isDark ? 2.15 : 1.32;
-    pipeline.n8aoPass.configuration.color.set(isDark ? '#020617' : '#334e73');
+    gl.toneMappingExposure = theme.toneExposure;
     pipeline.bloomEffect.luminanceMaterial.threshold = theme.bloomThreshold;
     pipeline.bloomEffect.intensity = theme.bloomStrength;
     pipeline.bloomEffect.mipmapBlurPass.radius = theme.bloomRadius;
     pipeline.outlineEffect.visibleEdgeColor.set(isDark ? 0x38bdf8 : 0x0284c7);
     pipeline.outlineEffect.hiddenEdgeColor.set(isDark ? 0x1e3a5f : 0x7dd3fc);
-    pipeline.vignetteEffect.darkness = isDark ? 0.30 : 0.04;
-  }, [pipeline, isDark, theme.bloomThreshold, theme.bloomStrength, theme.bloomRadius]);
-
-  useEffect(() => {
-    pipeline.dofEffect.bokehScale = tiltShiftEnabled ? 1.45 : 0.0;
-  }, [pipeline, tiltShiftEnabled]);
+    pipeline.vignetteEffect.darkness = isDark ? 0.18 : 0.0;
+  }, [gl, pipeline, isDark, theme.toneExposure, theme.bloomThreshold, theme.bloomStrength, theme.bloomRadius]);
 
   useEffect(() => {
     return () => {
@@ -367,7 +354,9 @@ export function OpticalPostFX({
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    smoothDofTargetRef.current.lerp(dofFocusRef.current, 1 - Math.exp(-dt * 5.5));
+    if (tiltShiftEnabled) {
+      smoothDofTargetRef.current.lerp(dofFocusRef.current, 1 - Math.exp(-dt * 5.5));
+    }
     pipeline.composer.render(dt);
   }, 1);
 

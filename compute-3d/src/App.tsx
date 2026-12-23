@@ -80,7 +80,7 @@ export function App() {
   const [activeBookmark, setActiveBookmark] = useState<CameraBookmarkId>('overview');
   const [followedShuttleId, setFollowedShuttleId] = useState<string | null>(null);
   const [hoverBadge, setHoverBadge] = useState<HoverBadgeInfo>(null);
-  const [tiltShiftEnabled, setTiltShiftEnabled] = useState(true);
+  const [tiltShiftEnabled, setTiltShiftEnabled] = useState(false);
   const [paused, setPaused] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(() =>
@@ -270,9 +270,10 @@ export function App() {
         dpr={[1, 2]}
         style={{ touchAction: 'none' }}
         gl={{
-          antialias: false,
+          antialias: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.NoToneMapping,
+          toneMappingExposure: theme.toneExposure,
         }}
         camera={{
           position: DEFAULT_CAMPUS_CAM_POS,

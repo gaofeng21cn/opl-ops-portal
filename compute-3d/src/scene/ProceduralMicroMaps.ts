@@ -98,7 +98,8 @@ let cachedCeramic: ProceduralMicroMapSet | null = null;
 
 /**
  * Architectural terrazzo / micro-mineral stone surface maps for the reflective courtyard floor.
- * Polished mineral flecks create subtle broken reflections without noisy visual clutter.
+ * Note: Three.js multiplies `material.roughness * roughnessMap.g`, so multipliers are normalized
+ * near `0.90..1.00` to add subtle mineral shimmer without washing out dark-mode floor contrast!
  */
 export function getTerrazzoMicroMaps(): ProceduralMicroMapSet {
   if (cachedTerrazzo) return cachedTerrazzo;
@@ -111,26 +112,25 @@ export function getTerrazzoMicroMaps(): ProceduralMicroMapSet {
     for (let x = 0; x < size; x += 1) {
       const i = y * size + x;
       const wave =
-        Math.sin((x / size) * Math.PI * 6) * Math.cos((y / size) * Math.PI * 6) * 0.04 +
-        Math.sin(((x + y) / size) * Math.PI * 12) * 0.02;
-      const grain = (rand() - 0.5) * 0.07;
+        Math.sin((x / size) * Math.PI * 6) * Math.cos((y / size) * Math.PI * 6) * 0.014 +
+        Math.sin(((x + y) / size) * Math.PI * 12) * 0.008;
+      const grain = (rand() - 0.5) * 0.022;
       height[i] = 0.5 + wave + grain;
-      rough[i] = Math.min(0.94, Math.max(0.46, 0.72 + wave * 0.5 + grain * 0.65));
+      rough[i] = Math.min(1.0, Math.max(0.93, 0.975 + wave + grain));
     }
   }
 
-  // Scatter subtle honed mineral aggregate flecks (toroidally wrapped for seamless tiling)
-  for (let k = 0; k < 180; k += 1) {
+  for (let k = 0; k < 150; k += 1) {
     const cx = rand() * size;
     const cy = rand() * size;
-    const rx = 1.2 + rand() * 3.0;
-    const ry = 1.0 + rand() * 2.4;
+    const rx = 1.2 + rand() * 2.6;
+    const ry = 1.0 + rand() * 2.1;
     const ang = rand() * Math.PI;
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
     const polished = rand() > 0.36;
-    const chipRough = polished ? 0.56 + rand() * 0.14 : 0.78 + rand() * 0.10;
-    const chipHeight = polished ? 0.54 + rand() * 0.05 : 0.46 - rand() * 0.04;
+    const chipRough = polished ? 0.89 + rand() * 0.05 : 0.99 + rand() * 0.01;
+    const chipHeight = polished ? 0.52 + rand() * 0.025 : 0.48 - rand() * 0.02;
     const pad = Math.ceil(Math.max(rx, ry)) + 1;
 
     for (let dy = -pad; dy <= pad; dy += 1) {
@@ -143,8 +143,8 @@ export function getTerrazzoMicroMaps(): ProceduralMicroMapSet {
           const wx = (((Math.floor(cx) + dx) % size) + size) % size;
           const wy = (((Math.floor(cy) + dy) % size) + size) % size;
           const idx = wy * size + wx;
-          rough[idx] = THREE.MathUtils.lerp(rough[idx]!, chipRough, blend * 0.65);
-          height[idx] = THREE.MathUtils.lerp(height[idx]!, chipHeight, blend * 0.55);
+          rough[idx] = THREE.MathUtils.lerp(rough[idx]!, chipRough, blend * 0.55);
+          height[idx] = THREE.MathUtils.lerp(height[idx]!, chipHeight, blend * 0.45);
         }
       }
     }
@@ -152,7 +152,7 @@ export function getTerrazzoMicroMaps(): ProceduralMicroMapSet {
 
   cachedTerrazzo = {
     roughnessMap: buildRoughnessTex(rough, size, 14, 9),
-    normalMap: buildNormalFromHeight(height, size, 0.52, 14, 9),
+    normalMap: buildNormalFromHeight(height, size, 0.30, 14, 9),
   };
   return cachedTerrazzo;
 }
@@ -169,7 +169,7 @@ export function getBrushedMetalMicroMaps(): ProceduralMicroMapSet {
 
   const rowBias = new Float32Array(size);
   for (let y = 0; y < size; y += 1) {
-    rowBias[y] = (rand() - 0.5) * 0.22;
+    rowBias[y] = (rand() - 0.5) * 0.14;
   }
 
   for (let y = 0; y < size; y += 1) {
@@ -178,15 +178,15 @@ export function getBrushedMetalMicroMaps(): ProceduralMicroMapSet {
     const streak = rb * 0.72 + rbPrev * 0.28;
     for (let x = 0; x < size; x += 1) {
       const i = y * size + x;
-      const micro = Math.sin((x / size) * Math.PI * 4 + y * 0.37) * 0.03 + (rand() - 0.5) * 0.04;
-      height[i] = 0.5 + streak * 0.65 + micro;
-      rough[i] = Math.min(0.92, Math.max(0.24, 0.54 + streak * 0.55 + micro * 0.4));
+      const micro = Math.sin((x / size) * Math.PI * 4 + y * 0.37) * 0.018 + (rand() - 0.5) * 0.022;
+      height[i] = 0.5 + streak * 0.52 + micro;
+      rough[i] = Math.min(1.0, Math.max(0.86, 0.945 + streak * 0.42 + micro * 0.25));
     }
   }
 
   cachedBrushedMetal = {
     roughnessMap: buildRoughnessTex(rough, size, 4, 4),
-    normalMap: buildNormalFromHeight(height, size, 0.75, 4, 4),
+    normalMap: buildNormalFromHeight(height, size, 0.52, 4, 4),
   };
   return cachedBrushedMetal;
 }
@@ -204,16 +204,16 @@ export function getCeramicMicroMaps(): ProceduralMicroMapSet {
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const i = y * size + x;
-      const n = (rand() - 0.5) * 0.14;
-      const soft = Math.sin((x / size) * Math.PI * 8) * Math.cos((y / size) * Math.PI * 8) * 0.03;
-      height[i] = 0.5 + n * 0.5 + soft;
-      rough[i] = Math.min(0.96, Math.max(0.55, 0.78 + n * 0.55 + soft));
+      const n = (rand() - 0.5) * 0.07;
+      const soft = Math.sin((x / size) * Math.PI * 8) * Math.cos((y / size) * Math.PI * 8) * 0.018;
+      height[i] = 0.5 + n * 0.38 + soft;
+      rough[i] = Math.min(1.0, Math.max(0.91, 0.965 + n * 0.32 + soft));
     }
   }
 
   cachedCeramic = {
     roughnessMap: buildRoughnessTex(rough, size, 3, 3),
-    normalMap: buildNormalFromHeight(height, size, 0.42, 3, 3),
+    normalMap: buildNormalFromHeight(height, size, 0.28, 3, 3),
   };
   return cachedCeramic;
 }
@@ -235,7 +235,6 @@ export function createMiniTelemetryTexture(
   ctx.fillStyle = isDark ? '#0b1526' : '#102033';
   ctx.fillRect(0, 0, 128, 64);
 
-  // Subtle instrument bezel grid
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
   ctx.lineWidth = 1;
   for (let gx = 16; gx < 128; gx += 24) {
@@ -251,7 +250,6 @@ export function createMiniTelemetryTexture(
     ctx.stroke();
   }
 
-  // Top status indicator pill
   ctx.fillStyle = accentHex;
   ctx.beginPath();
   ctx.arc(14, 13, 3.5, 0, Math.PI * 2);
@@ -260,7 +258,6 @@ export function createMiniTelemetryTexture(
   ctx.fillStyle = 'rgba(226, 232, 240, 0.75)';
   ctx.fillRect(23, 11, state === 'free' ? 26 : 42, 4);
 
-  // Live telemetry bar spectrum / waveform
   const bars = 12;
   const baseAmp = state === 'free' ? 0.14 : state === 'hold' ? 0.24 : Math.max(0.26, utilPct / 100);
   for (let bi = 0; bi < bars; bi += 1) {
@@ -274,7 +271,6 @@ export function createMiniTelemetryTexture(
   }
   ctx.globalAlpha = 1;
 
-  // Crisp glowing top border hairline
   ctx.strokeStyle = accentHex;
   ctx.globalAlpha = 0.55;
   ctx.lineWidth = 2;
