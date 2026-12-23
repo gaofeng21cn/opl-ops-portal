@@ -19,15 +19,19 @@ const TRACK_FRAG = /* glsl */ `
   uniform vec3 uBaseColor;
   uniform vec3 uChevronColor;
   uniform float uOffset;
+  uniform float uBaseAlpha;
   varying vec2 vUv;
   void main() {
     float xDist = abs(vUv.x - 0.5) * 2.0;
-    float yPos = vUv.y * 28.0 - uOffset;
-    float chevron = fract(yPos - xDist * 0.35);
-    float band = smoothstep(0.40, 0.48, chevron) * (1.0 - smoothstep(0.62, 0.70, chevron));
-    float edgeMask = 1.0 - smoothstep(0.80, 0.96, xDist);
-    vec3 col = mix(uBaseColor, uChevronColor, band * edgeMask * 0.75);
-    gl_FragColor = vec4(col, 0.92);
+    float yPos = vUv.y * 26.0 - uOffset;
+    float chevron = fract(yPos - xDist * 0.38);
+    float band = smoothstep(0.42, 0.49, chevron) * (1.0 - smoothstep(0.58, 0.66, chevron));
+    float edgeMask = 1.0 - smoothstep(0.76, 0.96, xDist);
+    float railRim = smoothstep(0.86, 0.96, xDist) * (1.0 - smoothstep(0.96, 1.0, xDist));
+    vec3 pulseCol = uChevronColor * 1.38;
+    vec3 col = mix(uBaseColor, pulseCol, clamp(band * edgeMask * 0.85 + railRim * 0.55, 0.0, 1.0));
+    float alpha = clamp(uBaseAlpha + band * edgeMask * 0.46 + railRim * 0.35, 0.12, 0.92);
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -102,7 +106,6 @@ function ShuttleUnit({
       progressRef.current = (progressRef.current + dt * speedMul) % 1;
     }
 
-    // Ping-pong along route (Storage -> Compute -> return empty or loaded pulse)
     const rawP = progressRef.current;
     const t = rawP < 0.85 ? rawP / 0.85 : 1 - (rawP - 0.85) / 0.15;
     const safeT = Math.min(0.999, Math.max(0.001, t));
@@ -146,7 +149,9 @@ function ShuttleUnit({
         document.body.style.cursor = 'pointer';
         onHover({
           title: item.route.label,
-          detail: item.route.isHold ? '占卡低负载滞留小车 · 点击跟拍' : `数据运载 · 负载 ${Math.round(item.route.intensity * 100)}% · 点击跟拍`,
+          detail: item.route.isHold
+            ? '占卡低负载滞留小车 · 点击跟拍'
+            : `数据运载 · 负载 ${Math.round(item.route.intensity * 100)}% · 点击跟拍`,
           accent: item.route.isHold ? '#f59e0b' : item.route.colorHex,
         });
       }}
@@ -160,12 +165,18 @@ function ShuttleUnit({
         <>
           <mesh ref={ringRef} position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[0.26, 0.34, 24]} />
-            <meshBasicMaterial color={item.route.colorHex} transparent opacity={0.9} side={THREE.DoubleSide} />
+            <meshBasicMaterial
+              color={item.route.colorHex}
+              toneMapped={false}
+              transparent
+              opacity={0.9}
+              side={THREE.DoubleSide}
+            />
           </mesh>
           {tagTex && (
             <Billboard position={[0, 0.68, 0]}>
-              <mesh>
-                <planeGeometry args={[1.95, 0.41]} />
+              <mesh renderOrder={8}>
+                <planeGeometry args={[2.0, 0.42]} />
                 <meshBasicMaterial map={tagTex} transparent depthWrite={false} />
               </mesh>
             </Billboard>
@@ -208,10 +219,12 @@ export function CampusLogisticsLoop({
           uBaseColor: { value: new THREE.Color(theme.trackBed) },
           uChevronColor: { value: new THREE.Color(theme.trackChevron) },
           uOffset: { value: 0 },
+          uBaseAlpha: { value: theme.mode === 'dark' ? 0.42 : 0.34 },
         },
         vertexShader: TRACK_VERT,
         fragmentShader: TRACK_FRAG,
         transparent: true,
+        depthWrite: false,
       }),
     [],
   );
@@ -224,10 +237,15 @@ export function CampusLogisticsLoop({
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    const speed = paused || reducedMotion ? 0 : 0.7 + (avgClusterUtilPct / 100) * 1.65;
+    const speed = paused || reducedMotion ? 0 : 0.72 + (avgClusterUtilPct / 100) * 1.65;
     offsetRef.current += dt * speed;
-    trackMat.uniforms.uBaseColor!.value.lerp(new THREE.Color(theme.trackBed), 0.12);
-    trackMat.uniforms.uChevronColor!.value.lerp(new THREE.Color(theme.trackChevron), 0.12);
+    trackMat.uniforms.uBaseColor!.value.lerp(new THREE.Color(theme.trackBed), 0.14);
+    trackMat.uniforms.uChevronColor!.value.lerp(new THREE.Color(theme.trackChevron), 0.14);
+    trackMat.uniforms.uBaseAlpha!.value = THREE.MathUtils.lerp(
+      trackMat.uniforms.uBaseAlpha!.value,
+      theme.mode === 'dark' ? 0.44 : 0.32,
+      0.14,
+    );
     trackMat.uniforms.uOffset!.value = offsetRef.current;
 
     if (!followedShuttleId) {
@@ -235,7 +253,6 @@ export function CampusLogisticsLoop({
     }
   });
 
-  // Main campus trunk rail running along z = -2.42 connecting Storage Harbor -> CPU -> AI -> LLM
   const routeCurves = useMemo(() => {
     return routes.map((r) => {
       const vecs = r.points.map((p) => new THREE.Vector3(...p));
@@ -244,7 +261,6 @@ export function CampusLogisticsLoop({
     });
   }, [routes]);
 
-  // Spawn 1-3 shuttles per route proportionally to utilization intensity (bounded to <= 24 total)
   const shuttles = useMemo<ShuttleInstance[]>(() => {
     const list: ShuttleInstance[] = [];
     routeCurves.forEach(({ route, curve }, rIdx) => {
@@ -255,20 +271,19 @@ export function CampusLogisticsLoop({
           id: `${route.id}#${i}`,
           route,
           curve,
-          baseOffset: ((rIdx * 0.17 + i * 0.48) % 1),
+          baseOffset: (rIdx * 0.17 + i * 0.48) % 1,
         });
       }
     });
     return list;
   }, [routeCurves]);
 
-  // Subtle colored guide tubes for each active route
   const tubeGeoms = useMemo(() => {
     return routeCurves.map(({ route, curve }) => ({
       id: route.id,
       userKey: route.userKey,
       colorHex: route.isHold ? '#f59e0b' : route.colorHex,
-      geom: new THREE.TubeGeometry(curve, 36, 0.036, 6, false),
+      geom: new THREE.TubeGeometry(curve, 36, 0.028, 6, false),
     }));
   }, [routeCurves]);
 
@@ -280,28 +295,30 @@ export function CampusLogisticsLoop({
 
   return (
     <group name="campus-logistics-loop">
-      {/* Main Horizontal Optical Data Promenade (z = -2.42) */}
-      <mesh position={[-0.25, 0.034, -2.42]} rotation={[-Math.PI / 2, 0, Math.PI / 2]} receiveShadow>
-        <planeGeometry args={[0.72, 16.4]} />
+      {/* Recessed Translucent Optical Fiber-Glass Conduit Channel (z = -2.42) */}
+      <mesh position={[-0.25, 0.026, -2.42]} rotation={[-Math.PI / 2, 0, Math.PI / 2]} renderOrder={1}>
+        <planeGeometry args={[0.66, 16.4]} />
         <primitive object={trackMat} attach="material" />
       </mesh>
-      {/* Brass edge trim along the central data boulevard */}
-      {[-2.80, -2.04].map((tz) => (
-        <mesh key={tz} position={[-0.25, 0.038, tz]}>
-          <boxGeometry args={[16.5, 0.018, 0.04]} />
-          <meshStandardMaterial color={theme.brassAccent} roughness={0.28} metalness={0.82} />
+      {/* Ultra-slim anodized edge hairlines framing the glass trench */}
+      {[-2.76, -2.08].map((tz) => (
+        <mesh key={tz} position={[-0.25, 0.028, tz]}>
+          <boxGeometry args={[16.5, 0.010, 0.024]} />
+          <meshStandardMaterial color={theme.windowFrame} roughness={0.22} metalness={0.78} />
         </mesh>
       ))}
 
-      {/* Subtle Color-Coded Branch Conduit Rails */}
+      {/* Luminous Fiber-Optic Branch Conduits */}
       {tubeGeoms.map((tb) => {
         const active = !focusedUserKey || tb.userKey === focusedUserKey;
         return (
-          <mesh key={tb.id} geometry={tb.geom} position={[0, -0.02, 0]}>
+          <mesh key={tb.id} geometry={tb.geom} position={[0, -0.028, 0]} renderOrder={1}>
             <meshBasicMaterial
               color={tb.colorHex}
+              toneMapped={!focusedUserKey || !active}
               transparent
-              opacity={focusedUserKey ? (active ? 0.78 : 0.08) : 0.28}
+              opacity={focusedUserKey ? (active ? 0.85 : 0.06) : 0.34}
+              depthWrite={false}
             />
           </mesh>
         );

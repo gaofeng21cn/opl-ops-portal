@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { ContactShadows, OrbitControls } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { CampusBase } from '../scene/CampusBase';
 import { CampusLogisticsLoop, type FollowedShuttlePose } from '../scene/CampusLogisticsLoop';
+import { OpticalPostFX, SkyGradientBackdrop, StudioLightformerRig } from '../scene/OpticalMaterials';
 import type { CampusThemePalette } from '../scene/themePalette';
 import type {
   AccelPlatform3D,
@@ -27,54 +27,19 @@ import { preloadAllCommonsGlbs } from './glbRegistry';
 
 preloadAllCommonsGlbs();
 
-export const DEFAULT_CAMPUS_CAM_POS: [number, number, number] = [15.4, 16.0, 18.2];
-export const DEFAULT_CAMPUS_CAM_TARGET: [number, number, number] = [-0.15, 0.72, -0.1];
-export const DEFAULT_CAMPUS_CAM_ZOOM = 40;
+export const DEFAULT_CAMPUS_CAM_TARGET: [number, number, number] = [-0.15, 0.56, -0.15];
+export const DEFAULT_CAMPUS_CAM_POS: [number, number, number] = [20.6, 19.8, 26.7];
+export const DEFAULT_CAMPUS_CAM_FOV = 24;
 
-function CampusEnvironment({ theme }: { theme: CampusThemePalette }) {
-  const { gl, scene } = useThree();
-
-  useEffect(() => {
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const envScene = new RoomEnvironment();
-    const envRT = pmrem.fromScene(envScene, 0.04);
-    scene.environment = envRT.texture;
-    envScene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry?.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material?.dispose();
-      }
-    });
-    pmrem.dispose();
-    return () => {
-      if (scene.environment === envRT.texture) scene.environment = null;
-      envRT.dispose();
-    };
-  }, [gl, scene]);
-
-  useFrame((_, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.05);
-    if ('environmentIntensity' in scene) {
-      scene.environmentIntensity = THREE.MathUtils.damp(
-        scene.environmentIntensity ?? theme.envIntensity,
-        theme.envIntensity,
-        5,
-        dt,
-      );
-    }
-  });
-
-  return null;
-}
+const DEFAULT_VIEW_DIR = new THREE.Vector3(
+  DEFAULT_CAMPUS_CAM_POS[0] - DEFAULT_CAMPUS_CAM_TARGET[0],
+  DEFAULT_CAMPUS_CAM_POS[1] - DEFAULT_CAMPUS_CAM_TARGET[1],
+  DEFAULT_CAMPUS_CAM_POS[2] - DEFAULT_CAMPUS_CAM_TARGET[2],
+).normalize();
 
 function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
-  const { scene, gl } = useThree();
+  const { scene } = useThree();
   const bgTarget = useRef(new THREE.Color(theme.bg));
-
-  useEffect(() => {
-    gl.toneMappingExposure = theme.toneExposure;
-  }, [gl, theme.toneExposure]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -84,7 +49,6 @@ function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
     } else {
       scene.background = bgTarget.current.clone();
     }
-    gl.toneMappingExposure = THREE.MathUtils.damp(gl.toneMappingExposure, theme.toneExposure, 6, dt);
   });
 
   return (
@@ -101,12 +65,13 @@ function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
         shadow-camera-right={15}
         shadow-camera-top={13}
         shadow-camera-bottom={-13}
-        shadow-bias={-0.0005}
-        shadow-normalBias={0.025}
-        shadow-radius={1.8}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.022}
+        shadow-radius={2.1}
       />
-      <directionalLight position={[-13, 11, -10]} intensity={theme.rimIntensity} color={theme.rimColor} />
-      <directionalLight position={[-8, 10, 15]} intensity={theme.fillIntensity} color={theme.fillColor} />
+      {/* Cool Sky / Backlight Rim streaming through the open rear glass colonnade */}
+      <directionalLight position={[-11, 10, -14]} intensity={theme.rimIntensity} color={theme.rimColor} />
+      <directionalLight position={[-9, 10, 15]} intensity={theme.fillIntensity} color={theme.fillColor} />
     </>
   );
 }
@@ -137,93 +102,96 @@ function CameraController({
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const desiredPos = useRef(new THREE.Vector3(...DEFAULT_CAMPUS_CAM_POS));
   const desiredTarget = useRef(new THREE.Vector3(...DEFAULT_CAMPUS_CAM_TARGET));
-  const desiredZoom = useRef(DEFAULT_CAMPUS_CAM_ZOOM);
   const flyingRef = useRef(false);
   const userOrbitingRef = useRef(false);
   const parallaxRef = useRef(new THREE.Vector2(0, 0));
   const lastSizeRef = useRef('');
+  const tmpDir = useMemo(() => new THREE.Vector3(), []);
 
-  const responsiveBaseZoom =
-    size.width < 640
-      ? Math.max(16, Math.min(size.width / 22, size.height / 25))
-      : Math.min(48, Math.max(26, Math.min(size.width / 28.5, size.height / 16.8)));
+  // Telephoto 24° FOV responsive distance fitting any viewport aspect ratio (320px mobile -> 4K desktop)
+  const aspect = Math.max(0.42, size.width / Math.max(1, size.height));
+  const responsiveBaseDist = Math.max(38.8, 65.8 / aspect);
 
   useEffect(() => {
     const key = `${size.width}x${size.height}`;
-    if (key !== lastSizeRef.current && !cameraTarget && !followedShuttleId) {
+    if (key !== lastSizeRef.current && !cameraTarget && !followedShuttleId && !userOrbitingRef.current) {
       lastSizeRef.current = key;
-      desiredZoom.current = responsiveBaseZoom;
-      const ortho = camera as THREE.OrthographicCamera;
-      if ('zoom' in ortho) {
-        ortho.zoom = responsiveBaseZoom;
-        ortho.updateProjectionMatrix();
+      desiredTarget.current.set(...DEFAULT_CAMPUS_CAM_TARGET);
+      desiredPos.current
+        .copy(desiredTarget.current)
+        .addScaledVector(DEFAULT_VIEW_DIR, responsiveBaseDist);
+      camera.position.copy(desiredPos.current);
+      if (camera instanceof THREE.PerspectiveCamera) {
+        camera.aspect = aspect;
+        camera.updateProjectionMatrix();
+      }
+      if (controlsRef.current) {
+        controlsRef.current.target.copy(desiredTarget.current);
+        controlsRef.current.update();
       }
     }
-  }, [size.width, size.height, responsiveBaseZoom, camera, cameraTarget, followedShuttleId]);
+  }, [size.width, size.height, aspect, responsiveBaseDist, camera, cameraTarget, followedShuttleId]);
 
   useEffect(() => {
     if (!cameraTarget) return;
-    desiredPos.current.set(...cameraTarget.pos);
     desiredTarget.current.set(...cameraTarget.lookAt);
-    desiredZoom.current = responsiveBaseZoom * (cameraTarget.zoomMul ?? 1);
+    tmpDir
+      .set(
+        cameraTarget.pos[0] - cameraTarget.lookAt[0],
+        cameraTarget.pos[1] - cameraTarget.lookAt[1],
+        cameraTarget.pos[2] - cameraTarget.lookAt[2],
+      )
+      .normalize();
+    if (tmpDir.lengthSq() < 0.01) tmpDir.copy(DEFAULT_VIEW_DIR);
+    const targetDist = responsiveBaseDist / Math.max(0.35, cameraTarget.zoomMul ?? 1);
+    desiredPos.current.copy(desiredTarget.current).addScaledVector(tmpDir, targetDist);
     flyingRef.current = true;
     userOrbitingRef.current = false;
-  }, [cameraTarget, responsiveBaseZoom]);
+  }, [cameraTarget, responsiveBaseDist, tmpDir]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    const ortho = camera as THREE.OrthographicCamera;
 
     // Mode A: Follow a moving maglev data shuttle
     if (followedShuttleId && followedPoseRef.current.active) {
       const p = followedPoseRef.current;
       desiredTarget.current.set(p.x, p.y, p.z);
-      desiredPos.current.set(p.x + 8.5, 9.8, p.z + 9.4);
-      desiredZoom.current = responsiveBaseZoom * 1.9;
+      desiredPos.current
+        .copy(desiredTarget.current)
+        .addScaledVector(DEFAULT_VIEW_DIR, responsiveBaseDist / 2.15);
 
       camera.position.lerp(desiredPos.current, 1 - Math.exp(-dt * 4.2));
       if (controlsRef.current) {
         controlsRef.current.target.lerp(desiredTarget.current, 1 - Math.exp(-dt * 5.0));
         controlsRef.current.update();
       }
-      if ('zoom' in ortho) {
-        ortho.zoom = THREE.MathUtils.damp(ortho.zoom, desiredZoom.current, 4.5, dt);
-        ortho.updateProjectionMatrix();
-      }
       return;
     }
 
     // Mode B: Smooth fly to focus / reset
     if (flyingRef.current) {
-      camera.position.lerp(desiredPos.current, 1 - Math.exp(-dt * 5.0));
+      camera.position.lerp(desiredPos.current, 1 - Math.exp(-dt * 5.2));
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(desiredTarget.current, 1 - Math.exp(-dt * 5.0));
+        controlsRef.current.target.lerp(desiredTarget.current, 1 - Math.exp(-dt * 5.2));
         controlsRef.current.update();
       }
-      if ('zoom' in ortho) {
-        ortho.zoom = THREE.MathUtils.damp(ortho.zoom, desiredZoom.current, 5.0, dt);
-        ortho.updateProjectionMatrix();
-      }
-      if (
-        camera.position.distanceTo(desiredPos.current) < 0.06 &&
-        Math.abs((ortho.zoom ?? 0) - desiredZoom.current) < 0.25
-      ) {
+      if (camera.position.distanceTo(desiredPos.current) < 0.08) {
         flyingRef.current = false;
       }
       return;
     }
 
-    // Mode C: Subtle handheld toybox parallax when idle in panorama
+    // Mode C: Subtle handheld parallax shimmer (makes Fresnel specular ribbons breathe dynamically!)
     if (!userOrbitingRef.current && !reducedMotion && !paused && controlsRef.current) {
-      const nx = THREE.MathUtils.damp(parallaxRef.current.x, pointer.x * 0.28, 3.8, dt);
-      const ny = THREE.MathUtils.damp(parallaxRef.current.y, pointer.y * 0.18, 3.8, dt);
+      const nx = THREE.MathUtils.damp(parallaxRef.current.x, pointer.x * 0.42, 3.8, dt);
+      const ny = THREE.MathUtils.damp(parallaxRef.current.y, pointer.y * 0.26, 3.8, dt);
       const dx = nx - parallaxRef.current.x;
       const dy = ny - parallaxRef.current.y;
       parallaxRef.current.set(nx, ny);
       if (Math.abs(dx) > 1e-5 || Math.abs(dy) > 1e-5) {
         camera.position.x += dx;
-        camera.position.y += dy * 0.6;
-        camera.position.z -= dx * 0.4;
+        camera.position.y += dy * 0.65;
+        camera.position.z -= dx * 0.42;
         controlsRef.current.update();
       }
     }
@@ -236,12 +204,12 @@ function CameraController({
       target={DEFAULT_CAMPUS_CAM_TARGET}
       enableDamping
       dampingFactor={0.08}
-      minZoom={18}
-      maxZoom={140}
-      minPolarAngle={0.38}
-      maxPolarAngle={1.18}
-      minAzimuthAngle={-0.38}
-      maxAzimuthAngle={1.48}
+      minDistance={10}
+      maxDistance={98}
+      minPolarAngle={0.35}
+      maxPolarAngle={1.22}
+      minAzimuthAngle={-0.46}
+      maxAzimuthAngle={1.52}
       onStart={() => {
         flyingRef.current = false;
         userOrbitingRef.current = true;
@@ -316,8 +284,11 @@ export function CommonsScene({
   return (
     <>
       <color attach="background" args={[theme.bg]} />
-      <CampusEnvironment theme={theme} />
+      <SkyGradientBackdrop theme={theme} />
+      <StudioLightformerRig theme={theme} />
       <CampusLightingRig theme={theme} />
+      <OpticalPostFX theme={theme} />
+
       <CameraController
         cameraTarget={cameraTarget}
         followedShuttleId={followedShuttleId}
@@ -409,7 +380,7 @@ export function CommonsScene({
         />
       ))}
 
-      {/* Zone D: Far-Right Observatory LLM Dome */}
+      {/* Zone D: Far-Right Refractive Crystal Observatory LLM Dome */}
       {graph.llmReactors.map((reactor) => (
         <LlmReactorDomeUnit
           key={reactor.nodeId}
@@ -442,12 +413,16 @@ export function CommonsScene({
 
       <UserConstellationArcs profile={focusedUser} paused={paused} reducedMotion={reducedMotion} />
 
+      {/* Cool Slate-Indigo Tinted Contact Shadows (eliminates dirty pure-black shadow cast on light gallery floors) */}
       <ContactShadows
-        position={[0, 0.025, 0]}
+        key={theme.mode}
+        frames={2}
+        position={[0, 0.018, 0]}
+        color={theme.shadowColor}
         opacity={theme.shadowOpacity}
         scale={26}
-        blur={1.55}
-        far={6}
+        blur={1.75}
+        far={5.8}
         resolution={512}
       />
     </>

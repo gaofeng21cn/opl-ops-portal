@@ -3,6 +3,7 @@ import { RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { soundFx } from '../audio/soundFx';
+import { QuartzGlassPane } from '../scene/OpticalMaterials';
 import { createNodePlaqueTexture } from '../scene/signage';
 import { getLoadHeatColor, type CampusThemePalette } from '../scene/themePalette';
 import type { ColorMode, CpuNode3D, FilterMode, HoverBadgeInfo } from '../types';
@@ -31,6 +32,7 @@ function BigMemTowerUnit({
 }) {
   const gltf = useGLTF(GLB_PATHS.bigmemTower);
   const [hovered, setHovered] = useState(false);
+  const isDark = theme.mode === 'dark';
 
   const { scene, fanL, fanR } = useMemo(() => {
     const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: isDimmed ? 0.34 : 1 });
@@ -65,30 +67,53 @@ function BigMemTowerUnit({
     }
   });
 
-  // Build stacked per-user resource slices inside the open glass showcase bay (Y: 0.20 -> 1.44, max H = 1.24)
   const slices = useMemo(() => {
     const maxH = 1.20;
-    const out: Array<{ key: string; yCenter: number; h: number; color: string }> = [];
+    const out: Array<{ key: string; yCenter: number; h: number; color: string; coreHdr: THREE.Color }> = [];
     let cursor = 0.20;
+    const makeHdr = (hex: string, free: boolean) =>
+      new THREE.Color(hex)
+        .lerp(new THREE.Color('#ffffff'), isDark ? 0.40 : 0.18)
+        .multiplyScalar(isDimmed ? 0.45 : free ? 1.02 : isDark ? 1.62 : 1.20);
+
     if (colorMode === 'owner' && node.topUsers.length > 0) {
       node.topUsers.forEach((u) => {
         const h = Math.max(0.08, Math.min(maxH - (cursor - 0.20), u.shareRatio * maxH));
         if (h > 0.04) {
-          out.push({ key: u.userKey, yCenter: cursor + h / 2, h: h - 0.02, color: u.colorHex });
+          out.push({
+            key: u.userKey,
+            yCenter: cursor + h / 2,
+            h: h - 0.022,
+            color: u.colorHex,
+            coreHdr: makeHdr(u.colorHex, false),
+          });
           cursor += h;
         }
       });
     } else if (node.coreRatio > 0.03) {
       const h = Math.max(0.10, Math.min(maxH, node.coreRatio * maxH));
-      out.push({ key: 'load', yCenter: cursor + h / 2, h, color: getLoadHeatColor(node.cpuUtilPct) });
+      const heat = getLoadHeatColor(node.cpuUtilPct);
+      out.push({
+        key: 'load',
+        yCenter: cursor + h / 2,
+        h,
+        color: heat,
+        coreHdr: makeHdr(heat, false),
+      });
       cursor += h;
     }
     const freeH = 0.20 + maxH - cursor;
     if (freeH > 0.06) {
-      out.push({ key: 'free', yCenter: cursor + freeH / 2, h: freeH - 0.02, color: theme.freeColor });
+      out.push({
+        key: 'free',
+        yCenter: cursor + freeH / 2,
+        h: freeH - 0.022,
+        color: theme.freeColor,
+        coreHdr: makeHdr(theme.freeColor, true),
+      });
     }
     return out;
-  }, [colorMode, node.topUsers, node.coreRatio, node.cpuUtilPct, theme.freeColor]);
+  }, [colorMode, node.topUsers, node.coreRatio, node.cpuUtilPct, theme.freeColor, isDimmed, isDark]);
 
   const plaqueTex = useMemo(
     () =>
@@ -133,33 +158,49 @@ function BigMemTowerUnit({
     >
       <primitive object={scene} />
 
-      {/* Per-User Colored Stacked Resource Blocks Inside Open Showcase Bay */}
-      {slices.map((sl) => (
-        <RoundedBox
-          key={sl.key}
-          args={[0.64, sl.h, 0.28]}
-          radius={0.022}
-          smoothness={2}
-          position={[0, sl.yCenter, 0.20]}
-        >
-          <meshStandardMaterial
-            color={sl.color}
-            emissive={sl.color}
-            emissiveIntensity={
-              isDimmed
-                ? 0.1
-                : sl.key === 'free'
-                  ? 0.22
-                  : theme.mode === 'dark'
-                    ? 0.85
-                    : 0.42
-            }
-            roughness={0.28}
-            transparent={sl.key === 'free' || isDimmed}
-            opacity={isDimmed ? 0.28 : sl.key === 'free' ? 0.34 : 0.94}
-          />
-        </RoundedBox>
-      ))}
+      {/* Translucent Jewel-Prism Per-User Memory Layers + Glowing Inner Core Bar */}
+      {slices.map((sl) => {
+        const isFree = sl.key === 'free';
+        return (
+          <group key={sl.key} position={[0, sl.yCenter, 0.20]}>
+            {/* Inner luminous energy core bar */}
+            {!isFree && (
+              <mesh renderOrder={1}>
+                <boxGeometry args={[0.46, Math.max(0.025, sl.h * 0.56), 0.11]} />
+                <meshBasicMaterial
+                  color={sl.coreHdr}
+                  toneMapped={false}
+                  transparent
+                  opacity={isDimmed ? 0.22 : 0.88}
+                />
+              </mesh>
+            )}
+            {/* Outer translucent acrylic prism */}
+            <RoundedBox args={[0.64, sl.h, 0.28]} radius={0.024} smoothness={2} renderOrder={2}>
+              <meshPhysicalMaterial
+                color={sl.color}
+                roughness={0.08}
+                clearcoat={0.9}
+                clearcoatRoughness={0.05}
+                transparent
+                opacity={isDimmed ? 0.20 : isFree ? 0.28 : isDark ? 0.64 : 0.74}
+                depthWrite={false}
+              />
+            </RoundedBox>
+            {/* Top prism bevel catchlight */}
+            <mesh position={[0, sl.h * 0.5 - 0.004, 0.138]} renderOrder={3}>
+              <planeGeometry args={[0.60, 0.014]} />
+              <meshBasicMaterial
+                color={sl.coreHdr}
+                toneMapped={false}
+                transparent
+                opacity={isDimmed ? 0.18 : 0.85}
+                depthWrite={false}
+              />
+            </mesh>
+          </group>
+        );
+      })}
 
       {/* Rising Coolant Pipe Micro-Bubbles */}
       {[0, 1, 2].map((bi) => (
@@ -171,43 +212,30 @@ function BigMemTowerUnit({
           position={[-0.39, 0.4 + bi * 0.3, 0.37]}
         >
           <sphereGeometry args={[0.024, 8, 8]} />
-          <meshBasicMaterial color={theme.serviceGlow} transparent opacity={isDimmed ? 0.15 : 0.8} />
+          <meshBasicMaterial
+            color={theme.serviceGlow}
+            toneMapped={false}
+            transparent
+            opacity={isDimmed ? 0.15 : 0.85}
+          />
         </mesh>
       ))}
 
-      {/* Front Glass Facade Tint */}
-      <mesh position={[0, 0.82, 0.35]}>
-        <planeGeometry args={[0.72, 1.24]} />
-        <meshPhysicalMaterial
-          color="#e0f2fe"
-          transparent
-          opacity={isDimmed ? 0.04 : 0.09}
-          roughness={0.05}
-          clearcoat={1}
-          clearcoatRoughness={0.04}
-          envMapIntensity={1.45}
-          depthWrite={false}
-        />
-      </mesh>
+      {/* Optical Quartz Showcase Window Pane */}
+      <QuartzGlassPane width={0.72} height={1.24} position={[0, 0.82, 0.355]} theme={theme} isDimmed={isDimmed} />
 
       {(isSelected || hovered) && (
         <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.66, 0.76, 28]} />
-          <meshBasicMaterial color={isSelected ? '#facc15' : theme.serviceColor} side={THREE.DoubleSide} />
+          <meshBasicMaterial color={isSelected ? '#facc15' : theme.serviceColor} toneMapped={false} side={THREE.DoubleSide} />
         </mesh>
       )}
 
-      {/* Physical Tilted Plaque */}
-      <group position={[0, 0.22, 0.68]} rotation={[-0.72, 0, 0]}>
-        <mesh castShadow>
-          <boxGeometry args={[1.66, 0.39, 0.04]} />
-          <meshStandardMaterial color={isSelected ? '#facc15' : theme.plaqueBorder} roughness={0.45} />
-        </mesh>
-        <mesh position={[0, 0, 0.023]}>
-          <planeGeometry args={[1.58, 0.35]} />
-          <meshBasicMaterial map={plaqueTex} transparent opacity={isDimmed ? 0.4 : 1} />
-        </mesh>
-      </group>
+      {/* Slim Floating Frosted-Acrylic Apron Plaque (Zero Solid Shadow Box!) */}
+      <mesh position={[0, 0.155, 0.72]} rotation={[-0.68, 0, 0]} renderOrder={6}>
+        <planeGeometry args={[1.72, 0.33]} />
+        <meshBasicMaterial map={plaqueTex} transparent opacity={isDimmed ? 0.36 : 0.98} depthWrite={false} />
+      </mesh>
     </group>
   );
 }
@@ -235,6 +263,7 @@ function CpuBladeRackUnit({
 }) {
   const gltf = useGLTF(GLB_PATHS.cpuBladeRack);
   const [hovered, setHovered] = useState(false);
+  const isDark = theme.mode === 'dark';
 
   const { scene, fanNode } = useMemo(() => {
     const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: isDimmed ? 0.34 : 1 });
@@ -252,7 +281,6 @@ function CpuBladeRackUnit({
     }
   });
 
-  // Paint the 8 horizontal LED sleds by owner share ratios (or load heatmap)
   const bladeColors = useMemo(() => {
     if (!node.ok) return Array(8).fill('#ef4444') as string[];
     const busyCount = Math.round(node.coreRatio * 8);
@@ -301,15 +329,17 @@ function CpuBladeRackUnit({
       {bladeColors.map((barColor, bi) => {
         const by = 0.22 + bi * 0.132;
         const isFree = barColor === theme.freeColor;
+        const hdrCol = new THREE.Color(barColor)
+          .lerp(new THREE.Color('#ffffff'), 0.28)
+          .multiplyScalar(isDimmed ? 0.5 : isFree ? 1.0 : isDark ? 1.48 : 1.25);
         return (
           <mesh key={bi} position={[0.04, by, 0.365]}>
-            <boxGeometry args={[0.48, 0.048, 0.025]} />
-            <meshStandardMaterial
-              color={barColor}
-              emissive={barColor}
-              emissiveIntensity={isDimmed ? 0.1 : isFree ? 0.35 : theme.mode === 'dark' ? 1.1 : 0.58}
-              transparent={isDimmed}
-              opacity={isDimmed ? 0.3 : 0.96}
+            <boxGeometry args={[0.48, 0.044, 0.022]} />
+            <meshBasicMaterial
+              color={hdrCol}
+              toneMapped={isFree}
+              transparent
+              opacity={isDimmed ? 0.28 : isFree ? 0.52 : 0.94}
             />
           </mesh>
         );
@@ -318,7 +348,7 @@ function CpuBladeRackUnit({
       {(isSelected || hovered) && (
         <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.52, 0.62, 24]} />
-          <meshBasicMaterial color={isSelected ? '#facc15' : theme.serviceColor} side={THREE.DoubleSide} />
+          <meshBasicMaterial color={isSelected ? '#facc15' : theme.serviceColor} toneMapped={false} side={THREE.DoubleSide} />
         </mesh>
       )}
     </group>
@@ -425,37 +455,52 @@ export function SlurmWaitingLounge({
 
   return (
     <group position={position}>
-      {/* Cozy Campus Shuttle Pavilion Platform */}
-      <RoundedBox args={[2.45, 0.08, 1.15]} radius={0.05} smoothness={2} position={[0, 0.04, 0]} receiveShadow>
-        <meshStandardMaterial color={theme.deckTop} roughness={0.58} />
+      {/* Frosted Crystal Shuttle Pavilion Platform */}
+      <RoundedBox args={[2.45, 0.075, 1.15]} radius={0.045} smoothness={3} position={[0, 0.038, 0]} receiveShadow>
+        <meshPhysicalMaterial color={theme.deckTop} roughness={0.18} clearcoat={0.8} />
       </RoundedBox>
-      {/* Back shelter pillars & sloped roof canopy */}
+      {/* Slender Brushed Anodized Pillars & Translucent Glass Canopy */}
       {[-0.95, 0.95].map((px) => (
         <mesh key={px} position={[px, 0.62, -0.38]} castShadow>
-          <cylinderGeometry args={[0.04, 0.045, 1.14, 12]} />
-          <meshStandardMaterial color={theme.windowFrame} roughness={0.44} />
+          <cylinderGeometry args={[0.032, 0.038, 1.14, 12]} />
+          <meshStandardMaterial color={theme.windowFrame} roughness={0.24} metalness={0.72} />
         </mesh>
       ))}
-      <RoundedBox args={[2.35, 0.09, 0.85]} radius={0.03} smoothness={2} position={[0, 1.22, -0.22]} rotation={[0.14, 0, 0]} castShadow>
-        <meshStandardMaterial color={theme.windowFrame} roughness={0.48} />
+      <RoundedBox
+        args={[2.35, 0.055, 0.86]}
+        radius={0.025}
+        smoothness={3}
+        position={[0, 1.21, -0.22]}
+        rotation={[0.14, 0, 0]}
+        renderOrder={3}
+      >
+        <meshPhysicalMaterial
+          color={theme.glassTint}
+          transparent
+          opacity={theme.mode === 'dark' ? 0.34 : 0.42}
+          roughness={0.06}
+          clearcoat={1}
+          envMapIntensity={2.2}
+          depthWrite={false}
+        />
       </RoundedBox>
-      {/* Oak waiting bench */}
-      <RoundedBox args={[1.6, 0.07, 0.30]} radius={0.02} smoothness={2} position={[0, 0.28, -0.32]} castShadow>
-        <meshStandardMaterial color={theme.oakRim} roughness={0.56} />
+      {/* Sleek Anodized Waiting Bench */}
+      <RoundedBox args={[1.56, 0.055, 0.28]} radius={0.02} smoothness={2} position={[0, 0.28, -0.32]} castShadow>
+        <meshStandardMaterial color={theme.plinthChassis} roughness={0.28} metalness={0.55} />
       </RoundedBox>
 
-      {/* Physical Departure Sign Board mounted cleanly on canopy (zero black box border) */}
-      <mesh position={[0, 1.39, 0.23]} rotation={[-0.22, 0, 0]}>
-        <planeGeometry args={[1.82, 0.42]} />
-        <meshBasicMaterial map={signTex} transparent />
+      {/* Translucent Frosted Departure Sign */}
+      <mesh position={[0, 1.38, 0.22]} rotation={[-0.26, 0, 0]} renderOrder={6}>
+        <planeGeometry args={[1.72, 0.34]} />
+        <meshBasicMaterial map={signTex} transparent depthWrite={false} />
       </mesh>
 
-      {/* Pulsing Mint Guide Arrow pointing to free GPU bays */}
+      {/* Pulsing HDR Mint Guide Arrow pointing to free GPU bays */}
       {freeTargets.length > 0 && (
         <group ref={arrowRef} position={[1.62, 0.06, -0.05]}>
           <mesh rotation={[-Math.PI / 2, 0, -Math.PI / 2]}>
-            <coneGeometry args={[0.18, 0.38, 3]} />
-            <meshBasicMaterial color={theme.freeColor} transparent opacity={0.9} />
+            <coneGeometry args={[0.17, 0.36, 3]} />
+            <meshBasicMaterial color={theme.freeGlow} toneMapped={false} transparent opacity={0.92} />
           </mesh>
         </group>
       )}
