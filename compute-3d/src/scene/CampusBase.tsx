@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo } from 'react';
 import { MeshReflectorMaterial, RoundedBox, useGLTF } from '@react-three/drei';
-import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLB_PATHS, cloneSceneWithShadows } from '../components/glbRegistry';
 import { QuartzGlassPane } from './OpticalMaterials';
@@ -30,99 +29,10 @@ const SHAFT_FRAG = /* glsl */ `
 export const CAMPUS_WIDTH = 20.4;
 export const CAMPUS_DEPTH = 12.8;
 
-function CampusTreeProp({
-  position,
-  scale = 1,
-  phase = 0,
-  paused = false,
-  reducedMotion = false,
-}: {
-  position: [number, number, number];
-  scale?: number;
-  phase?: number;
-  paused?: boolean;
-  reducedMotion?: boolean;
-}) {
+function CampusTreeProp({ position, scale = 1 }: { position: [number, number, number]; scale?: number }) {
   const gltf = useGLTF(GLB_PATHS.campusTree);
-  const { obj, canopy } = useMemo(() => {
-    const cloned = cloneSceneWithShadows(gltf.scene);
-    return {
-      obj: cloned,
-      canopy: cloned.getObjectByName('TreeCanopy') || null,
-    };
-  }, [gltf.scene]);
-
-  useFrame(({ clock }) => {
-    if (!canopy || paused || reducedMotion) return;
-    const t = clock.getElapsedTime() + phase;
-    canopy.rotation.z = Math.sin(t * 1.15) * 0.028;
-    canopy.rotation.x = Math.cos(t * 0.85) * 0.02;
-  });
-
+  const obj = useMemo(() => cloneSceneWithShadows(gltf.scene), [gltf.scene]);
   return <primitive object={obj} position={position} scale={scale} />;
-}
-
-/**
- * 36 GPU-instanced ambient drifting light motes in starry night mode, adding depth without label clutter.
- */
-function AmbientNightMotes({
-  visible,
-  paused,
-  reducedMotion,
-}: {
-  visible: boolean;
-  paused: boolean;
-  reducedMotion: boolean;
-}) {
-  const count = 36;
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const seeds = useMemo(() => {
-    const arr: Array<{ x: number; z: number; baseY: number; speed: number; phase: number; size: number }> = [];
-    for (let i = 0; i < count; i += 1) {
-      const a = (i * 2.39996) % (Math.PI * 2);
-      const r = 1.8 + ((i * 7) % 10) * 0.82;
-      arr.push({
-        x: Math.cos(a) * r * 1.15,
-        z: Math.sin(a) * r * 0.64,
-        baseY: 0.9 + (i % 6) * 0.36,
-        speed: 0.16 + (i % 5) * 0.045,
-        phase: i * 1.37,
-        size: 0.022 + (i % 3) * 0.009,
-      });
-    }
-    return arr;
-  }, []);
-
-  useFrame(({ clock }) => {
-    const inst = meshRef.current;
-    if (!inst || !visible) return;
-    const t = paused || reducedMotion ? 0 : clock.getElapsedTime();
-    for (let i = 0; i < count; i += 1) {
-      const s = seeds[i]!;
-      const cycle = (t * s.speed + s.phase) % 1;
-      const y = s.baseY + cycle * 1.85;
-      const fade = Math.sin(cycle * Math.PI);
-      dummy.position.set(
-        s.x + Math.sin(t * 0.55 + s.phase) * 0.24,
-        y,
-        s.z + Math.cos(t * 0.48 + s.phase) * 0.22,
-      );
-      dummy.scale.setScalar(s.size * (0.45 + fade * 0.75));
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-    }
-    inst.instanceMatrix.needsUpdate = true;
-  });
-
-  if (!visible) return null;
-
-  return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, count]} renderOrder={5}>
-      <octahedronGeometry args={[1, 0]} />
-      <meshBasicMaterial color="#7dd3fc" toneMapped={false} transparent opacity={0.62} depthWrite={false} />
-    </instancedMesh>
-  );
 }
 
 function CampusStreetLamp({
@@ -220,18 +130,14 @@ function WindowLightShafts({ theme }: { theme: CampusThemePalette }) {
 
 export function CampusBase({
   theme,
-  paused = false,
-  reducedMotion = false,
   onClearSelection,
 }: {
   theme: CampusThemePalette;
-  paused?: boolean;
-  reducedMotion?: boolean;
   onClearSelection: () => void;
 }) {
   const aiZoneTex = useMemo(() => createZoneFloorTexture('AI 加速工坊', '晶柱液位 = 显存 · 颜色 = 占用者', theme), [theme]);
   const cpuZoneTex = useMemo(() => createZoneFloorTexture('CPU 与大内存', '透光棱镜层 = 分人占比', theme), [theme]);
-  const llmZoneTex = useMemo(() => createZoneFloorTexture('大模型天文穹顶', '公共推理网关', theme), [theme]);
+  const llmZoneTex = useMemo(() => createZoneFloorTexture('大模型推理穹顶', '权重常驻显存 · 内网 API 直连', theme), [theme]);
   const terrazzoMaps = useMemo(() => getTerrazzoMicroMaps(), []);
   const brushedMaps = useMemo(() => getBrushedMetalMicroMaps(), []);
   const brushedNormalScale = useMemo(() => new THREE.Vector2(0.12, 0.12), []);
@@ -454,15 +360,12 @@ export function CampusBase({
       {/* Diagonal Sunlit / Starlit Volumetric Window Beams */}
       {theme.shaftOpacity > 0.01 && <WindowLightShafts theme={theme} />}
 
-      {/* Starry Night Ambient Floating Light Motes */}
-      <AmbientNightMotes visible={isDark} paused={paused} reducedMotion={reducedMotion} />
-
-      {/* Miniature Architectural Campus Trees with Gentle Breeze Sway */}
-      <CampusTreeProp position={[-9.25, 0.02, 5.35]} scale={1.08} phase={0.0} paused={paused} reducedMotion={reducedMotion} />
-      <CampusTreeProp position={[8.95, 0.02, 4.95]} scale={1.14} phase={1.4} paused={paused} reducedMotion={reducedMotion} />
-      <CampusTreeProp position={[9.05, 0.02, -3.25]} scale={0.94} phase={2.7} paused={paused} reducedMotion={reducedMotion} />
-      <CampusTreeProp position={[6.95, 0.02, 4.35]} scale={0.82} phase={4.1} paused={paused} reducedMotion={reducedMotion} />
-      <CampusTreeProp position={[-9.25, 0.02, -3.05]} scale={0.88} phase={5.3} paused={paused} reducedMotion={reducedMotion} />
+      {/* Calm Architectural Scale Campus Trees (zero decorative motion distracting from telemetry!) */}
+      <CampusTreeProp position={[-9.25, 0.02, 5.35]} scale={1.08} />
+      <CampusTreeProp position={[8.95, 0.02, 4.95]} scale={1.14} />
+      <CampusTreeProp position={[9.05, 0.02, -3.25]} scale={0.94} />
+      <CampusTreeProp position={[6.95, 0.02, 4.35]} scale={0.82} />
+      <CampusTreeProp position={[-9.25, 0.02, -3.05]} scale={0.88} />
 
       {/* Translucent Glass-Globe Courtyard Lamps */}
       <CampusStreetLamp position={[-3.35, 0.02, 5.2]} theme={theme} />

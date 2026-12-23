@@ -3,8 +3,8 @@ import {
   fmtStorageGib,
   getUserDisplayParts,
   parseStorageVolumeDisplay,
-} from "../cost/format.js?v=20261223v12";
-import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261223v12";
+} from "../cost/format.js?v=20261223v13";
+import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261223v13";
 
 export function renderHeaderBar({
   cfg,

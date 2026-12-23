@@ -164,6 +164,13 @@ export interface RawComputeSnapshotV2 {
       runningJobs?: number;
       pendingJobs?: number;
     };
+    partitions?: Array<{
+      id?: string;
+      label?: string;
+      isSubsetOf?: string | null;
+      runningJobs?: number;
+      pendingJobs?: number;
+    }>;
   };
   nodes?: RawComputeNode[];
   storageVolumes?: RawStorageVolume[];

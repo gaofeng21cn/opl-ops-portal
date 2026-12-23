@@ -537,11 +537,13 @@ export function buildCommonsSceneGraph(
       isWideHost: isWide,
       isInferenceService,
       serviceSummary:
-        liveServices.size > 0
-          ? [...liveServices].join(' + ')
-          : isInferenceService && serviceCards === 0
-            ? '当前无常驻服务加载'
-            : String(h.serviceSummary || '公共大模型推理网关'),
+        isInferenceService && h.inferenceRuntime?.servingSummary
+          ? String(h.inferenceRuntime.servingSummary)
+          : liveServices.size > 0
+            ? [...liveServices].join(' + ')
+            : isInferenceService && serviceCards === 0
+              ? '当前无常驻服务加载'
+              : String(h.serviceSummary || '公共大模型推理网关'),
       position: centerPos,
       deckSize: [deckW, deckD],
       freeCards,
@@ -755,32 +757,55 @@ export function buildCommonsSceneGraph(
   const loungePos: [number, number, number] = [-5.85, 0, 4.95];
   const pendingJobs = Number(snap.scheduler?.summary?.pendingJobs) || 0;
   const runningJobs = Number(snap.scheduler?.summary?.runningJobs) || 0;
+  const queuedParts = (Array.isArray(snap.scheduler?.partitions) ? snap.scheduler!.partitions! : [])
+    .filter((p) => (Number(p.pendingJobs) || 0) > 0)
+    .sort((a, b) => (Number(b.pendingJobs) || 0) - (Number(a.pendingJobs) || 0));
+  const queueBreakdownText =
+    queuedParts.length > 0
+      ? queuedParts
+          .slice(0, 3)
+          .map((p) => `${p.id || p.label} 排队 ${p.pendingJobs}`)
+          .join(' · ')
+      : pendingJobs > 0
+        ? `队列等待 ${pendingJobs} 项作业配额`
+        : '全部队列畅通无排队';
+
   const queuedAvatarCount = Math.min(3, pendingJobs);
   for (let qi = 0; qi < queuedAvatarCount; qi += 1) {
+    const partHint = queuedParts[qi % Math.max(1, queuedParts.length)];
     avatars.push({
       id: `avatar:queue:${qi}`,
       userId: `queue_${qi + 1}`,
       userKey: `queue_${qi + 1}`,
-      displayName: `排队作业 #${qi + 1}`,
+      displayName: partHint?.id ? `待调度作业 (${partHint.id})` : `排队作业 #${qi + 1}`,
       colorHex: '#64748b',
       stance: 'queued',
       isViewer: false,
       nodeId: 'slurm-queue',
       worldPos: [loungePos[0] - 0.52 + qi * 0.52, 0, loungePos[2] - 0.04],
       rotationY: 0.45,
-      summaryTag: '候车等待配额 · 绿灯分区可直连',
+      summaryTag: `${queueBreakdownText} · 等待对应分区释放资源`,
     });
   }
 
-  // Build Macro Data Logistics Routes (Data Harbor <-> Active Compute Territories <-> LLM Dome)
+  // Build Semantic Storage <-> Active Compute I/O Routes:
+  // 1) Public LLM Inference (DeepSeek/Helios) weights stay resident in VRAM and serve :8001 API -> ZERO storage shuttles!
+  // 2) Dozing/Hold territories (<=5% util) or read-only Cold Archive vaults -> ZERO storage shuttles!
+  // 3) Active AI GPU training routes bind to ICFS #1 AI pool; active BigMem/CPU compute routes bind to ICFS #2 Bio pool.
   const logisticsRoutes: LogisticsRoute3D[] = [];
-  const primarySilo = storageUnits.find((s) => s.archetype === 'silo_primary') || storageUnits[0];
-  const bioSilo = storageUnits.find((s) => s.archetype === 'silo_active') || primarySilo;
+  const writableSilos = storageUnits.filter((s) => !s.readOnly && s.archetype !== 'cold_vault');
+  const primarySilo = writableSilos.find((s) => s.archetype === 'silo_primary') || writableSilos[0];
+  const bioSilo = writableSilos.find((s) => s.archetype === 'silo_active') || primarySilo;
   const corridorZ = -2.42;
 
   if (primarySilo) {
     accelPlatforms.forEach((plat) => {
+      if (!plat.ok) return;
       plat.territories.forEach((terr, ti) => {
+        const activeCardsInTerr = Math.max(0, terr.cardCount - terr.holdCount);
+        // Dozing/Hold territories have zero active dataset/checkpoint I/O!
+        if (activeCardsInTerr <= 0 || terr.avgUtilPct < 8) return;
+
         const destX = plat.position[0] + terr.localCenter[0];
         const destZ = plat.position[2] + terr.localCenter[1] - terr.localSize[1] * 0.35;
         const src = primarySilo.position;
@@ -797,62 +822,49 @@ export function buildCommonsSceneGraph(
           id: `route:${plat.nodeId}:${terr.userKey}:${ti}`,
           userKey: terr.userKey,
           ownerLabel: terr.displayName,
+          sourceSiloId: primarySilo.id,
+          sourceTitle: primarySilo.shortTitle,
           targetNodeId: plat.nodeId,
           targetKind: 'gpu',
           colorHex: terr.colorHex,
-          intensity: terr.hasHold && terr.avgUtilPct <= 6 ? 0.1 : Math.max(0.28, Math.min(1, terr.avgUtilPct / 100)),
-          isHold: terr.hasHold && terr.avgUtilPct <= 6,
+          intensity: Math.max(0.24, Math.min(1, terr.avgUtilPct / 100)),
           points: pts,
-          label: `${terr.displayName} → ${plat.nodeId}`,
+          label: `${terr.displayName} · ${primarySilo.shortTitle} ⇄ ${plat.nodeId}`,
         });
       });
     });
 
     if (bioSilo) {
       cpuNodes
-        .filter((c) => c.archetype === 'bigmem' && c.topUsers.length > 0 && c.ok)
-        .forEach((node) => {
+        .filter((c) => c.ok && !c.isDrained && c.topUsers.length > 0 && c.cpuUtilPct >= 10)
+        .sort((a, b) => (a.archetype === 'bigmem' ? -1 : 1) - (b.archetype === 'bigmem' ? -1 : 1) || b.cpuUtilPct - a.cpuUtilPct)
+        .slice(0, 4)
+        .forEach((node, ci) => {
           const lead = node.topUsers[0]!;
+          const laneOff = node.archetype === 'bigmem' ? 0.0 : (ci % 2 === 0 ? 0.12 : -0.12);
           logisticsRoutes.push({
             id: `route:${node.nodeId}:${lead.userKey}`,
             userKey: lead.userKey,
             ownerLabel: lead.displayName,
+            sourceSiloId: bioSilo.id,
+            sourceTitle: bioSilo.shortTitle,
             targetNodeId: node.nodeId,
-            targetKind: 'bigmem',
+            targetKind: node.archetype === 'bigmem' ? 'bigmem' : 'cpu',
             colorHex: lead.colorHex,
-            intensity: Math.max(0.25, Math.min(1, node.cpuUtilPct / 100)),
-            isHold: false,
+            intensity: Math.max(0.22, Math.min(1, node.cpuUtilPct / 100)),
             points: [
               [bioSilo.position[0], 0.08, bioSilo.position[2] + 0.85],
-              [bioSilo.position[0] * 0.5 + node.position[0] * 0.5, 0.08, corridorZ],
-              [node.position[0], 0.08, corridorZ],
+              [bioSilo.position[0] * 0.5 + node.position[0] * 0.5, 0.08, corridorZ + laneOff],
+              [node.position[0], 0.08, corridorZ + laneOff],
               [node.position[0], 0.08, node.position[2] - 0.55],
             ],
-            label: `${lead.displayName} → ${node.nodeId}`,
+            label: `${lead.displayName} · ${bioSilo.shortTitle} ⇄ ${node.nodeId}`,
           });
         });
     }
-
-    llmReactors.forEach((reactor) => {
-      logisticsRoutes.push({
-        id: `route:${reactor.nodeId}:service`,
-        userKey: '',
-        ownerLabel: '公共推理',
-        targetNodeId: reactor.nodeId,
-        targetKind: 'llm',
-        colorHex: '#0ea5e9',
-        intensity: Math.max(0.45, Math.min(1, reactor.avgUtilPct / 100)),
-        isHold: false,
-        points: [
-          [primarySilo.position[0], 0.08, primarySilo.position[2] + 0.85],
-          [1.6, 0.08, corridorZ - 0.14],
-          [reactor.position[0], 0.08, corridorZ - 0.14],
-          [reactor.position[0], 0.08, reactor.position[2] - 1.15],
-        ],
-        label: `公共推理流 → ${reactor.nodeId}`,
-      });
-    });
   }
+
+  const activeIoSiloIds = Array.from(new Set(logisticsRoutes.map((r) => r.sourceSiloId)));
 
   // Build Cross-Node User Constellation Profiles
   const nodePosLookup = new Map<string, [number, number, number]>();
@@ -1005,6 +1017,8 @@ export function buildCommonsSceneGraph(
     avatars,
     users,
     logisticsRoutes,
+    activeIoSiloIds,
+    queueBreakdownText,
     loungePos,
     freeDispatchTargets,
   };

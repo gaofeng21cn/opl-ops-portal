@@ -226,16 +226,16 @@ export function createShuttleTagTexture(
   isDark: boolean,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 420;
+  canvas.width = 650;
   canvas.height = 88;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 420, 88);
-    ctx.fillStyle = isDark ? 'rgba(15, 25, 44, 0.86)' : 'rgba(255, 255, 255, 0.90)';
+    ctx.clearRect(0, 0, 650, 88);
+    ctx.fillStyle = isDark ? 'rgba(15, 25, 44, 0.88)' : 'rgba(255, 255, 255, 0.92)';
     ctx.strokeStyle = colorHex;
     ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.roundRect(6, 6, 408, 76, 24);
+    ctx.roundRect(6, 6, 638, 76, 24);
     ctx.fill();
     ctx.stroke();
 
@@ -245,11 +245,11 @@ export function createShuttleTagTexture(
     ctx.fill();
 
     ctx.fillStyle = isDark ? '#f8fafc' : '#0f172a';
-    ctx.font = '600 28px "PingFang SC", "Hiragino Sans GB", -apple-system, system-ui, sans-serif';
+    ctx.font = '600 26px "PingFang SC", "Hiragino Sans GB", -apple-system, system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const clipped = label.length > 16 ? `${label.slice(0, 16)}…` : label;
-    ctx.fillText(clipped, 62, 45);
+    const clipped = label.length > 36 ? `${label.slice(0, 35)}…` : label;
+    ctx.fillText(clipped, 60, 45, 566);
   }
   return setupTex(canvas);
 }

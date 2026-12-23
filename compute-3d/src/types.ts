@@ -69,6 +69,13 @@ export interface RawComputeNode {
   hardwareGroup?: string;
   nodeMode?: string;
   serviceSummary?: string;
+  inferenceRuntime?: {
+    servingSummary?: string;
+    maintenanceSummary?: string;
+    servingCards?: number;
+    maintenanceCards?: number;
+    ports?: string[];
+  };
   ok?: boolean;
   cpuCores?: number;
   cpuCoresTotal?: number;
@@ -134,6 +141,13 @@ export interface RawComputeSnapshotV2 {
       runningJobs?: number;
       pendingJobs?: number;
     };
+    partitions?: Array<{
+      id?: string;
+      label?: string;
+      isSubsetOf?: string | null;
+      runningJobs?: number;
+      pendingJobs?: number;
+    }>;
   };
   nodes?: RawComputeNode[];
   storageVolumes?: RawStorageVolume[];
@@ -291,11 +305,12 @@ export interface LogisticsRoute3D {
   id: string;
   userKey: string;
   ownerLabel: string;
+  sourceSiloId: string;
+  sourceTitle: string;
   targetNodeId: string;
-  targetKind: 'gpu' | 'bigmem' | 'cpu' | 'llm';
+  targetKind: 'gpu' | 'bigmem' | 'cpu';
   colorHex: string;
-  intensity: number; // 0..1 drives shuttle speed & count
-  isHold: boolean;
+  intensity: number; // 0..1 active compute load driving shuttle cadence & speed
   points: Array<[number, number, number]>;
   label: string;
 }
@@ -352,6 +367,8 @@ export interface CommonsSceneGraph {
   avatars: ResearcherAvatar3D[];
   users: UserConstellationProfile[];
   logisticsRoutes: LogisticsRoute3D[];
+  activeIoSiloIds: string[];
+  queueBreakdownText: string;
   loungePos: [number, number, number];
   freeDispatchTargets: Array<{ label: string; pos: [number, number, number] }>;
 }
