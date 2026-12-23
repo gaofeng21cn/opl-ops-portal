@@ -3075,6 +3075,53 @@ class PortalEngineTests(unittest.TestCase):
         self.assertTrue(px_index.is_file(), f"Missing built bundle: {px_index}")
         self.assertIn("2.5D 像素", px_index.read_text(encoding="utf-8"))
 
+    def test_responsive_subgrid_and_narrow_viewport_css_invariants(self) -> None:
+        import pathlib
+        import re
+
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        portal_css = (repo_root / "web" / "styles" / "portal.css").read_text(encoding="utf-8")
+        compute_css = (repo_root / "web" / "styles" / "compute.css").read_text(encoding="utf-8")
+        infra_css = (repo_root / "web" / "styles" / "infra.css").read_text(encoding="utf-8")
+        cost_css = (repo_root / "web" / "styles" / "cost.css").read_text(encoding="utf-8")
+
+        # 1. Subgrid cards must never carry inline-size containment on article.kpi-card / article.card
+        kpi_block = re.search(r"article\.kpi-card,\s*article\.card\s*\{([^}]*)\}", portal_css)
+        self.assertIsNotNone(kpi_block)
+        self.assertNotIn("container-type", kpi_block.group(1))
+
+        # 2. Every grid-template-rows: subgrid declaration must pair explicit single-track column sizing
+        for css_name, css_body in (
+            ("portal.css", portal_css),
+            ("compute.css", compute_css),
+            ("infra.css", infra_css),
+            ("cost.css", cost_css),
+        ):
+            blocks = [b for b in css_body.split("}") if "grid-template-rows: subgrid" in b]
+            self.assertGreater(len(blocks), 0, f"Expected subgrid blocks in {css_name}")
+            for blk in blocks:
+                self.assertIn(
+                    "grid-template-columns: minmax(0, 1fr)",
+                    blk,
+                    f"Missing explicit column sizing on subgrid block in {css_name}: {blk[-120:]}",
+                )
+
+        # 3. Cost ledger wide 8-column table keeps horizontal scroll active below 1360px
+        self.assertIn("@media (min-width: 1360px)", cost_css)
+        self.assertNotIn("@media (min-width: 1024px)", cost_css)
+
+        # 4. Built 3D & Pixel stage bundles link existing hashed CSS assets with narrow-viewport guards
+        for slug, marker in (
+            ("compute-3d", "calc(100% - 52px)"),
+            ("compute-pixel", "calc(100% - 118px)"),
+        ):
+            idx_html = (repo_root / "web" / slug / "index.html").read_text(encoding="utf-8")
+            m_css = re.search(r"\./assets/(index-[A-Za-z0-9_-]+\.css)", idx_html)
+            self.assertIsNotNone(m_css, f"Missing hashed stylesheet in web/{slug}/index.html")
+            css_file = repo_root / "web" / slug / "assets" / m_css.group(1)
+            self.assertTrue(css_file.is_file(), f"Missing stylesheet asset: {css_file}")
+            self.assertIn(marker, css_file.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

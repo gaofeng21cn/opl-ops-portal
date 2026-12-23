@@ -89,7 +89,8 @@ body {
   inset-block-start: calc(100% + 8px);
   inset-inline-start: 0;
   z-index: 120;
-  inline-size: min(468px, calc(100vw - 24px));
+  inline-size: min(468px, calc(100vw - 36px));
+  max-inline-size: calc(100dvw - 36px);
   border-radius: var(--opl-r-card);
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-surface);
@@ -130,8 +131,16 @@ body {
 }
 
 @media (max-width: 480px) {
+  .opl-switcher__panel {
+    inline-size: calc(100vw - 28px);
+    max-inline-size: calc(100dvw - 28px);
+  }
   .opl-switcher__grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .opl-switcher__foot {
+    flex-wrap: wrap;
+    white-space: normal;
   }
 }
 
@@ -743,6 +752,7 @@ button.banner-stat-pill:hover {
   }
   .portals-grid > article.card {
     grid-row: span 3;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 9px;
   }
@@ -761,12 +771,14 @@ button.banner-stat-pill:hover {
   }
   .pools-grid:not(:has(> article.kpi-card:not(.is-full-kpi))) > article.kpi-card {
     grid-row: span 6;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 8px;
   }
   .pools-grid:not(:has(> article.kpi-card:not(.is-full-kpi))) > article.kpi-card > .kpi-body {
     grid-row: span 4;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 8px;
   }
@@ -781,6 +793,7 @@ button.banner-stat-pill:hover {
   .portals-grid > article.card {
     grid-column: span 2;
     grid-row: span 3;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 9px;
   }
@@ -795,12 +808,12 @@ button.banner-stat-pill:hover {
 
 article.kpi-card,
 article.card {
-  container-type: inline-size;
   background: var(--opl-bg-surface);
   border: 1px solid var(--opl-border);
   border-radius: var(--opl-r-card);
   padding: 14px 17px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
   gap: 9px;
   min-inline-size: 0;

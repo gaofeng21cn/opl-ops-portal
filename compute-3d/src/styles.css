@@ -68,6 +68,7 @@ body,
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  max-width: calc(100% - 132px);
   pointer-events: none;
 }
 
@@ -195,6 +196,9 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 5px 13px;
   border-radius: 999px;
   background: var(--c3d-surface);
@@ -591,6 +595,58 @@ body,
 }
 .c3d-btn-ghost:hover {
   border-color: var(--c3d-border-strong);
+}
+
+@media (max-width: 640px) {
+  .c3d-hud-topleft {
+    top: 8px;
+    left: 8px;
+    gap: 5px;
+    max-width: calc(100% - 52px);
+  }
+  .c3d-seg-group {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .c3d-hud-topright {
+    top: 8px;
+    right: 8px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .c3d-hud-topright .c3d-icon-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  .c3d-hud-topright .c3d-icon-btn > span {
+    display: none;
+  }
+  .c3d-seg-btn {
+    padding: 3.5px 7px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .c3d-icon-btn {
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+  .c3d-top-pill {
+    top: 78px;
+    left: 8px;
+    transform: none;
+    max-width: calc(100% - 52px);
+    padding: 4px 10px;
+    font-size: 11px;
+  }
+  .c3d-inspector {
+    top: 136px;
+    right: 8px;
+    width: calc(100% - 16px);
+    max-height: calc(100% - 188px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

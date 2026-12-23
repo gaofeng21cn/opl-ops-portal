@@ -136,7 +136,7 @@
 }
 .compute-slot-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(134px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 134px), 1fr));
   gap: 6px;
 }
 .compute-slot-tile {
@@ -194,7 +194,7 @@
 
 .compute-sys-meters {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
   gap: 7px 11px;
 }
 .compute-meter-item {
@@ -256,6 +256,7 @@
   }
   .compute-rail-card {
     grid-row: span 3;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 5px;
     padding: 12px 15px;
@@ -315,6 +316,16 @@
   flex-wrap: nowrap;
   min-inline-size: 0;
   overflow: hidden;
+}
+@media (max-width: 520px) {
+  .compute-host-head-top {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .compute-host-head-top > .compute-node-top {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
 }
 .compute-host-head-top .compute-node-title {
   white-space: nowrap;
@@ -409,6 +420,7 @@
   }
   .compute-host-card.is-std-host {
     grid-row: span 4;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 7px;
   }
@@ -435,6 +447,7 @@
   }
   .compute-host-card.is-std-host {
     grid-row: span 4;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 7px;
   }
@@ -592,6 +605,7 @@
   }
   .compute-part-card {
     grid-row: span 4;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 8px;
   }
@@ -631,6 +645,7 @@
   }
   .compute-storage-grid.is-writable-hero > .compute-pool-card {
     grid-row: span 5;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 6px;
   }

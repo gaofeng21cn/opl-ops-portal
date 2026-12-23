@@ -213,7 +213,7 @@ main.cost-stage {
 .cost-main-card {
   padding: 18px 20px;
 }
-@media (min-width: 1024px) {
+@media (min-width: 1360px) {
   .cost-main-card {
     overflow: visible;
   }
@@ -617,8 +617,8 @@ button.cost-kpi-action.is-active {
   border-color: var(--opl-accent);
 }
 
-/* Sticky FinOps Ledger Table & Mobile Sticky Column */
-@media (min-width: 1024px) {
+/* Sticky FinOps Ledger Table & Mobile/Tablet Sticky Column */
+@media (min-width: 1360px) {
   .cost-table-scroll {
     overflow: visible;
   }
@@ -631,10 +631,11 @@ button.cost-kpi-action.is-active {
     box-shadow: 0 1px 0 var(--opl-border);
   }
 }
-@media (max-width: 1023px) {
+@media (max-width: 1359px) {
   .cost-table-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    max-inline-size: 100%;
   }
   .cost-ledger-table .compute-th-sticky-col,
   .cost-ledger-table .cost-td-sticky-col {
@@ -896,6 +897,7 @@ button.cost-kpi-action.is-active {
 @media (min-width: 981px) {
   .cost-rate-col {
     grid-row: span 3;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 8px;
   }
@@ -909,6 +911,7 @@ button.cost-kpi-action.is-active {
 @media (min-width: 921px) {
   .cost-my-tile {
     grid-row: span 4;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 3px;
   }
@@ -930,6 +933,7 @@ button.cost-kpi-action.is-active {
   .cost-bento-kpi {
     display: grid;
     grid-row: span 4;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 5px;
     margin: 0;
@@ -957,6 +961,7 @@ button.cost-kpi-action.is-active {
   .cost-main-card .compute-tier-chip {
     display: grid;
     grid-row: span 2;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 4px;
     margin: 0;

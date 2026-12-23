@@ -199,6 +199,7 @@
   padding: 9px 8px;
   display: grid;
   grid-row: span 2;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: subgrid;
   row-gap: 8px;
   box-shadow: var(--opl-shadow-card);
@@ -469,8 +470,17 @@
   font-size: 0.65rem;
   line-height: 1;
 }
+.rack-unit.is-half {
+  padding: 2px 4px;
+}
+.rack-unit.is-half .rack-unit__id {
+  gap: 3px;
+}
 .rack-unit.is-half .rack-unit__name {
   font-size: 0.655rem;
+}
+.rack-unit.is-half .rack-unit__tags {
+  display: none;
 }
 .rack-unit__tags {
   display: inline-flex;
@@ -1843,6 +1853,7 @@
   box-shadow: var(--opl-shadow-card);
   display: grid;
   grid-row: span 3;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: subgrid;
   row-gap: 6px;
   cursor: pointer;
