@@ -234,7 +234,6 @@ export function CampusBase({
   const llmZoneTex = useMemo(() => createZoneFloorTexture('大模型天文穹顶', '公共推理网关', theme), [theme]);
   const terrazzoMaps = useMemo(() => getTerrazzoMicroMaps(), []);
   const brushedMaps = useMemo(() => getBrushedMetalMicroMaps(), []);
-  const terrazzoNormalScale = useMemo(() => new THREE.Vector2(0.14, 0.14), []);
   const brushedNormalScale = useMemo(() => new THREE.Vector2(0.12, 0.12), []);
 
   useEffect(() => {
@@ -327,20 +326,18 @@ export function CampusBase({
       <mesh position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[CAMPUS_WIDTH, CAMPUS_DEPTH]} />
         <MeshReflectorMaterial
-          resolution={256}
-          blur={[320, 110]}
+          resolution={512}
+          blur={[320, 80]}
           mixBlur={1}
           mixStrength={theme.floorReflectStrength}
           mirror={0.24}
-          roughness={0.78}
-          metalness={0.0}
+          roughness={0.62}
+          metalness={0.04}
           roughnessMap={terrazzoMaps.roughnessMap}
-          normalMap={terrazzoMaps.normalMap}
-          normalScale={terrazzoNormalScale}
           color={theme.terrazzoFloor}
           depthScale={0.2}
           minDepthThreshold={0.82}
-          maxDepthThreshold={1.0}
+          maxDepthThreshold={1.22}
         />
       </mesh>
       {/* Solid thin floor backing under reflector plane */}
