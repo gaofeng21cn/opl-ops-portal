@@ -454,12 +454,28 @@ export function AccelPlatformDeck({
 
   return (
     <group position={platform.position}>
-      {/* Frosted Satin Crystal-Ceramic Platform Deck */}
+      {/* Warm Honey-Oak Architectural Sub-Plinth Trim */}
       <RoundedBox
-        args={[w, 0.135, d]}
-        radius={0.065}
+        args={[w + 0.08, 0.045, d + 0.08]}
+        radius={0.03}
+        smoothness={3}
+        position={[0, 0.023, 0]}
+        receiveShadow
+      >
+        <meshStandardMaterial
+          color={theme.wallCap}
+          roughness={0.54}
+          transparent={platformDimmed}
+          opacity={platformDimmed ? 0.42 : 1}
+        />
+      </RoundedBox>
+
+      {/* Warm Ivory Satin Museum Ceramic Platform Deck */}
+      <RoundedBox
+        args={[w, 0.115, d]}
+        radius={0.055}
         smoothness={4}
-        position={[0, 0.068, 0]}
+        position={[0, 0.082, 0]}
         receiveShadow
         castShadow
         onClick={(e) => {
@@ -469,11 +485,11 @@ export function AccelPlatformDeck({
       >
         <meshPhysicalMaterial
           color={theme.deckTop}
-          roughness={0.18}
-          metalness={0.04}
-          clearcoat={0.85}
-          clearcoatRoughness={0.08}
-          envMapIntensity={0.85}
+          roughness={0.34}
+          metalness={0.03}
+          clearcoat={0.45}
+          clearcoatRoughness={0.16}
+          envMapIntensity={0.68}
           transparent={platformDimmed}
           opacity={platformDimmed ? 0.42 : 1}
         />
@@ -585,12 +601,14 @@ export function LlmReactorDomeUnit({
   onHover: (info: HoverBadgeInfo) => void;
 }) {
   const gltf = useGLTF(GLB_PATHS.llmReactorDome);
+  const stanchionGltf = useGLTF(GLB_PATHS.museumStanchionRing);
   const [hovered, setHovered] = useState(false);
   const dim = isDimmed || filterMode !== 'all';
   const isDark = theme.mode === 'dark';
 
-  const { scene, coreNode, outerRing, innerRing } = useMemo(() => {
+  const { scene, stanchionsScene, coreNode, outerRing, innerRing } = useMemo(() => {
     const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: dim ? 0.36 : 1 });
+    const stanchions = cloneSceneWithShadows(stanchionGltf.scene, { dimFactor: dim ? 0.36 : 1 });
     let c: THREE.Object3D | null = null;
     let rOut: THREE.Object3D | null = null;
     let rIn: THREE.Object3D | null = null;
@@ -601,11 +619,12 @@ export function LlmReactorDomeUnit({
     });
     return {
       scene: cloned,
+      stanchionsScene: stanchions,
       coreNode: c as THREE.Object3D | null,
       outerRing: rOut as THREE.Object3D | null,
       innerRing: rIn as THREE.Object3D | null,
     };
-  }, [gltf.scene, dim]);
+  }, [gltf.scene, stanchionGltf.scene, dim]);
 
   const wave1Ref = useRef<THREE.Mesh>(null);
   const wave2Ref = useRef<THREE.Mesh>(null);
@@ -724,6 +743,8 @@ export function LlmReactorDomeUnit({
       }}
     >
       <primitive object={scene} />
+      {/* Two Point Museum Ceremonial Brass Stanchions, Velvet Ropes & Angled Exhibit Lectern */}
+      <primitive object={stanchionsScene} position={[0, 0.02, 0]} />
 
       {/* Hero Physical Refractive Crystal Observatory Dome (<MeshTransmissionMaterial>) */}
       <mesh position={[0, 0.27, 0]}>

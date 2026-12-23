@@ -3,7 +3,16 @@ import { MeshReflectorMaterial, RoundedBox, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { GLB_PATHS, cloneSceneWithShadows } from '../components/glbRegistry';
 import { QuartzGlassPane } from './OpticalMaterials';
-import { getBrushedMetalMicroMaps, getTerrazzoMicroMaps } from './ProceduralMicroMaps';
+import {
+  createCleanroomTileTexture,
+  createDioramaNameplateTexture,
+  createHerringboneOakTexture,
+  createMuseumRotundaMedallionTexture,
+  getBrushedMetalMicroMaps,
+  getPlasterMicroMaps,
+  getTerrazzoMicroMaps,
+  getWoodGrainMicroMaps,
+} from './ProceduralMicroMaps';
 import { createZoneFloorTexture } from './signage';
 import type { CampusThemePalette } from './themePalette';
 
@@ -35,6 +44,67 @@ function CampusTreeProp({ position, scale = 1 }: { position: [number, number, nu
   return <primitive object={obj} position={position} scale={scale} />;
 }
 
+function CampusLoungePropsSet({
+  position,
+  rotation = [0, 0, 0],
+}: {
+  position: [number, number, number];
+  rotation?: [number, number, number];
+}) {
+  const gltf = useGLTF(GLB_PATHS.campusLoungeProps);
+  const obj = useMemo(() => cloneSceneWithShadows(gltf.scene), [gltf.scene]);
+  return <primitive object={obj} position={position} rotation={rotation} scale={0.96} />;
+}
+
+function WallLabConsoleProp({
+  position,
+  rotation = [0, 0, 0],
+}: {
+  position: [number, number, number];
+  rotation?: [number, number, number];
+}) {
+  const gltf = useGLTF(GLB_PATHS.wallLabConsole);
+  const obj = useMemo(() => cloneSceneWithShadows(gltf.scene), [gltf.scene]);
+  return <primitive object={obj} position={position} rotation={rotation} scale={0.96} />;
+}
+
+function MuseumWallSconce({
+  position,
+  rotation = [0, 0, 0],
+  theme,
+}: {
+  position: [number, number, number];
+  rotation?: [number, number, number];
+  theme: CampusThemePalette;
+}) {
+  const isDark = theme.mode === 'dark';
+  const bulbGlow = useMemo(
+    () => new THREE.Color(theme.lampEmissive).multiplyScalar(isDark ? 1.9 : 1.25),
+    [theme.lampEmissive, isDark],
+  );
+  return (
+    <group position={position} rotation={rotation}>
+      <mesh position={[0, 0, 0.03]}>
+        <boxGeometry args={[0.24, 0.06, 0.06]} />
+        <meshStandardMaterial color={theme.brassAccent} roughness={0.22} metalness={0.86} />
+      </mesh>
+      <mesh position={[0, -0.025, 0.045]}>
+        <boxGeometry args={[0.20, 0.022, 0.04]} />
+        <meshBasicMaterial color={bulbGlow} toneMapped={false} />
+      </mesh>
+      {isDark && (
+        <pointLight
+          position={[0, -0.08, 0.22]}
+          color={theme.lampEmissive}
+          intensity={theme.lampPointIntensity * 0.52}
+          distance={4.4}
+          decay={1.9}
+        />
+      )}
+    </group>
+  );
+}
+
 function CampusStreetLamp({
   position,
   theme,
@@ -44,28 +114,32 @@ function CampusStreetLamp({
 }) {
   const isDark = theme.mode === 'dark';
   const bulbGlow = useMemo(
-    () => new THREE.Color(theme.lampEmissive).multiplyScalar(isDark ? 1.85 : 1.15),
+    () => new THREE.Color(theme.lampEmissive).multiplyScalar(isDark ? 1.85 : 1.18),
     [theme.lampEmissive, isDark],
   );
   return (
     <group position={position}>
-      <mesh position={[0, 0.44, 0]} castShadow>
-        <cylinderGeometry args={[0.022, 0.032, 0.88, 12]} />
-        <meshStandardMaterial color={theme.windowFrame} roughness={0.28} metalness={0.68} />
+      <mesh position={[0, 0.03, 0]}>
+        <cylinderGeometry args={[0.065, 0.075, 0.06, 14]} />
+        <meshStandardMaterial color={theme.brassAccent} roughness={0.24} metalness={0.84} />
       </mesh>
-      <mesh position={[0, 0.89, 0]}>
+      <mesh position={[0, 0.46, 0]} castShadow>
+        <cylinderGeometry args={[0.022, 0.032, 0.84, 12]} />
+        <meshStandardMaterial color={theme.windowFrame} roughness={0.32} metalness={0.62} />
+      </mesh>
+      <mesh position={[0, 0.90, 0]}>
         <sphereGeometry args={[0.056, 14, 12]} />
         <meshBasicMaterial color={bulbGlow} toneMapped={false} />
       </mesh>
-      <mesh position={[0, 0.89, 0]} renderOrder={3}>
-        <sphereGeometry args={[0.094, 16, 14]} />
+      <mesh position={[0, 0.90, 0]} renderOrder={3}>
+        <sphereGeometry args={[0.098, 16, 14]} />
         <meshPhysicalMaterial
-          color="#ffffff"
+          color="#fffaf0"
           transparent
-          opacity={0.28}
-          roughness={0.075}
+          opacity={0.30}
+          roughness={0.08}
           clearcoat={1}
-          envMapIntensity={2.2}
+          envMapIntensity={2.0}
           depthWrite={false}
         />
       </mesh>
@@ -73,7 +147,7 @@ function CampusStreetLamp({
         <pointLight
           position={[0, 0.86, 0]}
           color={theme.lampEmissive}
-          intensity={theme.lampPointIntensity * 0.65}
+          intensity={theme.lampPointIntensity * 0.62}
           distance={5.2}
           decay={1.8}
         />
@@ -113,10 +187,10 @@ function WindowLightShafts({ theme }: { theme: CampusThemePalette }) {
 
   return (
     <group name="campus-sunbeams">
-      {[-5.6, 0, 5.6].map((wx) => (
+      {[-7.4, -3.55].map((wx) => (
         <mesh
           key={wx}
-          position={[wx, 1.02, -CAMPUS_DEPTH / 2 + 1.85]}
+          position={[wx, 1.05, -CAMPUS_DEPTH / 2 + 1.95]}
           rotation={[-1.02, 0, 0]}
           material={mat}
           renderOrder={5}
@@ -128,6 +202,34 @@ function WindowLightShafts({ theme }: { theme: CampusThemePalette }) {
   );
 }
 
+/**
+ * Sculpted Two Point Museum Boxwood Parterre Planter Bed (terracotta & honey-oak curb + soft topiary turf).
+ */
+function BoxwoodParterreBed({
+  size,
+  position,
+  theme,
+}: {
+  size: [number, number];
+  position: [number, number, number];
+  theme: CampusThemePalette;
+}) {
+  const [w, d] = size;
+  return (
+    <group position={position}>
+      <RoundedBox args={[w, 0.085, d]} radius={0.032} smoothness={3} position={[0, 0.042, 0]} receiveShadow castShadow>
+        <meshStandardMaterial color={theme.ceramicTrim} roughness={0.62} />
+      </RoundedBox>
+      <RoundedBox args={[w + 0.04, 0.024, d + 0.04]} radius={0.012} smoothness={2} position={[0, 0.084, 0]}>
+        <meshStandardMaterial color={theme.wallCap} roughness={0.54} />
+      </RoundedBox>
+      <RoundedBox args={[w - 0.16, 0.045, d - 0.16]} radius={0.02} smoothness={2} position={[0, 0.088, 0]} receiveShadow>
+        <meshStandardMaterial color={theme.lawnTint} roughness={0.78} />
+      </RoundedBox>
+    </group>
+  );
+}
+
 export function CampusBase({
   theme,
   onClearSelection,
@@ -135,12 +237,24 @@ export function CampusBase({
   theme: CampusThemePalette;
   onClearSelection: () => void;
 }) {
+  const isDark = theme.mode === 'dark';
+
   const aiZoneTex = useMemo(() => createZoneFloorTexture('AI 加速工坊', '晶柱液位 = 显存 · 颜色 = 占用者', theme), [theme]);
   const cpuZoneTex = useMemo(() => createZoneFloorTexture('CPU 与大内存', '透光棱镜层 = 分人占比', theme), [theme]);
   const llmZoneTex = useMemo(() => createZoneFloorTexture('大模型推理穹顶', '权重常驻显存 · 内网 API 直连', theme), [theme]);
+
   const terrazzoMaps = useMemo(() => getTerrazzoMicroMaps(), []);
   const brushedMaps = useMemo(() => getBrushedMetalMicroMaps(), []);
-  const brushedNormalScale = useMemo(() => new THREE.Vector2(0.12, 0.12), []);
+  const woodMaps = useMemo(() => getWoodGrainMicroMaps(), []);
+  const plasterMaps = useMemo(() => getPlasterMicroMaps(), []);
+
+  const oakParquetTex = useMemo(() => createHerringboneOakTexture(isDark), [isDark]);
+  const cleanroomTileTex = useMemo(() => createCleanroomTileTexture(isDark), [isDark]);
+  const rotundaMedallionTex = useMemo(() => createMuseumRotundaMedallionTexture(isDark), [isDark]);
+  const nameplateTex = useMemo(() => createDioramaNameplateTexture(isDark), [isDark]);
+
+  const woodNormalScale = useMemo(() => new THREE.Vector2(0.18, 0.18), []);
+  const plasterNormalScale = useMemo(() => new THREE.Vector2(0.14, 0.14), []);
 
   useEffect(() => {
     return () => {
@@ -150,14 +264,17 @@ export function CampusBase({
     };
   }, [aiZoneTex, cpuZoneTex, llmZoneTex]);
 
+  useEffect(() => {
+    return () => {
+      oakParquetTex.dispose();
+      cleanroomTileTex.dispose();
+      rotundaMedallionTex.dispose();
+      nameplateTex.dispose();
+    };
+  }, [oakParquetTex, cleanroomTileTex, rotundaMedallionTex, nameplateTex]);
+
   const hw = CAMPUS_WIDTH / 2;
   const hd = CAMPUS_DEPTH / 2;
-  const isDark = theme.mode === 'dark';
-
-  const seamHdrColor = useMemo(
-    () => new THREE.Color(theme.plinthSeamGlow).multiplyScalar(isDark ? 1.55 : 1.18),
-    [theme.plinthSeamGlow, isDark],
-  );
 
   return (
     <group
@@ -167,68 +284,84 @@ export function CampusBase({
         onClearSelection();
       }}
     >
-      {/* 1. Brushed Anodized-Aluminum Floating Under-Chassis with Procedural Micro-Grain */}
+      {/* ===================================================================== */}
+      {/* 1. HANDCRAFTED AMERICAN WALNUT & HONEY-OAK DISPLAY TABLE BASE         */}
+      {/* ===================================================================== */}
       <RoundedBox
-        args={[CAMPUS_WIDTH + 0.34, 0.16, CAMPUS_DEPTH + 0.34]}
-        radius={0.07}
+        args={[CAMPUS_WIDTH + 1.04, 0.30, CAMPUS_DEPTH + 1.04]}
+        radius={0.08}
         smoothness={4}
         position={[0, -0.22, 0]}
         receiveShadow
+        castShadow
       >
         <meshStandardMaterial
           color={theme.plinthChassis}
-          roughness={0.34}
-          metalness={0.68}
-          roughnessMap={brushedMaps.roughnessMap}
-          normalMap={brushedMaps.normalMap}
-          normalScale={brushedNormalScale}
+          roughness={0.48}
+          metalness={0.06}
+          roughnessMap={woodMaps.roughnessMap}
+          normalMap={woodMaps.normalMap}
+          normalScale={woodNormalScale}
         />
       </RoundedBox>
 
-      {/* Luminous Optical Light-Reveal Seam */}
-      <mesh position={[0, -0.125, 0]}>
-        <boxGeometry args={[CAMPUS_WIDTH + 0.44, 0.022, CAMPUS_DEPTH + 0.44]} />
-        <meshBasicMaterial
-          color={seamHdrColor}
-          toneMapped={false}
-          transparent
-          opacity={isDark ? 0.72 : 0.48}
+      {/* Recessed Satin-Brass Inlay Reveal Seam */}
+      <mesh position={[0, -0.068, 0]}>
+        <boxGeometry args={[CAMPUS_WIDTH + 0.80, 0.024, CAMPUS_DEPTH + 0.80]} />
+        <meshStandardMaterial
+          color={theme.brassAccent}
+          roughness={0.22}
+          metalness={0.88}
+          roughnessMap={brushedMaps.roughnessMap}
         />
       </mesh>
 
-      {/* 2. Chamfered Frosted-Crystal Rim Frame */}
+      {/* Chamfered Natural Honey-Oak Upper Diorama Tray Frame */}
       <RoundedBox
-        args={[CAMPUS_WIDTH + 0.62, 0.11, CAMPUS_DEPTH + 0.62]}
-        radius={0.055}
+        args={[CAMPUS_WIDTH + 0.68, 0.115, CAMPUS_DEPTH + 0.68]}
+        radius={0.05}
         smoothness={4}
-        position={[0, -0.058, 0]}
+        position={[0, -0.045, 0]}
         receiveShadow
       >
-        <meshPhysicalMaterial
+        <meshStandardMaterial
           color={theme.oakRim}
-          roughness={0.18}
-          metalness={0.08}
-          clearcoat={1}
-          clearcoatRoughness={0.08}
-          envMapIntensity={1.65}
-          roughnessMap={brushedMaps.roughnessMap}
+          roughness={0.52}
+          metalness={0.04}
+          roughnessMap={woodMaps.roughnessMap}
+          normalMap={woodMaps.normalMap}
+          normalScale={woodNormalScale}
         />
       </RoundedBox>
 
-      {/* Precision Anodized Champagne Corner Pins */}
+      {/* Mitered Satin-Brass Museum Corner Caps */}
       {[
         [-1, -1],
         [1, -1],
         [-1, 1],
         [1, 1],
       ].map(([sx, sz], i) => (
-        <mesh key={i} position={[sx! * (hw + 0.14), 0.014, sz! * (hd + 0.14)]}>
-          <cylinderGeometry args={[0.075, 0.085, 0.036, 18]} />
+        <mesh key={i} position={[sx! * (hw + 0.22), 0.018, sz! * (hd + 0.22)]}>
+          <cylinderGeometry args={[0.085, 0.095, 0.040, 18]} />
           <meshStandardMaterial color={theme.brassAccent} roughness={0.20} metalness={0.88} />
         </mesh>
       ))}
 
-      {/* 3. Main Gallery Courtyard Floor with Procedural Terrazzo Roughness + Normal Micro-Shimmer */}
+      {/* Engraved Satin-Brass Museum Fascia Nameplate on Front Walnut Skirt */}
+      <group position={[0, -0.175, hd + 0.528]} rotation={[-0.14, 0, 0]}>
+        <RoundedBox args={[3.56, 0.28, 0.032]} radius={0.012} smoothness={2}>
+          <meshStandardMaterial color={theme.brassAccent} roughness={0.24} metalness={0.86} />
+        </RoundedBox>
+        <mesh position={[0, 0, 0.018]}>
+          <planeGeometry args={[3.48, 0.24]} />
+          <meshBasicMaterial map={nameplateTex} />
+        </mesh>
+      </group>
+
+      {/* ===================================================================== */}
+      {/* 2. FOUR DISTINCT TWO-POINT MUSEUM & CAMPUS ZONE FLOORS                */}
+      {/* ===================================================================== */}
+      {/* Base Honed Travertine-Ivory Gallery Courtyard Floor */}
       <mesh position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[CAMPUS_WIDTH, CAMPUS_DEPTH]} />
         <MeshReflectorMaterial
@@ -236,9 +369,9 @@ export function CampusBase({
           blur={[320, 80]}
           mixBlur={1}
           mixStrength={theme.floorReflectStrength}
-          mirror={0.24}
-          roughness={0.62}
-          metalness={0.04}
+          mirror={0.18}
+          roughness={0.68}
+          metalness={0.03}
           roughnessMap={terrazzoMaps.roughnessMap}
           color={theme.terrazzoFloor}
           depthScale={0.2}
@@ -246,50 +379,89 @@ export function CampusBase({
           maxDepthThreshold={1.22}
         />
       </mesh>
-      {/* Solid thin floor backing under reflector plane */}
       <mesh position={[0, -0.008, 0]}>
         <boxGeometry args={[CAMPUS_WIDTH, 0.02, CAMPUS_DEPTH]} />
-        <meshStandardMaterial color={theme.terrazzoFloor} roughness={0.5} />
+        <meshStandardMaterial color={theme.terrazzoFloor} roughness={0.58} />
       </mesh>
 
-      {/* Translucent Sea-Glass Courtyard Garden Beds */}
-      {[
-        { args: [4.5, 0.022, 1.42] as [number, number, number], pos: [-7.0, 0.02, 5.1] as [number, number, number] },
-        { args: [3.5, 0.022, 2.2] as [number, number, number], pos: [7.5, 0.02, 4.75] as [number, number, number] },
-        { args: [2.0, 0.022, 3.7] as [number, number, number], pos: [8.9, 0.02, -1.6] as [number, number, number] },
-      ].map((bed, idx) => (
-        <RoundedBox key={idx} args={bed.args} radius={0.04} smoothness={2} position={bed.pos} receiveShadow>
-          <meshPhysicalMaterial
-            color={theme.lawnTint}
-            transparent
-            opacity={isDark ? 0.46 : 0.42}
-            roughness={0.28}
-            clearcoat={0.6}
+      {/* Zone Floor B1: Left-Wing BigMem & CPU Lab Precision Anti-Static Raised-Floor Tiles */}
+      <group position={[-6.78, 0.016, 0.85]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[5.88, 5.65]} />
+          <meshStandardMaterial
+            map={cleanroomTileTex}
+            roughness={0.64}
+            metalness={0.04}
           />
-        </RoundedBox>
-      ))}
-
-      {/* Subtle Etched Optical Floor Hairline Grid */}
-      <group position={[0, 0.017, 0]}>
-        {Array.from({ length: 11 }, (_, i) => {
-          const z = -hd + 0.4 + i * ((CAMPUS_DEPTH - 0.8) / 10);
-          return (
-            <mesh key={`hz-${i}`} position={[0, 0, z]}>
-              <boxGeometry args={[CAMPUS_WIDTH - 0.6, 0.001, 0.016]} />
-              <meshBasicMaterial color={theme.gridLine} transparent opacity={isDark ? 0.36 : 0.44} depthWrite={false} />
-            </mesh>
-          );
-        })}
-        {Array.from({ length: 15 }, (_, i) => {
-          const x = -hw + 0.6 + i * ((CAMPUS_WIDTH - 1.2) / 14);
-          return (
-            <mesh key={`hx-${i}`} position={[x, 0, 0]}>
-              <boxGeometry args={[0.016, 0.001, CAMPUS_DEPTH - 0.6]} />
-              <meshBasicMaterial color={theme.gridLine} transparent opacity={isDark ? 0.36 : 0.44} depthWrite={false} />
-            </mesh>
-          );
-        })}
+        </mesh>
+        {/* Low Two-Point Room Threshold Molding separating CPU Lab from AI Foundry */}
+        <mesh position={[2.95, 0.014, 0]}>
+          <boxGeometry args={[0.055, 0.028, 5.68]} />
+          <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+        </mesh>
       </group>
+
+      {/* Zone Floor B2: Front-Left Slurm Campus Lounge Warm Honey-Oak Herringbone Parquet */}
+      <group position={[-6.78, 0.018, 4.92]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[5.88, 2.26]} />
+          <meshStandardMaterial
+            map={oakParquetTex}
+            roughness={0.58}
+            metalness={0.03}
+            roughnessMap={woodMaps.roughnessMap}
+          />
+        </mesh>
+        {/* Oak Threshold Trim around Campus Lounge */}
+        <mesh position={[0, 0.014, -1.13]}>
+          <boxGeometry args={[5.90, 0.028, 0.055]} />
+          <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+        </mesh>
+        <mesh position={[2.95, 0.014, 0]}>
+          <boxGeometry args={[0.055, 0.028, 2.28]} />
+          <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+        </mesh>
+        {/* Cozy Woven Circular Sage-Mint Rug under Xunxun Rabbit */}
+        <mesh position={[2.46, 0.005, 0.02]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <circleGeometry args={[0.56, 28]} />
+          <meshStandardMaterial color={isDark ? '#27594b' : '#7eb89a'} roughness={0.88} />
+        </mesh>
+        <mesh position={[2.46, 0.006, 0.02]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.48, 0.54, 28]} />
+          <meshStandardMaterial color={isDark ? '#d6c3a3' : '#f4ece0'} roughness={0.86} />
+        </mesh>
+      </group>
+
+      {/* Zone Floor C: Center Cleanroom AI Foundry Brass Inlay Perimeter Frame */}
+      <group position={[1.45, 0.016, 1.85]}>
+        {[
+          [0, 0, -3.72, 7.2, 0.008, 0.032],
+          [0, 0, 4.10, 7.2, 0.008, 0.032],
+          [-3.6, 0, 0.19, 0.032, 0.008, 7.85],
+          [3.6, 0, 0.19, 0.032, 0.008, 7.85],
+        ].map(([px, py, pz, bw, bh, bd], idx) => (
+          <mesh key={idx} position={[px!, py!, pz!]}>
+            <boxGeometry args={[bw!, bh!, bd!]} />
+            <meshStandardMaterial color={theme.brassAccent} roughness={0.28} metalness={0.78} />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Zone Floor D: Right-Wing Two Point Museum Grand Rotunda Inlaid Medallion Pedestal */}
+      <group position={[7.25, 0.018, 0.85]}>
+        <mesh position={[0, 0.012, 0]} receiveShadow>
+          <cylinderGeometry args={[2.24, 2.30, 0.026, 48]} />
+          <meshStandardMaterial color={theme.ceramicTrim} roughness={0.52} />
+        </mesh>
+        <mesh position={[0, 0.026, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <circleGeometry args={[2.20, 48]} />
+          <meshStandardMaterial map={rotundaMedallionTex} roughness={0.48} metalness={0.08} transparent />
+        </mesh>
+      </group>
+
+      {/* Sculpted Two-Point Boxwood Parterre Planter Beds */}
+      <BoxwoodParterreBed size={[2.76, 1.24]} position={[7.86, 0.012, 5.26]} theme={theme} />
+      <BoxwoodParterreBed size={[1.56, 2.42]} position={[9.12, 0.012, -2.28]} theme={theme} />
 
       {/* Ground-Silkscreened Zone Titles */}
       <mesh position={[1.65, 0.024, 5.45]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -300,77 +472,266 @@ export function CampusBase({
         <planeGeometry args={[4.0, 0.73]} />
         <meshBasicMaterial map={cpuZoneTex} transparent depthWrite={false} />
       </mesh>
-      <mesh position={[7.25, 0.024, 3.02]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh position={[7.25, 0.046, 3.30]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[3.4, 0.62]} />
         <meshBasicMaterial map={llmZoneTex} transparent depthWrite={false} />
       </mesh>
 
-      {/* 4. Open Backlit Glass Colonnade Along Rear Terrace */}
-      <group position={[0, 0, -hd + 0.14]}>
-        <mesh position={[0, 0.09, 0]}>
-          <boxGeometry args={[CAMPUS_WIDTH - 0.2, 0.16, 0.10]} />
+      {/* ===================================================================== */}
+      {/* 3. DOLLHOUSE L-SHAPED CUTAWAY HALF-WALLS (NORTH + WEST BACKDROP)      */}
+      {/* ===================================================================== */}
+      {/* 3A. North-Left Clerestory Skylight Gallery Wall (behind ICFS #1 / #2, x = -10.12 .. -1.10) */}
+      <group position={[0, 0, -hd + 0.22]}>
+        {/* Lower solid plaster dado wall beneath clerestory windows */}
+        <mesh position={[-5.61, 0.36, 0]} castShadow receiveShadow>
+          <boxGeometry args={[9.02, 0.72, 0.28]} />
           <meshStandardMaterial
-            color={theme.plinthChassis}
-            roughness={0.32}
-            metalness={0.58}
-            roughnessMap={brushedMaps.roughnessMap}
-            normalMap={brushedMaps.normalMap}
-            normalScale={brushedNormalScale}
+            color={theme.wallColor}
+            roughness={0.72}
+            roughnessMap={plasterMaps.roughnessMap}
+            normalMap={plasterMaps.normalMap}
+            normalScale={plasterNormalScale}
           />
         </mesh>
-        <mesh position={[0, 2.26, 0]} castShadow>
-          <boxGeometry args={[CAMPUS_WIDTH - 0.4, 0.055, 0.12]} />
-          <meshStandardMaterial
-            color={theme.windowFrame}
-            roughness={0.28}
-            metalness={0.72}
-            roughnessMap={brushedMaps.roughnessMap}
-          />
-        </mesh>
-        {[-9.8, -7.2, -4.0, -1.6, 1.6, 4.0, 7.2, 9.8].map((mx) => (
-          <mesh key={mx} position={[mx, 1.18, 0]} castShadow>
-            <boxGeometry args={[0.055, 2.12, 0.09]} />
-            <meshStandardMaterial color={theme.windowFrame} roughness={0.26} metalness={0.72} />
+        {/* Solid piers flanking the two sunlit museum clerestory windows */}
+        {[
+          [-9.52, 1.20],
+          [-5.48, 1.35],
+          [-1.72, 1.24],
+        ].map(([px, pw], idx) => (
+          <mesh key={idx} position={[px!, 1.30, 0]} castShadow receiveShadow>
+            <boxGeometry args={[pw!, 1.18, 0.28]} />
+            <meshStandardMaterial
+              color={theme.wallColor}
+              roughness={0.72}
+              roughnessMap={plasterMaps.roughnessMap}
+              normalMap={plasterMaps.normalMap}
+              normalScale={plasterNormalScale}
+            />
           </mesh>
         ))}
-        {[-5.6, 0, 5.6].map((wx) => (
-          <QuartzGlassPane key={wx} width={3.05} height={2.02} position={[wx, 1.18, 0]} theme={theme} />
-        ))}
-      </group>
-
-      {/* Left Wing Ultra-Low Crystal Guardrail Balustrade */}
-      <group position={[-hw + 0.12, 0, -0.8]}>
-        <mesh position={[0, 0.24, 0]}>
-          <boxGeometry args={[0.03, 0.025, CAMPUS_DEPTH - 2.6]} />
-          <meshStandardMaterial color={theme.windowFrame} roughness={0.24} metalness={0.72} />
-        </mesh>
-        <mesh position={[0, 0.12, 0]} renderOrder={3}>
-          <boxGeometry args={[0.016, 0.20, CAMPUS_DEPTH - 2.7]} />
-          <meshPhysicalMaterial
-            color={theme.glassTint}
-            transparent
-            opacity={0.22}
-            roughness={0.075}
-            clearcoat={1}
-            depthWrite={false}
+        {/* Upper header lintel + Signature Two-Point Warm Honey-Oak Cutaway Top Cap */}
+        <mesh position={[-5.61, 1.98, 0]} castShadow receiveShadow>
+          <boxGeometry args={[9.02, 0.22, 0.28]} />
+          <meshStandardMaterial
+            color={theme.wallColor}
+            roughness={0.72}
+            roughnessMap={plasterMaps.roughnessMap}
+            normalMap={plasterMaps.normalMap}
+            normalScale={plasterNormalScale}
           />
         </mesh>
+        <RoundedBox args={[9.08, 0.068, 0.35]} radius={0.024} smoothness={3} position={[-5.61, 2.11, 0]} castShadow>
+          <meshStandardMaterial
+            color={theme.wallCap}
+            roughness={0.50}
+            roughnessMap={woodMaps.roughnessMap}
+            normalMap={woodMaps.normalMap}
+            normalScale={woodNormalScale}
+          />
+        </RoundedBox>
+        {/* Two Sunlit Museum Clerestory Windows */}
+        {[-7.40, -3.55].map((wx) => (
+          <group key={wx} position={[wx, 1.30, 0]}>
+            <QuartzGlassPane width={2.56} height={1.12} position={[0, 0, 0]} theme={theme} />
+            <mesh position={[0, -0.56, 0.02]}>
+              <boxGeometry args={[2.68, 0.045, 0.32]} />
+              <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+            </mesh>
+            {[-0.85, 0, 0.85].map((mx) => (
+              <mesh key={mx} position={[mx, 0, 0]}>
+                <boxGeometry args={[0.036, 1.12, 0.08]} />
+                <meshStandardMaterial color={theme.windowFrame} roughness={0.34} metalness={0.55} />
+              </mesh>
+            ))}
+          </group>
+        ))}
+
+        {/* 3B. North-Center Bank-Vault Recessed Alcove Wall (behind RAID6, ZFS #2, ZFS #1, x = -1.10 .. +7.05) */}
+        {/* Deep back masonry wall */}
+        <mesh position={[2.975, 1.04, -0.06]} castShadow receiveShadow>
+          <boxGeometry args={[8.15, 2.08, 0.16]} />
+          <meshStandardMaterial
+            color={theme.alcoveBack}
+            roughness={0.76}
+            roughnessMap={plasterMaps.roughnessMap}
+          />
+        </mesh>
+        {/* 4 Thick Pilaster Piers forming 3 Recessed Vault Alcoves centered at x = 0.80, 3.25, 5.70 */}
+        {[
+          [-0.64, 0.92],
+          [2.025, 0.62],
+          [4.475, 0.62],
+          [6.74, 0.62],
+        ].map(([px, pw], idx) => (
+          <mesh key={idx} position={[px!, 1.04, 0.04]} castShadow receiveShadow>
+            <boxGeometry args={[pw!, 2.08, 0.24]} />
+            <meshStandardMaterial
+              color={theme.wallColor}
+              roughness={0.72}
+              roughnessMap={plasterMaps.roughnessMap}
+              normalMap={plasterMaps.normalMap}
+              normalScale={plasterNormalScale}
+            />
+          </mesh>
+        ))}
+        {/* Upper Alcove Frieze Header + Cutaway Oak Top Cap */}
+        <mesh position={[2.975, 1.94, 0.04]} castShadow receiveShadow>
+          <boxGeometry args={[8.15, 0.28, 0.24]} />
+          <meshStandardMaterial
+            color={theme.wallColor}
+            roughness={0.72}
+            roughnessMap={plasterMaps.roughnessMap}
+          />
+        </mesh>
+        <RoundedBox args={[8.20, 0.068, 0.35]} radius={0.024} smoothness={3} position={[2.975, 2.11, 0]} castShadow>
+          <meshStandardMaterial
+            color={theme.wallCap}
+            roughness={0.50}
+            roughnessMap={woodMaps.roughnessMap}
+            normalMap={woodMaps.normalMap}
+            normalScale={woodNormalScale}
+          />
+        </RoundedBox>
+        {/* Brass Alcove Trim Frames & Museum Wall-Washer Sconces above the 3 Cold Archive Vaults */}
+        {[0.80, 3.25, 5.70].map((vx) => (
+          <group key={vx} position={[vx, 0, 0.14]}>
+            <mesh position={[0, 1.79, 0]}>
+              <boxGeometry args={[1.82, 0.036, 0.05]} />
+              <meshStandardMaterial color={theme.brassAccent} roughness={0.24} metalness={0.86} />
+            </mesh>
+            <MuseumWallSconce position={[0, 1.74, 0.01]} theme={theme} />
+          </group>
+        ))}
+
+        {/* 3C. North-Right Stepped Acoustic Wood-Slat Museum Backdrop (behind DeepSeek Rotunda, x = +7.05 .. +10.06) */}
+        <mesh position={[8.55, 0.80, 0]} castShadow receiveShadow>
+          <boxGeometry args={[3.02, 1.60, 0.26]} />
+          <meshStandardMaterial
+            color={theme.wallColor}
+            roughness={0.72}
+            roughnessMap={plasterMaps.roughnessMap}
+          />
+        </mesh>
+        {/* Vertical Warm Walnut Museum Acoustic Slats */}
+        {Array.from({ length: 12 }, (_, si) => {
+          const sx = 7.28 + si * 0.22;
+          return (
+            <mesh key={si} position={[sx, 0.80, 0.138]} castShadow>
+              <boxGeometry args={[0.085, 1.42, 0.032]} />
+              <meshStandardMaterial
+                color={theme.slatWood}
+                roughness={0.50}
+                roughnessMap={woodMaps.roughnessMap}
+              />
+            </mesh>
+          );
+        })}
+        <RoundedBox args={[3.08, 0.065, 0.34]} radius={0.024} smoothness={3} position={[8.55, 1.63, 0]} castShadow>
+          <meshStandardMaterial
+            color={theme.wallCap}
+            roughness={0.50}
+            roughnessMap={woodMaps.roughnessMap}
+          />
+        </RoundedBox>
+        <MuseumWallSconce position={[8.55, 1.48, 0.14]} theme={theme} />
+        {/* Short North-East Corner Return Pilaster wrapping the right end of the cutaway wall */}
+        <mesh position={[9.93, 0.80, 0.62]} castShadow receiveShadow>
+          <boxGeometry args={[0.26, 1.60, 1.24]} />
+          <meshStandardMaterial
+            color={theme.wallColor}
+            roughness={0.72}
+            roughnessMap={plasterMaps.roughnessMap}
+          />
+        </mesh>
+        <RoundedBox args={[0.34, 0.065, 1.30]} radius={0.024} smoothness={3} position={[9.93, 1.63, 0.62]} castShadow>
+          <meshStandardMaterial
+            color={theme.wallCap}
+            roughness={0.50}
+            roughnessMap={woodMaps.roughnessMap}
+          />
+        </RoundedBox>
       </group>
 
-      {/* Diagonal Sunlit / Starlit Volumetric Window Beams */}
+      {/* 3D. West Cutaway Lab & Campus Lounge Wall (x = -hw + 0.20, stepping down smoothly toward front!) */}
+      <group position={[-hw + 0.20, 0, 0]}>
+        {/* Rear-West Wall behind BigMem & CPU Computing Studio (z = -6.05 .. +3.80, h = 1.68m) */}
+        <mesh position={[0, 0.84, -1.12]} castShadow receiveShadow>
+          <boxGeometry args={[0.28, 1.68, 9.86]} />
+          <meshStandardMaterial
+            color={theme.wallColor}
+            roughness={0.72}
+            roughnessMap={plasterMaps.roughnessMap}
+            normalMap={plasterMaps.normalMap}
+            normalScale={plasterNormalScale}
+          />
+        </mesh>
+        <RoundedBox args={[0.35, 0.065, 9.92]} radius={0.024} smoothness={3} position={[0, 1.71, -1.12]} castShadow>
+          <meshStandardMaterial
+            color={theme.wallCap}
+            roughness={0.50}
+            roughnessMap={woodMaps.roughnessMap}
+            normalMap={woodMaps.normalMap}
+            normalScale={woodNormalScale}
+          />
+        </RoundedBox>
+
+        {/* Front-West Cutaway Wall beside Slurm Campus Lounge (z = +3.80 .. +6.02, h = 1.42m) */}
+        <mesh position={[0, 0.71, 4.91]} castShadow receiveShadow>
+          <boxGeometry args={[0.28, 1.42, 2.24]} />
+          <meshStandardMaterial
+            color={theme.wallColor}
+            roughness={0.72}
+            roughnessMap={plasterMaps.roughnessMap}
+            normalMap={plasterMaps.normalMap}
+            normalScale={plasterNormalScale}
+          />
+        </mesh>
+        <RoundedBox args={[0.35, 0.065, 2.30]} radius={0.024} smoothness={3} position={[0, 1.45, 4.91]} castShadow>
+          <meshStandardMaterial
+            color={theme.wallCap}
+            roughness={0.50}
+            roughnessMap={woodMaps.roughnessMap}
+            normalMap={woodMaps.normalMap}
+            normalScale={woodNormalScale}
+          />
+        </RoundedBox>
+
+        {/* Continuous Interior Honey-Oak Baseboard Skirting along West Cutaway Wall */}
+        <mesh position={[0.148, 0.065, -0.02]}>
+          <boxGeometry args={[0.028, 0.13, 12.06]} />
+          <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+        </mesh>
+
+        {/* Warm Brass Sconces along West Lab & Lounge Wall */}
+        <MuseumWallSconce position={[0.14, 1.50, -0.78]} rotation={[0, Math.PI / 2, 0]} theme={theme} />
+        <MuseumWallSconce position={[0.14, 1.50, 1.85]} rotation={[0, Math.PI / 2, 0]} theme={theme} />
+        <MuseumWallSconce position={[0.14, 1.28, 5.15]} rotation={[0, Math.PI / 2, 0]} theme={theme} />
+      </group>
+
+      {/* ===================================================================== */}
+      {/* 4. TWO-POINT CAMPUS & LAB STORYTELLING WALL PROPS                     */}
+      {/* ===================================================================== */}
+      {/* West Wall Science Lab Diagnostic Consoles & Fiber Patch Panels */}
+      <WallLabConsoleProp position={[-9.58, 0.02, -0.78]} rotation={[0, Math.PI / 2, 0]} />
+      <WallLabConsoleProp position={[-9.58, 0.02, 1.85]} rotation={[0, Math.PI / 2, 0]} />
+
+      {/* West Wall Slurm Lounge Espresso Vending Kiosk, Sticky-Note Kanban Whiteboard & Monstera */}
+      <CampusLoungePropsSet position={[-9.62, 0.024, 4.92]} rotation={[0, Math.PI / 2, 0]} />
+
+      {/* Diagonal Sunlit / Warm Evening Clerestory Beams */}
       {theme.shaftOpacity > 0.01 && <WindowLightShafts theme={theme} />}
 
-      {/* Calm Architectural Scale Campus Trees (zero decorative motion distracting from telemetry!) */}
-      <CampusTreeProp position={[-9.25, 0.02, 5.35]} scale={1.08} />
-      <CampusTreeProp position={[8.95, 0.02, 4.95]} scale={1.14} />
-      <CampusTreeProp position={[9.05, 0.02, -3.25]} scale={0.94} />
-      <CampusTreeProp position={[6.95, 0.02, 4.35]} scale={0.82} />
-      <CampusTreeProp position={[-9.25, 0.02, -3.05]} scale={0.88} />
+      {/* Sculpted Terracotta-Planter Campus Trees centered cleanly inside Boxwood Parterre Beds */}
+      <CampusTreeProp position={[8.62, 0.085, 5.26]} scale={1.06} />
+      <CampusTreeProp position={[7.10, 0.085, 5.26]} scale={0.84} />
+      <CampusTreeProp position={[9.12, 0.085, -2.28]} scale={0.94} />
+      <CampusTreeProp position={[-9.15, 0.02, -2.95]} scale={0.86} />
 
-      {/* Translucent Glass-Globe Courtyard Lamps */}
-      <CampusStreetLamp position={[-3.35, 0.02, 5.2]} theme={theme} />
-      <CampusStreetLamp position={[5.15, 0.02, 5.0]} theme={theme} />
-      <CampusStreetLamp position={[-3.1, 0.02, -2.95]} theme={theme} />
+      {/* Warm Brass & Frosted-Globe Courtyard Lamps */}
+      <CampusStreetLamp position={[-3.45, 0.02, 5.25]} theme={theme} />
+      <CampusStreetLamp position={[5.15, 0.02, 5.05]} theme={theme} />
+      <CampusStreetLamp position={[-3.15, 0.02, -2.95]} theme={theme} />
       <CampusStreetLamp position={[5.25, 0.02, -2.95]} theme={theme} />
     </group>
   );

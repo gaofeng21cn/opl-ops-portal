@@ -367,20 +367,21 @@ export function StorageVaultWall({
 
   return (
     <group name="campus-data-harbor">
-      {/* Frosted Satin Crystal Data Harbor Terrace */}
-      <RoundedBox args={[17.8, 0.22, 2.35]} radius={0.075} smoothness={4} position={[-0.35, 0.11, -4.55]} receiveShadow>
-        <meshPhysicalMaterial
-          color={theme.deckTop}
-          roughness={0.18}
-          metalness={0.04}
-          clearcoat={0.85}
-          clearcoatRoughness={0.08}
-          envMapIntensity={0.85}
+      {/* Warm Museum Travertine & Honey-Oak Data Harbor Raised Gallery Terrace */}
+      <RoundedBox args={[17.8, 0.22, 2.35]} radius={0.065} smoothness={4} position={[-0.35, 0.11, -4.55]} receiveShadow>
+        <meshStandardMaterial
+          color={theme.ceramicTrim}
+          roughness={0.56}
+          metalness={0.03}
         />
       </RoundedBox>
-      <mesh position={[-0.35, 0.22, -3.38]}>
-        <boxGeometry args={[17.6, 0.024, 0.036]} />
-        <meshStandardMaterial color={theme.brassAccent} roughness={0.20} metalness={0.88} />
+      {/* Warm Honey-Oak Step Nosings & Satin-Brass Edge Inlay */}
+      <RoundedBox args={[17.86, 0.042, 0.12]} radius={0.016} smoothness={2} position={[-0.35, 0.205, -3.39]} receiveShadow>
+        <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+      </RoundedBox>
+      <mesh position={[-0.35, 0.228, -3.36]}>
+        <boxGeometry args={[17.7, 0.018, 0.028]} />
+        <meshStandardMaterial color={theme.brassAccent} roughness={0.22} metalness={0.88} />
       </mesh>
 
       {units.map((u) => {

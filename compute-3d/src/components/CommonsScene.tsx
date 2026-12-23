@@ -39,17 +39,14 @@ const DEFAULT_VIEW_DIR = new THREE.Vector3(
 
 function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
   const { scene } = useThree();
-  const bgTarget = useRef(new THREE.Color(theme.bg));
 
-  useFrame((_, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.05);
-    bgTarget.current.set(theme.bg);
+  useEffect(() => {
     if (scene.background instanceof THREE.Color) {
-      scene.background.lerp(bgTarget.current, Math.min(1, dt * 6));
+      scene.background.set(theme.bg);
     } else {
-      scene.background = bgTarget.current.clone();
+      scene.background = new THREE.Color(theme.bg);
     }
-  });
+  }, [scene, theme.bg]);
 
   return (
     <>

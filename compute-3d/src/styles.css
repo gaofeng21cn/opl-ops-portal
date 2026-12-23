@@ -26,36 +26,36 @@ body,
   width: 100%;
   height: 100%;
   user-select: none;
-  background: radial-gradient(circle at 50% 38%, #f8fbff 0%, #e4effb 100%);
+  background: radial-gradient(circle at 50% 38%, #f8f4ec 0%, #e6ddd0 100%);
 }
 
 .c3d-root.theme-light {
   color-scheme: light;
-  --c3d-surface: rgba(255, 255, 255, 0.84);
-  --c3d-inset: rgba(241, 247, 254, 0.92);
-  --c3d-ink: #0f172a;
-  --c3d-ink-sec: #334155;
-  --c3d-ink-muted: #64748b;
-  --c3d-border: rgba(30, 58, 95, 0.11);
-  --c3d-border-strong: rgba(30, 58, 95, 0.19);
-  --c3d-accent: #0284c7;
-  --c3d-accent-soft: rgba(2, 132, 199, 0.12);
-  --c3d-shadow: 0 8px 26px -6px rgba(15, 35, 66, 0.11), 0 1px 2px rgba(15, 35, 66, 0.05);
+  --c3d-surface: rgba(253, 250, 244, 0.88);
+  --c3d-inset: rgba(243, 237, 226, 0.94);
+  --c3d-ink: #1c1917;
+  --c3d-ink-sec: #44403c;
+  --c3d-ink-muted: #78716c;
+  --c3d-border: rgba(120, 92, 58, 0.16);
+  --c3d-border-strong: rgba(120, 92, 58, 0.28);
+  --c3d-accent: #0369a1;
+  --c3d-accent-soft: rgba(2, 132, 199, 0.13);
+  --c3d-shadow: 0 8px 26px -6px rgba(62, 44, 24, 0.14), 0 1px 2px rgba(62, 44, 24, 0.06);
 }
 
 .c3d-root.theme-dark {
   color-scheme: dark;
-  background: radial-gradient(circle at 50% 38%, #112240 0%, #070d1a 100%);
-  --c3d-surface: rgba(16, 26, 46, 0.82);
-  --c3d-inset: rgba(30, 44, 68, 0.9);
-  --c3d-ink: #f1f5f9;
+  background: radial-gradient(circle at 50% 38%, #1a2030 0%, #0b0e15 100%);
+  --c3d-surface: rgba(20, 25, 38, 0.86);
+  --c3d-inset: rgba(31, 39, 56, 0.92);
+  --c3d-ink: #f8fafc;
   --c3d-ink-sec: #cbd5e1;
   --c3d-ink-muted: #94a3b8;
-  --c3d-border: rgba(255, 255, 255, 0.12);
-  --c3d-border-strong: rgba(255, 255, 255, 0.22);
+  --c3d-border: rgba(223, 180, 98, 0.18);
+  --c3d-border-strong: rgba(223, 180, 98, 0.32);
   --c3d-accent: #38bdf8;
   --c3d-accent-soft: rgba(56, 189, 248, 0.18);
-  --c3d-shadow: 0 12px 30px -6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --c3d-shadow: 0 12px 30px -6px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 244, 214, 0.06);
 }
 
 /* Top-Left Ultra-Clean Segmented Bars */

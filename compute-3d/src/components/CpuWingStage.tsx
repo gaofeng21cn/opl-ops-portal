@@ -434,6 +434,7 @@ export function SlurmWaitingLounge({
   onHover: (info: HoverBadgeInfo) => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const isDark = theme.mode === 'dark';
   const signTex = useMemo(
     () =>
       createNodePlaqueTexture(
@@ -469,42 +470,84 @@ export function SlurmWaitingLounge({
         onHover(null);
       }}
     >
-      {/* Frosted Crystal Shuttle Pavilion Platform */}
-      <RoundedBox args={[2.45, 0.075, 1.15]} radius={0.045} smoothness={3} position={[0, 0.038, 0]} receiveShadow>
-        <meshPhysicalMaterial color={theme.deckTop} roughness={0.18} clearcoat={0.8} />
+      {/* Two-Point Campus Warm Cream & Honey-Oak Pergola Platform */}
+      <RoundedBox args={[2.48, 0.068, 1.18]} radius={0.04} smoothness={3} position={[0, 0.034, 0]} receiveShadow>
+        <meshStandardMaterial color={theme.deckTop} roughness={0.56} />
       </RoundedBox>
-      {/* Slender Brushed Anodized Pillars & Translucent Glass Canopy */}
-      {[-0.95, 0.95].map((px) => (
-        <mesh key={px} position={[px, 0.62, -0.38]} castShadow>
-          <cylinderGeometry args={[0.032, 0.038, 1.14, 12]} />
-          <meshStandardMaterial color={theme.windowFrame} roughness={0.24} metalness={0.72} />
-        </mesh>
+      <RoundedBox args={[2.54, 0.028, 1.24]} radius={0.02} smoothness={2} position={[0, 0.015, 0]}>
+        <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+      </RoundedBox>
+
+      {/* Warm Honey-Oak Timber Posts & Brass Footings */}
+      {[-0.96, 0.96].map((px) => (
+        <group key={px} position={[px, 0, -0.38]}>
+          <mesh position={[0, 0.08, 0]}>
+            <cylinderGeometry args={[0.046, 0.052, 0.08, 14]} />
+            <meshStandardMaterial color={theme.brassAccent} roughness={0.24} metalness={0.85} />
+          </mesh>
+          <RoundedBox args={[0.075, 1.12, 0.075]} radius={0.018} smoothness={2} position={[0, 0.64, 0]} castShadow>
+            <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+          </RoundedBox>
+        </group>
       ))}
+
+      {/* Timber Cross-Beam & Warm Skylight Pergola Canopy */}
+      <RoundedBox args={[2.32, 0.065, 0.08]} radius={0.018} smoothness={2} position={[0, 1.18, -0.38]} castShadow>
+        <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+      </RoundedBox>
       <RoundedBox
-        args={[2.35, 0.055, 0.86]}
-        radius={0.025}
+        args={[2.38, 0.048, 0.92]}
+        radius={0.024}
         smoothness={3}
-        position={[0, 1.21, -0.22]}
-        rotation={[0.14, 0, 0]}
+        position={[0, 1.24, -0.20]}
+        rotation={[0.12, 0, 0]}
         renderOrder={3}
       >
         <meshPhysicalMaterial
-          color={theme.glassTint}
+          color={isDark ? theme.glassTint : '#fff7e6'}
           transparent
-          opacity={theme.mode === 'dark' ? 0.34 : 0.42}
-          roughness={0.06}
+          opacity={isDark ? 0.34 : 0.50}
+          roughness={0.08}
           clearcoat={1}
-          envMapIntensity={2.2}
+          envMapIntensity={1.8}
           depthWrite={false}
         />
       </RoundedBox>
-      {/* Sleek Anodized Waiting Bench */}
-      <RoundedBox args={[1.56, 0.055, 0.28]} radius={0.02} smoothness={2} position={[0, 0.28, -0.32]} castShadow>
-        <meshStandardMaterial color={theme.plinthChassis} roughness={0.28} metalness={0.55} />
-      </RoundedBox>
+      {/* Timber Pergola Rafters */}
+      {[-0.84, -0.28, 0.28, 0.84].map((rx) => (
+        <RoundedBox
+          key={rx}
+          args={[0.042, 0.038, 0.90]}
+          radius={0.01}
+          smoothness={2}
+          position={[rx, 1.21, -0.20]}
+          rotation={[0.12, 0, 0]}
+          castShadow
+        >
+          <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+        </RoundedBox>
+      ))}
 
-      {/* Translucent Frosted Departure Sign */}
-      <mesh position={[0, 1.38, 0.22]} rotation={[-0.26, 0, 0]} renderOrder={6}>
+      {/* Cozy Upholstered Two-Point Campus Waiting Sofa Bench (Honey-Oak Frame + Sage Cushion) */}
+      <group position={[0, 0, -0.32]}>
+        {[-0.62, 0.62].map((lx) => (
+          <RoundedBox key={lx} args={[0.06, 0.24, 0.28]} radius={0.016} smoothness={2} position={[lx, 0.14, 0]} castShadow>
+            <meshStandardMaterial color={theme.wallCap} roughness={0.54} />
+          </RoundedBox>
+        ))}
+        <RoundedBox args={[1.62, 0.045, 0.32]} radius={0.018} smoothness={2} position={[0, 0.25, 0]} castShadow>
+          <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
+        </RoundedBox>
+        <RoundedBox args={[1.54, 0.062, 0.28]} radius={0.026} smoothness={3} position={[0, 0.30, 0.01]} castShadow>
+          <meshStandardMaterial color={isDark ? '#2d6352' : '#5e9b7b'} roughness={0.76} />
+        </RoundedBox>
+        <RoundedBox args={[1.54, 0.16, 0.055]} radius={0.022} smoothness={3} position={[0, 0.42, -0.12]} rotation={[-0.10, 0, 0]} castShadow>
+          <meshStandardMaterial color={isDark ? '#2d6352' : '#5e9b7b'} roughness={0.76} />
+        </RoundedBox>
+      </group>
+
+      {/* Translucent Warm Ivory Frosted Departure Sign */}
+      <mesh position={[0, 1.40, 0.22]} rotation={[-0.26, 0, 0]} renderOrder={6}>
         <planeGeometry args={[1.72, 0.34]} />
         <meshBasicMaterial map={signTex} transparent depthWrite={false} />
       </mesh>

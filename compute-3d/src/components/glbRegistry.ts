@@ -1,6 +1,10 @@
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { getBrushedMetalMicroMaps, getCeramicMicroMaps } from '../scene/ProceduralMicroMaps';
+import {
+  getBrushedMetalMicroMaps,
+  getCeramicMicroMaps,
+  getWoodGrainMicroMaps,
+} from '../scene/ProceduralMicroMaps';
 
 export const GLB_PATHS = {
   researcher: './models/researcher.glb',
@@ -14,6 +18,9 @@ export const GLB_PATHS = {
   xunxunRabbit: './models/xunxun_rabbit.glb',
   campusTree: './models/campus_tree.glb',
   dataShuttle: './models/data_shuttle.glb',
+  campusLoungeProps: './models/campus_lounge_props.glb',
+  museumStanchionRing: './models/museum_stanchion_ring.glb',
+  wallLabConsole: './models/wall_lab_console.glb',
 } as const;
 
 const OAK_TRIM_NAMES = new Set([
@@ -24,9 +31,10 @@ const OAK_TRIM_NAMES = new Set([
   'SiloOak',
   'VaultOak',
   'PlanterOak',
+  'MuseumWalnut',
 ]);
 
-const CERAMIC_MAT_HINTS = ['Ceramic', 'Stone', 'LabCoat', 'ShuttleShell', 'Planter'];
+const CERAMIC_MAT_HINTS = ['Ceramic', 'Stone', 'Cream', 'Ivory', 'ShuttleShell', 'Planter'];
 
 export function preloadAllCommonsGlbs(): void {
   Object.values(GLB_PATHS).forEach((p) => {
@@ -41,6 +49,7 @@ export function cloneSceneWithShadows(
   const root = source.clone(true) as THREE.Group;
   const brushedMaps = getBrushedMetalMicroMaps();
   const ceramicMaps = getCeramicMicroMaps();
+  const woodMaps = getWoodGrainMicroMaps();
 
   root.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -56,14 +65,14 @@ export function cloneSceneWithShadows(
             cm.vertexColors = true;
           }
 
-          // Harmonize warm brown oak trims into sleek brushed anodized silver-champagne hardware trim
+          // Preserve warm natural Honey-Oak & Walnut timber trims with tactile wood-grain micro-maps!
           if (OAK_TRIM_NAMES.has(cm.name)) {
-            cm.color = new THREE.Color('#cfdbe8');
-            cm.roughness = 0.34;
-            cm.metalness = 0.44;
-            cm.roughnessMap = brushedMaps.roughnessMap;
-            cm.normalMap = brushedMaps.normalMap;
-            cm.normalScale = new THREE.Vector2(0.14, 0.14);
+            cm.roughness = cm.name === 'MuseumWalnut' ? 0.48 : 0.54;
+            cm.metalness = 0.04;
+            cm.envMapIntensity = 0.52;
+            cm.roughnessMap = woodMaps.roughnessMap;
+            cm.normalMap = woodMaps.normalMap;
+            cm.normalScale = new THREE.Vector2(0.16, 0.16);
           }
 
           if (
@@ -95,21 +104,17 @@ export function cloneSceneWithShadows(
             cm.opacity = opts.dimFactor;
           }
 
-          if (!cm.transparent && cm.roughness > 0.62 && !cm.name.startsWith('Leaf')) {
-            cm.roughness = Math.min(cm.roughness, 0.44);
-          }
-
-          // Apply procedural micro-surface maps so ceramic & anodized metal catch tactile studio light
+          // Satin brass & brushed metal hardware vs tactile soft-matte vinyl / warm ceramic
           if (cm.metalness >= 0.45) {
             cm.roughness = Math.min(cm.roughness, 0.28);
-            cm.envMapIntensity = 1.28;
+            cm.envMapIntensity = 1.32;
             if (!cm.normalMap) {
               cm.roughnessMap = brushedMaps.roughnessMap;
               cm.normalMap = brushedMaps.normalMap;
               cm.normalScale = new THREE.Vector2(0.12, 0.12);
             }
-          } else {
-            cm.envMapIntensity = 0.46;
+          } else if (!OAK_TRIM_NAMES.has(cm.name)) {
+            cm.envMapIntensity = 0.45;
             if (!cm.normalMap && CERAMIC_MAT_HINTS.some((hint) => cm.name.includes(hint))) {
               cm.roughnessMap = ceramicMaps.roughnessMap;
               cm.normalMap = ceramicMaps.normalMap;
