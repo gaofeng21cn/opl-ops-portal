@@ -154,10 +154,13 @@ function GpuPodUnit({
       <mesh position={[0, 0.48, -0.04]}>
         <cylinderGeometry args={[0.174, 0.174, 0.64, 22]} />
         <meshPhysicalMaterial
-          color="#ffffff"
+          color="#e0f2fe"
           transparent
-          opacity={isDimmed ? 0.06 : 0.22}
-          roughness={0.1}
+          opacity={isDimmed ? 0.05 : 0.11}
+          roughness={0.05}
+          clearcoat={1}
+          clearcoatRoughness={0.04}
+          envMapIntensity={1.45}
           depthWrite={false}
         />
       </mesh>
@@ -611,11 +614,13 @@ export function LlmReactorDomeUnit({
         <meshPhysicalMaterial
           color={theme.mode === 'dark' ? '#38bdf8' : '#e0f2fe'}
           emissive={theme.serviceColor}
-          emissiveIntensity={dim ? 0.04 : theme.mode === 'dark' ? 0.26 : 0.08}
+          emissiveIntensity={dim ? 0.02 : theme.mode === 'dark' ? 0.18 : 0.04}
           transparent
-          opacity={dim ? 0.12 : theme.mode === 'dark' ? 0.28 : 0.34}
-          roughness={0.08}
+          opacity={dim ? 0.06 : 0.12}
+          roughness={0.05}
           clearcoat={1}
+          clearcoatRoughness={0.04}
+          envMapIntensity={1.45}
           side={THREE.DoubleSide}
           depthWrite={false}
         />

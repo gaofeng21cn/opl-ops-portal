@@ -293,10 +293,13 @@ function StorageUnitItem({
           <mesh position={[0, 0.78, 0]}>
             <cylinderGeometry args={[0.50, 0.50, 1.08, 28]} />
             <meshPhysicalMaterial
-              color="#ffffff"
+              color="#e0f2fe"
               transparent
-              opacity={isDimmed ? 0.06 : 0.24}
-              roughness={0.08}
+              opacity={isDimmed ? 0.05 : 0.11}
+              roughness={0.05}
+              clearcoat={1}
+              clearcoatRoughness={0.04}
+              envMapIntensity={1.45}
               depthWrite={false}
             />
           </mesh>

@@ -179,10 +179,13 @@ function BigMemTowerUnit({
       <mesh position={[0, 0.82, 0.35]}>
         <planeGeometry args={[0.72, 1.24]} />
         <meshPhysicalMaterial
-          color="#ffffff"
+          color="#e0f2fe"
           transparent
-          opacity={isDimmed ? 0.05 : 0.14}
-          roughness={0.08}
+          opacity={isDimmed ? 0.04 : 0.09}
+          roughness={0.05}
+          clearcoat={1}
+          clearcoatRoughness={0.04}
+          envMapIntensity={1.45}
           depthWrite={false}
         />
       </mesh>

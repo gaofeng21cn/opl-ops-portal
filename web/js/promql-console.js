@@ -1,5 +1,5 @@
-import { formatMetricValue } from "./metrics/formatters.js?v=20261223v7";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261223v7";
+import { formatMetricValue } from "./metrics/formatters.js?v=20261223v8";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261223v8";
 
 const HISTORY_KEY = "opl_promql_history_v1";
 const RANGES = [
