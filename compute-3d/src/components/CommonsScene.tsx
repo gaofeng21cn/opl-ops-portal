@@ -69,8 +69,12 @@ function CampusEnvironment({ theme }: { theme: CampusThemePalette }) {
 }
 
 function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
-  const { scene } = useThree();
+  const { scene, gl } = useThree();
   const bgTarget = useRef(new THREE.Color(theme.bg));
+
+  useEffect(() => {
+    gl.toneMappingExposure = theme.toneExposure;
+  }, [gl, theme.toneExposure]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -80,6 +84,7 @@ function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
     } else {
       scene.background = bgTarget.current.clone();
     }
+    gl.toneMappingExposure = THREE.MathUtils.damp(gl.toneMappingExposure, theme.toneExposure, 6, dt);
   });
 
   return (
@@ -96,7 +101,9 @@ function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
         shadow-camera-right={15}
         shadow-camera-top={13}
         shadow-camera-bottom={-13}
-        shadow-bias={-0.0004}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.025}
+        shadow-radius={1.8}
       />
       <directionalLight position={[-13, 11, -10]} intensity={theme.rimIntensity} color={theme.rimColor} />
       <directionalLight position={[-8, 10, 15]} intensity={theme.fillIntensity} color={theme.fillColor} />
@@ -436,11 +443,12 @@ export function CommonsScene({
       <UserConstellationArcs profile={focusedUser} paused={paused} reducedMotion={reducedMotion} />
 
       <ContactShadows
-        position={[0, -0.02, 0]}
+        position={[0, 0.025, 0]}
         opacity={theme.shadowOpacity}
-        scale={28}
-        blur={2.0}
-        far={7}
+        scale={26}
+        blur={1.55}
+        far={6}
+        resolution={512}
       />
     </>
   );

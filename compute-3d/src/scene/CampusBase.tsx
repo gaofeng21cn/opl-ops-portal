@@ -142,7 +142,7 @@ export function CampusBase({
     >
       {/* Heavy Warm Oak Presentation Plinth (strictly below Y=0 so terrazzo floor & lawns show cleanly!) */}
       <RoundedBox args={[CAMPUS_WIDTH + 0.92, 0.72, CAMPUS_DEPTH + 0.92]} radius={0.14} smoothness={4} position={[0, -0.46, 0]} receiveShadow castShadow>
-        <meshStandardMaterial color={theme.oakBase} roughness={0.56} metalness={0.05} />
+        <meshStandardMaterial color={theme.oakBase} roughness={0.5} metalness={0.06} />
       </RoundedBox>
 
       {/* Light Oak Top Rim Frame (top sits cleanly at Y = -0.02, never burying terrazzo floor or floor labels) */}
@@ -166,18 +166,18 @@ export function CampusBase({
       {/* Main Terrazzo Campus Courtyard Floor (top at Y = +0.02) */}
       <mesh position={[0, 0.0, 0]} receiveShadow>
         <boxGeometry args={[CAMPUS_WIDTH, 0.04, CAMPUS_DEPTH]} />
-        <meshStandardMaterial color={theme.terrazzoFloor} roughness={0.72} metalness={0.02} />
+        <meshStandardMaterial color={theme.terrazzoFloor} roughness={0.56} metalness={0.03} />
       </mesh>
 
       {/* Soft Mint Lawn Courtyards Framing the Compute Stages */}
       <RoundedBox args={[4.6, 0.036, 1.5]} radius={0.05} smoothness={2} position={[-7.0, 0.02, 5.1]} receiveShadow>
-        <meshStandardMaterial color={theme.lawnTint} roughness={0.86} />
+        <meshStandardMaterial color={theme.lawnTint} roughness={0.76} />
       </RoundedBox>
       <RoundedBox args={[3.6, 0.036, 2.3]} radius={0.05} smoothness={2} position={[7.5, 0.02, 4.75]} receiveShadow>
-        <meshStandardMaterial color={theme.lawnTint} roughness={0.86} />
+        <meshStandardMaterial color={theme.lawnTint} roughness={0.76} />
       </RoundedBox>
       <RoundedBox args={[2.1, 0.036, 3.8]} radius={0.05} smoothness={2} position={[8.9, 0.02, -1.6]} receiveShadow>
-        <meshStandardMaterial color={theme.lawnTint} roughness={0.86} />
+        <meshStandardMaterial color={theme.lawnTint} roughness={0.76} />
       </RoundedBox>
 
       {/* Subtle Architectural Floor Tile Lines clipped strictly inside CAMPUS_WIDTH x CAMPUS_DEPTH */}
@@ -219,21 +219,21 @@ export function CampusBase({
       {/* L-Shaped Half-Height Campus Cutaway Walls */}
       <mesh position={[0, wallH / 2, -hd + 0.14]} castShadow receiveShadow>
         <boxGeometry args={[CAMPUS_WIDTH, wallH, 0.28]} />
-        <meshStandardMaterial color={theme.wallColor} roughness={0.78} />
+        <meshStandardMaterial color={theme.wallColor} roughness={0.66} />
       </mesh>
       <mesh position={[0, wallH + 0.05, -hd + 0.14]} castShadow>
         <boxGeometry args={[CAMPUS_WIDTH + 0.12, 0.11, 0.36]} />
-        <meshStandardMaterial color={theme.wallCap} roughness={0.56} />
+        <meshStandardMaterial color={theme.wallCap} roughness={0.5} />
       </mesh>
 
       {/* Left Wing Half-Height Wall */}
       <mesh position={[-hw + 0.14, wallH / 2, -2.1]} castShadow receiveShadow>
         <boxGeometry args={[0.28, wallH, CAMPUS_DEPTH - 4.2]} />
-        <meshStandardMaterial color={theme.wallColor} roughness={0.78} />
+        <meshStandardMaterial color={theme.wallColor} roughness={0.66} />
       </mesh>
       <mesh position={[-hw + 0.14, wallH + 0.05, -2.1]} castShadow>
         <boxGeometry args={[0.36, 0.11, CAMPUS_DEPTH - 4.08]} />
-        <meshStandardMaterial color={theme.wallCap} roughness={0.56} />
+        <meshStandardMaterial color={theme.wallCap} roughness={0.5} />
       </mesh>
 
       {/* 3 Sunlit Campus Windows on Rear Wall */}
@@ -264,7 +264,7 @@ export function CampusBase({
         </group>
       ))}
 
-      <WindowLightShafts theme={theme} />
+      {theme.shaftOpacity > 0.01 && <WindowLightShafts theme={theme} />}
 
       {/* Campus Trees in Warm Oak Planters Framing the Diorama Corners */}
       <CampusTreeProp position={[-9.25, 0.02, 5.35]} scale={1.12} />

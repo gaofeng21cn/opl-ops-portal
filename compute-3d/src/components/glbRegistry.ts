@@ -53,6 +53,10 @@ export function cloneSceneWithShadows(
             cm.transparent = true;
             cm.opacity = opts.dimFactor;
           }
+          if (!cm.transparent && cm.roughness > 0.62 && cm.name !== 'Foliage' && cm.name !== 'Canopy') {
+            cm.roughness = Math.min(cm.roughness, 0.48);
+          }
+          cm.envMapIntensity = 1.05;
           return cm;
         };
         if (Array.isArray(mesh.material)) {
