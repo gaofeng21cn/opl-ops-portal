@@ -914,6 +914,11 @@ def run_self_test(
             c3d_html = r.read().decode("utf-8")
             assert "3D 算力沙盘" in c3d_html
 
+        with urllib.request.urlopen(f"{base}/web/compute-pixel/index.html", timeout=3) as r:
+            assert r.status == 200
+            cpx_html = r.read().decode("utf-8")
+            assert "2.5D 像素" in cpx_html
+
         with urllib.request.urlopen(f"{base}/web/compute-3d/models/researcher.glb?v=selftest", timeout=3) as r:
             assert r.status == 200
             assert r.headers.get("Content-Type") == "model/gltf-binary"

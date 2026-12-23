@@ -9,6 +9,11 @@ export default defineConfig({
   root: __dirname,
   base: './',
   publicDir: path.resolve(__dirname, 'public'),
+  resolve: {
+    alias: {
+      '@sdk': path.resolve(__dirname, '../compute-view-sdk'),
+    },
+  },
   plugins: [react()],
   server: {
     host: '127.0.0.1',

@@ -853,18 +853,21 @@
   min-inline-size: 0;
 }
 .compute-slot-stack[hidden],
+.compute-plugin-card[hidden],
 .compute-3d-card[hidden] {
   display: none !important;
 }
 .compute-view-seg {
   border-color: var(--opl-accent-border);
 }
+.compute-plugin-card,
 .compute-3d-card {
   padding: 12px 14px 14px;
   border-inline-start: 3.5px solid var(--opl-accent);
   display: grid;
   gap: 10px;
 }
+.compute-plugin-head,
 .compute-3d-head {
   display: flex;
   align-items: center;
@@ -872,12 +875,14 @@
   flex-wrap: wrap;
   gap: 6px 12px;
 }
+.compute-plugin-head-left,
 .compute-3d-head-left {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px 12px;
 }
+.compute-plugin-frame-wrap,
 .compute-3d-frame-wrap {
   position: relative;
   inline-size: 100%;
@@ -888,6 +893,7 @@
   background: var(--opl-bg-inset);
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
 }
+.compute-plugin-frame,
 .compute-3d-frame {
   display: block;
   inline-size: 100%;

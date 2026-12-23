@@ -3032,6 +3032,49 @@ class PortalEngineTests(unittest.TestCase):
             mock_srv.shutdown()
             mock_srv.server_close()
 
+    def test_compute_view_plugins_config_validation_and_pixel_bundle(self):
+        base_cfg = {
+            "brand": {"name": "Test Lab"},
+            "views": [{"id": "compute", "navLabel": "算力", "kind": "compute-status"}],
+            "computeStatus": {
+                "defaultView": "pixel",
+                "viewPlugins": [
+                    {
+                        "id": "heatmap",
+                        "label": "热力",
+                        "kind": "iframe",
+                        "entry": "web/plugins/heatmap/index.html",
+                        "aliases": ["heat"],
+                        "order": 40,
+                        "enabled": True,
+                    }
+                ],
+            },
+        }
+        validated = validate_portal_config(base_cfg)
+        self.assertEqual(validated["computeStatus"]["defaultView"], "pixel")
+        self.assertEqual(validated["computeStatus"]["viewPlugins"][0]["id"], "heatmap")
+
+        # Reject javascript: URI
+        bad_url = json.loads(json.dumps(base_cfg))
+        bad_url["computeStatus"]["viewPlugins"][0]["entry"] = "javascript:alert(1)"
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config(bad_url)
+
+        # Reject duplicate IDs
+        dup_id = json.loads(json.dumps(base_cfg))
+        dup_id["computeStatus"]["viewPlugins"].append(
+            {"id": "heatmap", "label": "重复", "kind": "iframe", "entry": "/dup.html"}
+        )
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config(dup_id)
+
+        # Verify built compute-pixel bundle exists and is self-contained
+        import pathlib
+        px_index = pathlib.Path(__file__).resolve().parent.parent / "web" / "compute-pixel" / "index.html"
+        self.assertTrue(px_index.is_file(), f"Missing built bundle: {px_index}")
+        self.assertIn("2.5D 像素", px_index.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
