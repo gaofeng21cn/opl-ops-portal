@@ -95,11 +95,12 @@ function buildRoughnessTex(
 let cachedTerrazzo: ProceduralMicroMapSet | null = null;
 let cachedBrushedMetal: ProceduralMicroMapSet | null = null;
 let cachedCeramic: ProceduralMicroMapSet | null = null;
+let cachedWoodGrain: ProceduralMicroMapSet | null = null;
+let cachedPlaster: ProceduralMicroMapSet | null = null;
 
 /**
- * Architectural terrazzo / micro-mineral stone surface maps for the reflective courtyard floor.
- * Note: Three.js multiplies `material.roughness * roughnessMap.g`, so multipliers are normalized
- * near `0.90..1.00` to add subtle mineral shimmer without washing out dark-mode floor contrast!
+ * Architectural terrazzo / travertine stone surface maps for the museum courtyard floor.
+ * Normalized near `0.90..1.00` so dark-mode floor reflections never scatter into gray haze.
  */
 export function getTerrazzoMicroMaps(): ProceduralMicroMapSet {
   if (cachedTerrazzo) return cachedTerrazzo;
@@ -157,9 +158,6 @@ export function getTerrazzoMicroMaps(): ProceduralMicroMapSet {
   return cachedTerrazzo;
 }
 
-/**
- * Fine anisotropic brushed anodized-aluminum grain for the floating chassis, mullions, and trim.
- */
 export function getBrushedMetalMicroMaps(): ProceduralMicroMapSet {
   if (cachedBrushedMetal) return cachedBrushedMetal;
   const size = 256;
@@ -191,9 +189,6 @@ export function getBrushedMetalMicroMaps(): ProceduralMicroMapSet {
   return cachedBrushedMetal;
 }
 
-/**
- * Subtle matte architectural ceramic / satin vinyl micro-stipple eliminating flat untextured housings.
- */
 export function getCeramicMicroMaps(): ProceduralMicroMapSet {
   if (cachedCeramic) return cachedCeramic;
   const size = 128;
@@ -219,6 +214,315 @@ export function getCeramicMicroMaps(): ProceduralMicroMapSet {
 }
 
 /**
+ * Natural fine-pored timber grain for Walnut / Honey-Oak display table frames & furniture trims.
+ */
+export function getWoodGrainMicroMaps(): ProceduralMicroMapSet {
+  if (cachedWoodGrain) return cachedWoodGrain;
+  const size = 256;
+  const rand = mulberry32(0x4488aa22);
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
+
+  const fiberRow = new Float32Array(size);
+  for (let y = 0; y < size; y += 1) {
+    fiberRow[y] = (rand() - 0.5) * 0.10;
+  }
+
+  for (let y = 0; y < size; y += 1) {
+    const f0 = fiberRow[y]!;
+    const f1 = fiberRow[(y + 1) % size]!;
+    for (let x = 0; x < size; x += 1) {
+      const i = y * size + x;
+      const ring =
+        Math.sin((y / size) * Math.PI * 14 + Math.sin((x / size) * Math.PI * 4) * 1.4) * 0.032;
+      const pore = (f0 * 0.65 + f1 * 0.35) + (rand() - 0.5) * 0.018;
+      height[i] = 0.5 + ring + pore * 0.45;
+      rough[i] = Math.min(1.0, Math.max(0.89, 0.955 - ring * 0.45 + pore * 0.25));
+    }
+  }
+
+  cachedWoodGrain = {
+    roughnessMap: buildRoughnessTex(rough, size, 6, 3),
+    normalMap: buildNormalFromHeight(height, size, 0.48, 6, 3),
+  };
+  return cachedWoodGrain;
+}
+
+/**
+ * Soft Venetian clay-plaster micro-relief for Two Point Dollhouse Cutaway Architectural Walls.
+ */
+export function getPlasterMicroMaps(): ProceduralMicroMapSet {
+  if (cachedPlaster) return cachedPlaster;
+  const size = 256;
+  const rand = mulberry32(0x77cc5511);
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const i = y * size + x;
+      const trowel =
+        Math.sin((x / size) * Math.PI * 6 + Math.cos((y / size) * Math.PI * 4) * 1.2) * 0.024 +
+        Math.cos((y / size) * Math.PI * 10 - (x / size) * Math.PI * 4) * 0.016;
+      const sand = (rand() - 0.5) * 0.042;
+      height[i] = 0.5 + trowel + sand * 0.5;
+      rough[i] = Math.min(1.0, Math.max(0.92, 0.97 + trowel * 0.3 + sand * 0.25));
+    }
+  }
+
+  cachedPlaster = {
+    roughnessMap: buildRoughnessTex(rough, size, 8, 2),
+    normalMap: buildNormalFromHeight(height, size, 0.36, 8, 2),
+  };
+  return cachedPlaster;
+}
+
+/**
+ * Two Point Campus Warm Honey-Oak Herringbone Parquet Wood Floor texture for the Slurm Lounge zone.
+ */
+export function createHerringboneOakTexture(isDark: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const rand = mulberry32(0x1234abcd);
+
+  ctx.fillStyle = isDark ? '#35261a' : '#d5ad7e';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const plankW = 64;
+  const plankH = 22;
+  const lightTones = ['#dec398', '#d4ab7a', '#cfa26e', '#e2c294', '#c99b68'];
+  const darkTones = ['#423021', '#38271a', '#4a3524', '#312217', '#3d2b1d'];
+  const palette = isDark ? darkTones : lightTones;
+
+  for (let row = -2; row < 26; row += 1) {
+    for (let col = -2; col < 12; col += 1) {
+      const tone = palette[Math.floor(rand() * palette.length)]!;
+      const x = col * plankW + (row % 2) * (plankW * 0.5);
+      const y = row * plankH;
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((row + col) % 2 === 0 ? 0.16 : -0.16);
+      ctx.fillStyle = tone;
+      ctx.fillRect(0, 0, plankW - 2, plankH - 2);
+
+      // Subtle wood grain streak
+      ctx.strokeStyle = isDark ? 'rgba(20, 12, 6, 0.30)' : 'rgba(130, 88, 46, 0.16)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(4, plankH * 0.45);
+      ctx.lineTo(plankW - 6, plankH * 0.52);
+      ctx.stroke();
+
+      ctx.strokeStyle = isDark ? 'rgba(12, 8, 4, 0.55)' : 'rgba(122, 84, 46, 0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(0, 0, plankW - 2, plankH - 2);
+      ctx.restore();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3.4, 1.4);
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Two Point Science Lab Anti-Static Precision Raised-Floor Tiles for the Left-Wing BigMem & CPU Studio.
+ */
+export function createCleanroomTileTexture(isDark: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = isDark ? '#1a2232' : '#e7e0d3';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const step = 128;
+  for (let ty = 0; ty < 4; ty += 1) {
+    for (let tx = 0; tx < 4; tx += 1) {
+      const x = tx * step;
+      const y = ty * step;
+      const alt = (tx + ty) % 2 === 0;
+      ctx.fillStyle = isDark
+        ? alt
+          ? '#1c2536'
+          : '#182030'
+        : alt
+          ? '#ebe4d8'
+          : '#e4dccd';
+      ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+
+      // Subtle inner cleanroom bevel & micro-perforation dots
+      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(120, 104, 84, 0.18)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 2, y + 2, step - 4, step - 4);
+
+      // Tiny brass corner leveling pins
+      ctx.fillStyle = isDark ? 'rgba(223, 180, 98, 0.42)' : 'rgba(180, 136, 62, 0.48)';
+      for (const [ox, oy] of [
+        [10, 10],
+        [step - 10, 10],
+        [10, step - 10],
+        [step - 10, step - 10],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(x + ox!, y + oy!, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3.8, 3.8);
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Two Point Museum Grand Rotunda Inlaid Travertine & Brass Astrolabe Medallion Texture
+ * placed beneath the hero `DeepSeek-V4.1-Flash` Crystal Observatory Dome.
+ */
+export function createMuseumRotundaMedallionTexture(isDark: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  const cx = 512;
+  const cy = 512;
+
+  ctx.clearRect(0, 0, 1024, 1024);
+
+  // Outer stone disc
+  const grad = ctx.createRadialGradient(cx, cy, 40, cx, cy, 500);
+  if (isDark) {
+    grad.addColorStop(0, '#242f45');
+    grad.addColorStop(0.72, '#1b2436');
+    grad.addColorStop(1, '#151c2b');
+  } else {
+    grad.addColorStop(0, '#fcf9f2');
+    grad.addColorStop(0.72, '#f2eadc');
+    grad.addColorStop(1, '#e4d9c6');
+  }
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 496, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Concentric inlaid satin-brass museum astrolabe rings
+  const brassStroke = isDark ? 'rgba(223, 180, 98, 0.62)' : 'rgba(188, 140, 58, 0.68)';
+  const softTileStroke = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(138, 118, 92, 0.22)';
+
+  for (const [r, lw, col] of [
+    [488, 10, brassStroke],
+    [462, 3, softTileStroke],
+    [392, 6, brassStroke],
+    [310, 4, softTileStroke],
+    [228, 5, brassStroke],
+  ] as Array<[number, number, string]>) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // 12 radial museum compass rays
+  for (let i = 0; i < 12; i += 1) {
+    const ang = (i * Math.PI) / 6;
+    ctx.strokeStyle = i % 3 === 0 ? brassStroke : softTileStroke;
+    ctx.lineWidth = i % 3 === 0 ? 4.5 : 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ang) * 228, cy + Math.sin(ang) * 228);
+    ctx.lineTo(cx + Math.cos(ang) * 462, cy + Math.sin(ang) * 462);
+    ctx.stroke();
+  }
+
+  // Subtle degree ticks along outer ring
+  ctx.strokeStyle = brassStroke;
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 72; i += 1) {
+    const ang = (i * Math.PI) / 36;
+    const r0 = i % 6 === 0 ? 464 : 474;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+    ctx.lineTo(cx + Math.cos(ang) * 484, cy + Math.sin(ang) * 484);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Engraved Satin-Brass Museum Scale-Model Nameplate mounted on the front Walnut Diorama Base.
+ */
+export function createDioramaNameplateTexture(isDark: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 768, 96);
+  if (isDark) {
+    grad.addColorStop(0, '#a67c37');
+    grad.addColorStop(0.5, '#dfb668');
+    grad.addColorStop(1, '#9a712f');
+  } else {
+    grad.addColorStop(0, '#c39546');
+    grad.addColorStop(0.5, '#ebd08e');
+    grad.addColorStop(1, '#b8893c');
+  }
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.roundRect(4, 4, 760, 88, 14);
+  ctx.fill();
+
+  ctx.strokeStyle = '#3b2614';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(10, 10, 748, 76, 10);
+  ctx.stroke();
+
+  // Brass corner rivets
+  ctx.fillStyle = '#4a3018';
+  for (const [rx, ry] of [
+    [26, 48],
+    [742, 48],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(rx!, ry!, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#291a0c';
+  ctx.font = '700 30px "PingFang SC", "Hiragino Sans GB", -apple-system, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('FENG GAO LAB · 超算与存储微缩博物沙盘', 384, 50);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Crisp procedural miniature telemetry waveform CanvasTexture for GPU console desks & BigMem displays.
  */
 export function createMiniTelemetryTexture(
@@ -232,7 +536,7 @@ export function createMiniTelemetryTexture(
   canvas.height = 64;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = isDark ? '#0b1526' : '#102033';
+  ctx.fillStyle = isDark ? '#0b1526' : '#142232';
   ctx.fillRect(0, 0, 128, 64);
 
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';

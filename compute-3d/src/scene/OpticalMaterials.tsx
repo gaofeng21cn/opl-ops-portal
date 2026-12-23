@@ -91,29 +91,19 @@ export function SkyGradientBackdrop({ theme }: { theme: CampusThemePalette }) {
     [],
   );
 
-  const zCol = useMemo(() => new THREE.Color(), []);
-  const hCol = useMemo(() => new THREE.Color(), []);
-  const gCol = useMemo(() => new THREE.Color(), []);
-  const sCol = useMemo(() => new THREE.Color(), []);
+  useEffect(() => {
+    mat.uniforms.uZenith!.value.set(theme.skyZenith);
+    mat.uniforms.uHorizon!.value.set(theme.skyHorizon);
+    mat.uniforms.uGround!.value.set(theme.skyGround);
+    mat.uniforms.uSunGlow!.value.set(theme.mode === 'dark' ? '#1e3a8a' : '#ffffff');
+    mat.uniforms.uSunStrength!.value = theme.mode === 'dark' ? 0.26 : 0.28;
+  }, [mat, theme.skyZenith, theme.skyHorizon, theme.skyGround, theme.mode]);
 
   useEffect(() => {
     return () => {
       mat.dispose();
     };
   }, [mat]);
-
-  useFrame((_, rawDelta) => {
-    const k = Math.min(1, Math.min(rawDelta, 0.05) * 6);
-    mat.uniforms.uZenith!.value.lerp(zCol.set(theme.skyZenith), k);
-    mat.uniforms.uHorizon!.value.lerp(hCol.set(theme.skyHorizon), k);
-    mat.uniforms.uGround!.value.lerp(gCol.set(theme.skyGround), k);
-    mat.uniforms.uSunGlow!.value.lerp(sCol.set(theme.mode === 'dark' ? '#1d4ed8' : '#ffffff'), k);
-    mat.uniforms.uSunStrength!.value = THREE.MathUtils.lerp(
-      mat.uniforms.uSunStrength!.value,
-      theme.mode === 'dark' ? 0.34 : 0.28,
-      k,
-    );
-  });
 
   return (
     <mesh material={mat} renderOrder={-10}>
@@ -135,12 +125,12 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
       frames={1}
       environmentIntensity={theme.envIntensity}
     >
-      <color attach="background" args={[isDark ? '#050b16' : '#8fb0d8']} />
+      <color attach="background" args={[isDark ? '#080c15' : '#e6ecf2']} />
 
       <Lightformer
         form="rect"
-        intensity={isDark ? 2.2 : 2.5}
-        color="#ffffff"
+        intensity={isDark ? 2.2 : 2.6}
+        color={isDark ? '#fff5e6' : '#fffdf8'}
         scale={[15, 5.5, 1]}
         position={[0, 14, 2]}
         rotation={[Math.PI / 2, 0, 0]}
@@ -148,8 +138,8 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 
       <Lightformer
         form="rect"
-        intensity={isDark ? 4.6 : 4.8}
-        color="#f0f9ff"
+        intensity={isDark ? 4.4 : 4.6}
+        color="#fffcf5"
         scale={[2.2, 15, 1]}
         position={[-13, 7, -10]}
         target={[0, 0.8, 0]}
@@ -158,7 +148,7 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
       <Lightformer
         form="rect"
         intensity={isDark ? 3.8 : 4.0}
-        color={isDark ? '#bae6fd' : '#ffffff'}
+        color={isDark ? '#bae6fd' : '#f0f9ff'}
         scale={[1.9, 13, 1]}
         position={[14, 6.5, 9]}
         target={[0, 0.8, 0]}
@@ -166,7 +156,7 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 
       <Lightformer
         form="ring"
-        intensity={isDark ? 3.2 : 2.6}
+        intensity={isDark ? 3.0 : 2.4}
         color={isDark ? '#38bdf8' : '#e0f2fe'}
         scale={11}
         position={[-1.5, 5.5, -15]}
@@ -175,9 +165,9 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 
       <Lightformer
         form="rect"
-        intensity={isDark ? 2.0 : 1.5}
+        intensity={isDark ? 2.4 : 1.9}
         color="#fde68a"
-        scale={[6, 2.4, 1]}
+        scale={[6.5, 2.6, 1]}
         position={[11, 4.2, -11]}
         target={[0, 0.6, 0]}
       />
