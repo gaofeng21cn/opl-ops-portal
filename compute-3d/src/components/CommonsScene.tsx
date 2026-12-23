@@ -69,7 +69,6 @@ function CampusLightingRig({ theme }: { theme: CampusThemePalette }) {
         shadow-normalBias={0.022}
         shadow-radius={2.1}
       />
-      {/* Cool Sky / Backlight Rim streaming through the open rear glass colonnade */}
       <directionalLight position={[-11, 10, -14]} intensity={theme.rimIntensity} color={theme.rimColor} />
       <directionalLight position={[-9, 10, 15]} intensity={theme.fillIntensity} color={theme.fillColor} />
     </>
@@ -87,6 +86,7 @@ function CameraController({
   cameraTarget,
   followedShuttleId,
   followedPoseRef,
+  dofFocusRef,
   reducedMotion,
   paused,
   onBreakFollow,
@@ -94,6 +94,7 @@ function CameraController({
   cameraTarget: CameraPresetTarget | null;
   followedShuttleId: string | null;
   followedPoseRef: React.MutableRefObject<FollowedShuttlePose>;
+  dofFocusRef: React.MutableRefObject<THREE.Vector3>;
   reducedMotion: boolean;
   paused: boolean;
   onBreakFollow: () => void;
@@ -108,7 +109,6 @@ function CameraController({
   const lastSizeRef = useRef('');
   const tmpDir = useMemo(() => new THREE.Vector3(), []);
 
-  // Telephoto 24° FOV responsive distance fitting any viewport aspect ratio (320px mobile -> 4K desktop)
   const aspect = Math.max(0.42, size.width / Math.max(1, size.height));
   const responsiveBaseDist = Math.max(38.8, 65.8 / aspect);
 
@@ -129,8 +129,9 @@ function CameraController({
         controlsRef.current.target.copy(desiredTarget.current);
         controlsRef.current.update();
       }
+      dofFocusRef.current.copy(desiredTarget.current);
     }
-  }, [size.width, size.height, aspect, responsiveBaseDist, camera, cameraTarget, followedShuttleId]);
+  }, [size.width, size.height, aspect, responsiveBaseDist, camera, cameraTarget, followedShuttleId, dofFocusRef]);
 
   useEffect(() => {
     if (!cameraTarget) return;
@@ -152,7 +153,6 @@ function CameraController({
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
 
-    // Mode A: Follow a moving maglev data shuttle
     if (followedShuttleId && followedPoseRef.current.active) {
       const p = followedPoseRef.current;
       desiredTarget.current.set(p.x, p.y, p.z);
@@ -164,16 +164,17 @@ function CameraController({
       if (controlsRef.current) {
         controlsRef.current.target.lerp(desiredTarget.current, 1 - Math.exp(-dt * 5.0));
         controlsRef.current.update();
+        dofFocusRef.current.copy(controlsRef.current.target);
       }
       return;
     }
 
-    // Mode B: Smooth fly to focus / reset
     if (flyingRef.current) {
       camera.position.lerp(desiredPos.current, 1 - Math.exp(-dt * 5.2));
       if (controlsRef.current) {
         controlsRef.current.target.lerp(desiredTarget.current, 1 - Math.exp(-dt * 5.2));
         controlsRef.current.update();
+        dofFocusRef.current.copy(controlsRef.current.target);
       }
       if (camera.position.distanceTo(desiredPos.current) < 0.08) {
         flyingRef.current = false;
@@ -181,7 +182,10 @@ function CameraController({
       return;
     }
 
-    // Mode C: Subtle handheld parallax shimmer (makes Fresnel specular ribbons breathe dynamically!)
+    if (controlsRef.current) {
+      dofFocusRef.current.copy(controlsRef.current.target);
+    }
+
     if (!userOrbitingRef.current && !reducedMotion && !paused && controlsRef.current) {
       const nx = THREE.MathUtils.damp(parallaxRef.current.x, pointer.x * 0.42, 3.8, dt);
       const ny = THREE.MathUtils.damp(parallaxRef.current.y, pointer.y * 0.26, 3.8, dt);
@@ -230,6 +234,7 @@ export function CommonsScene({
   focusedUser,
   cameraTarget,
   followedShuttleId,
+  tiltShiftEnabled,
   paused,
   reducedMotion,
   onSelectPlatform,
@@ -251,6 +256,7 @@ export function CommonsScene({
   focusedUser: UserConstellationProfile | null;
   cameraTarget: CameraPresetTarget | null;
   followedShuttleId: string | null;
+  tiltShiftEnabled: boolean;
   paused: boolean;
   reducedMotion: boolean;
   onSelectPlatform: (p: AccelPlatform3D) => void;
@@ -269,6 +275,7 @@ export function CommonsScene({
     z: 0,
     angle: 0,
   });
+  const dofFocusRef = useRef(new THREE.Vector3(...DEFAULT_CAMPUS_CAM_TARGET));
 
   const activeFlowRatio =
     graph.summary.dispatchCardsTotal > 0
@@ -282,23 +289,28 @@ export function CommonsScene({
   const isDark = theme.mode === 'dark';
 
   return (
-    <>
+    <OpticalPostFX theme={theme} tiltShiftEnabled={tiltShiftEnabled} dofFocusRef={dofFocusRef}>
       <color attach="background" args={[theme.bg]} />
       <SkyGradientBackdrop theme={theme} />
       <StudioLightformerRig theme={theme} />
       <CampusLightingRig theme={theme} />
-      <OpticalPostFX theme={theme} />
 
       <CameraController
         cameraTarget={cameraTarget}
         followedShuttleId={followedShuttleId}
         followedPoseRef={followedPoseRef}
+        dofFocusRef={dofFocusRef}
         reducedMotion={reducedMotion}
         paused={paused}
         onBreakFollow={() => onToggleFollowShuttle(null)}
       />
 
-      <CampusBase theme={theme} onClearSelection={onClearSelection} />
+      <CampusBase
+        theme={theme}
+        paused={paused}
+        reducedMotion={reducedMotion}
+        onClearSelection={onClearSelection}
+      />
 
       <CampusLogisticsLoop
         routes={graph.logisticsRoutes}
@@ -413,7 +425,7 @@ export function CommonsScene({
 
       <UserConstellationArcs profile={focusedUser} paused={paused} reducedMotion={reducedMotion} />
 
-      {/* Cool Slate-Indigo Tinted Contact Shadows (eliminates dirty pure-black shadow cast on light gallery floors) */}
+      {/* Cool Slate-Indigo Tinted Ground Contact Shadows complementing N8AO crevice shadows */}
       <ContactShadows
         key={theme.mode}
         frames={2}
@@ -425,6 +437,6 @@ export function CommonsScene({
         far={5.8}
         resolution={512}
       />
-    </>
+    </OpticalPostFX>
   );
 }

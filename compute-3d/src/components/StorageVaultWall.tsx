@@ -3,7 +3,7 @@ import { RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { soundFx } from '../audio/soundFx';
-import { OpticalLiquidColumn, QuartzGlassCylinder } from '../scene/OpticalMaterials';
+import { OpticalLiquidColumn, QuartzGlassCylinder, useOutlineTarget } from '../scene/OpticalMaterials';
 import { createNodePlaqueTexture } from '../scene/signage';
 import type { CampusThemePalette } from '../scene/themePalette';
 import type { FilterMode, HoverBadgeInfo, StorageUnit3D } from '../types';
@@ -215,6 +215,8 @@ function StorageUnitItem({
 
   const ioRingRef = useRef<THREE.Mesh>(null);
   const bubbleRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  useOutlineTarget(`storage:${unit.id}`, hovered || isSelected, scene);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);

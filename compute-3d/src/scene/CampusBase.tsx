@@ -1,8 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { MeshReflectorMaterial, RoundedBox, useGLTF } from '@react-three/drei';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLB_PATHS, cloneSceneWithShadows } from '../components/glbRegistry';
 import { QuartzGlassPane } from './OpticalMaterials';
+import { getBrushedMetalMicroMaps, getTerrazzoMicroMaps } from './ProceduralMicroMaps';
 import { createZoneFloorTexture } from './signage';
 import type { CampusThemePalette } from './themePalette';
 
@@ -28,10 +30,99 @@ const SHAFT_FRAG = /* glsl */ `
 export const CAMPUS_WIDTH = 20.4;
 export const CAMPUS_DEPTH = 12.8;
 
-function CampusTreeProp({ position, scale = 1 }: { position: [number, number, number]; scale?: number }) {
+function CampusTreeProp({
+  position,
+  scale = 1,
+  phase = 0,
+  paused = false,
+  reducedMotion = false,
+}: {
+  position: [number, number, number];
+  scale?: number;
+  phase?: number;
+  paused?: boolean;
+  reducedMotion?: boolean;
+}) {
   const gltf = useGLTF(GLB_PATHS.campusTree);
-  const obj = useMemo(() => cloneSceneWithShadows(gltf.scene), [gltf.scene]);
+  const { obj, canopy } = useMemo(() => {
+    const cloned = cloneSceneWithShadows(gltf.scene);
+    return {
+      obj: cloned,
+      canopy: cloned.getObjectByName('TreeCanopy') || null,
+    };
+  }, [gltf.scene]);
+
+  useFrame(({ clock }) => {
+    if (!canopy || paused || reducedMotion) return;
+    const t = clock.getElapsedTime() + phase;
+    canopy.rotation.z = Math.sin(t * 1.15) * 0.028;
+    canopy.rotation.x = Math.cos(t * 0.85) * 0.02;
+  });
+
   return <primitive object={obj} position={position} scale={scale} />;
+}
+
+/**
+ * 36 GPU-instanced ambient drifting light motes in starry night mode, adding depth without label clutter.
+ */
+function AmbientNightMotes({
+  visible,
+  paused,
+  reducedMotion,
+}: {
+  visible: boolean;
+  paused: boolean;
+  reducedMotion: boolean;
+}) {
+  const count = 36;
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const seeds = useMemo(() => {
+    const arr: Array<{ x: number; z: number; baseY: number; speed: number; phase: number; size: number }> = [];
+    for (let i = 0; i < count; i += 1) {
+      const a = (i * 2.39996) % (Math.PI * 2);
+      const r = 1.8 + ((i * 7) % 10) * 0.82;
+      arr.push({
+        x: Math.cos(a) * r * 1.15,
+        z: Math.sin(a) * r * 0.64,
+        baseY: 0.9 + (i % 6) * 0.36,
+        speed: 0.16 + (i % 5) * 0.045,
+        phase: i * 1.37,
+        size: 0.022 + (i % 3) * 0.009,
+      });
+    }
+    return arr;
+  }, []);
+
+  useFrame(({ clock }) => {
+    const inst = meshRef.current;
+    if (!inst || !visible) return;
+    const t = paused || reducedMotion ? 0 : clock.getElapsedTime();
+    for (let i = 0; i < count; i += 1) {
+      const s = seeds[i]!;
+      const cycle = (t * s.speed + s.phase) % 1;
+      const y = s.baseY + cycle * 1.85;
+      const fade = Math.sin(cycle * Math.PI);
+      dummy.position.set(
+        s.x + Math.sin(t * 0.55 + s.phase) * 0.24,
+        y,
+        s.z + Math.cos(t * 0.48 + s.phase) * 0.22,
+      );
+      dummy.scale.setScalar(s.size * (0.45 + fade * 0.75));
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+  });
+
+  if (!visible) return null;
+
+  return (
+    <instancedMesh ref={meshRef} args={[undefined, undefined, count]} renderOrder={5}>
+      <octahedronGeometry args={[1, 0]} />
+      <meshBasicMaterial color="#7dd3fc" toneMapped={false} transparent opacity={0.62} depthWrite={false} />
+    </instancedMesh>
+  );
 }
 
 function CampusStreetLamp({
@@ -52,7 +143,6 @@ function CampusStreetLamp({
         <cylinderGeometry args={[0.022, 0.032, 0.88, 12]} />
         <meshStandardMaterial color={theme.windowFrame} roughness={0.28} metalness={0.68} />
       </mesh>
-      {/* Inner glowing filament orb + outer translucent glass globe */}
       <mesh position={[0, 0.89, 0]}>
         <sphereGeometry args={[0.056, 14, 12]} />
         <meshBasicMaterial color={bulbGlow} toneMapped={false} />
@@ -63,7 +153,7 @@ function CampusStreetLamp({
           color="#ffffff"
           transparent
           opacity={0.28}
-          roughness={0.04}
+          roughness={0.075}
           clearcoat={1}
           envMapIntensity={2.2}
           depthWrite={false}
@@ -130,14 +220,22 @@ function WindowLightShafts({ theme }: { theme: CampusThemePalette }) {
 
 export function CampusBase({
   theme,
+  paused = false,
+  reducedMotion = false,
   onClearSelection,
 }: {
   theme: CampusThemePalette;
+  paused?: boolean;
+  reducedMotion?: boolean;
   onClearSelection: () => void;
 }) {
   const aiZoneTex = useMemo(() => createZoneFloorTexture('AI 加速工坊', '晶柱液位 = 显存 · 颜色 = 占用者', theme), [theme]);
   const cpuZoneTex = useMemo(() => createZoneFloorTexture('CPU 与大内存', '透光棱镜层 = 分人占比', theme), [theme]);
   const llmZoneTex = useMemo(() => createZoneFloorTexture('大模型天文穹顶', '公共推理网关', theme), [theme]);
+  const terrazzoMaps = useMemo(() => getTerrazzoMicroMaps(), []);
+  const brushedMaps = useMemo(() => getBrushedMetalMicroMaps(), []);
+  const terrazzoNormalScale = useMemo(() => new THREE.Vector2(0.14, 0.14), []);
+  const brushedNormalScale = useMemo(() => new THREE.Vector2(0.12, 0.12), []);
 
   useEffect(() => {
     return () => {
@@ -164,7 +262,7 @@ export function CampusBase({
         onClearSelection();
       }}
     >
-      {/* 1. Sleek Recessed Brushed Anodized-Aluminum Floating Under-Chassis (replaces 0.94m dark brown oak slab!) */}
+      {/* 1. Brushed Anodized-Aluminum Floating Under-Chassis with Procedural Micro-Grain */}
       <RoundedBox
         args={[CAMPUS_WIDTH + 0.34, 0.16, CAMPUS_DEPTH + 0.34]}
         radius={0.07}
@@ -172,10 +270,17 @@ export function CampusBase({
         position={[0, -0.22, 0]}
         receiveShadow
       >
-        <meshStandardMaterial color={theme.plinthChassis} roughness={0.26} metalness={0.68} />
+        <meshStandardMaterial
+          color={theme.plinthChassis}
+          roughness={0.34}
+          metalness={0.68}
+          roughnessMap={brushedMaps.roughnessMap}
+          normalMap={brushedMaps.normalMap}
+          normalScale={brushedNormalScale}
+        />
       </RoundedBox>
 
-      {/* Luminous Optical Light-Reveal Seam floating between Aluminum Chassis and Crystal Rim */}
+      {/* Luminous Optical Light-Reveal Seam */}
       <mesh position={[0, -0.125, 0]}>
         <boxGeometry args={[CAMPUS_WIDTH + 0.44, 0.022, CAMPUS_DEPTH + 0.44]} />
         <meshBasicMaterial
@@ -196,11 +301,12 @@ export function CampusBase({
       >
         <meshPhysicalMaterial
           color={theme.oakRim}
-          roughness={0.14}
+          roughness={0.18}
           metalness={0.08}
           clearcoat={1}
-          clearcoatRoughness={0.06}
+          clearcoatRoughness={0.08}
           envMapIntensity={1.65}
+          roughnessMap={brushedMaps.roughnessMap}
         />
       </RoundedBox>
 
@@ -217,7 +323,7 @@ export function CampusBase({
         </mesh>
       ))}
 
-      {/* 3. Main Gallery Courtyard Floor with Subtle Frosted Ground Reflection */}
+      {/* 3. Main Gallery Courtyard Floor with Procedural Terrazzo Roughness + Normal Micro-Shimmer */}
       <mesh position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[CAMPUS_WIDTH, CAMPUS_DEPTH]} />
         <MeshReflectorMaterial
@@ -226,8 +332,11 @@ export function CampusBase({
           mixBlur={1}
           mixStrength={theme.floorReflectStrength}
           mirror={0.24}
-          roughness={0.62}
-          metalness={0.04}
+          roughness={0.78}
+          metalness={0.0}
+          roughnessMap={terrazzoMaps.roughnessMap}
+          normalMap={terrazzoMaps.normalMap}
+          normalScale={terrazzoNormalScale}
           color={theme.terrazzoFloor}
           depthScale={0.2}
           minDepthThreshold={0.82}
@@ -240,7 +349,7 @@ export function CampusBase({
         <meshStandardMaterial color={theme.terrazzoFloor} roughness={0.5} />
       </mesh>
 
-      {/* Translucent Sea-Glass Courtyard Garden Beds (Airy & Crisp instead of Heavy Muddy Turf) */}
+      {/* Translucent Sea-Glass Courtyard Garden Beds */}
       {[
         { args: [4.5, 0.022, 1.42] as [number, number, number], pos: [-7.0, 0.02, 5.1] as [number, number, number] },
         { args: [3.5, 0.022, 2.2] as [number, number, number], pos: [7.5, 0.02, 4.75] as [number, number, number] },
@@ -279,7 +388,7 @@ export function CampusBase({
         })}
       </group>
 
-      {/* Ground-Silkscreened Zone Titles (zero vertical occlusion) */}
+      {/* Ground-Silkscreened Zone Titles */}
       <mesh position={[1.65, 0.024, 5.45]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[4.8, 0.87]} />
         <meshBasicMaterial map={aiZoneTex} transparent depthWrite={false} />
@@ -293,32 +402,40 @@ export function CampusBase({
         <meshBasicMaterial map={llmZoneTex} transparent depthWrite={false} />
       </mesh>
 
-      {/* 4. Open Backlit Glass Colonnade Along Rear Terrace (NO Solid Concrete L-Walls Blocking Light!) */}
+      {/* 4. Open Backlit Glass Colonnade Along Rear Terrace */}
       <group position={[0, 0, -hd + 0.14]}>
-        {/* Low precision anodized base curb */}
         <mesh position={[0, 0.09, 0]}>
           <boxGeometry args={[CAMPUS_WIDTH - 0.2, 0.16, 0.10]} />
-          <meshStandardMaterial color={theme.plinthChassis} roughness={0.28} metalness={0.58} />
+          <meshStandardMaterial
+            color={theme.plinthChassis}
+            roughness={0.32}
+            metalness={0.58}
+            roughnessMap={brushedMaps.roughnessMap}
+            normalMap={brushedMaps.normalMap}
+            normalScale={brushedNormalScale}
+          />
         </mesh>
-        {/* Ultra-slender top floating glass canopy transom beam */}
         <mesh position={[0, 2.26, 0]} castShadow>
           <boxGeometry args={[CAMPUS_WIDTH - 0.4, 0.055, 0.12]} />
-          <meshStandardMaterial color={theme.windowFrame} roughness={0.24} metalness={0.72} />
+          <meshStandardMaterial
+            color={theme.windowFrame}
+            roughness={0.28}
+            metalness={0.72}
+            roughnessMap={brushedMaps.roughnessMap}
+          />
         </mesh>
-        {/* Slender vertical anodized mullions letting sky backlight stream completely through */}
         {[-9.8, -7.2, -4.0, -1.6, 1.6, 4.0, 7.2, 9.8].map((mx) => (
           <mesh key={mx} position={[mx, 1.18, 0]} castShadow>
             <boxGeometry args={[0.055, 2.12, 0.09]} />
-            <meshStandardMaterial color={theme.windowFrame} roughness={0.25} metalness={0.72} />
+            <meshStandardMaterial color={theme.windowFrame} roughness={0.26} metalness={0.72} />
           </mesh>
         ))}
-        {/* 3 Wide See-Through Crystal Window Bays */}
         {[-5.6, 0, 5.6].map((wx) => (
           <QuartzGlassPane key={wx} width={3.05} height={2.02} position={[wx, 1.18, 0]} theme={theme} />
         ))}
       </group>
 
-      {/* Left Wing Ultra-Low Crystal Guardrail Balustrade (100% open side sightlines & rim light!) */}
+      {/* Left Wing Ultra-Low Crystal Guardrail Balustrade */}
       <group position={[-hw + 0.12, 0, -0.8]}>
         <mesh position={[0, 0.24, 0]}>
           <boxGeometry args={[0.03, 0.025, CAMPUS_DEPTH - 2.6]} />
@@ -330,7 +447,7 @@ export function CampusBase({
             color={theme.glassTint}
             transparent
             opacity={0.22}
-            roughness={0.04}
+            roughness={0.075}
             clearcoat={1}
             depthWrite={false}
           />
@@ -340,12 +457,15 @@ export function CampusBase({
       {/* Diagonal Sunlit / Starlit Volumetric Window Beams */}
       {theme.shaftOpacity > 0.01 && <WindowLightShafts theme={theme} />}
 
-      {/* Miniature Campus Trees Framing Outer Pavilion Corners */}
-      <CampusTreeProp position={[-9.25, 0.02, 5.35]} scale={1.08} />
-      <CampusTreeProp position={[8.95, 0.02, 4.95]} scale={1.14} />
-      <CampusTreeProp position={[9.05, 0.02, -3.25]} scale={0.94} />
-      <CampusTreeProp position={[6.95, 0.02, 4.35]} scale={0.82} />
-      <CampusTreeProp position={[-9.25, 0.02, -3.05]} scale={0.88} />
+      {/* Starry Night Ambient Floating Light Motes */}
+      <AmbientNightMotes visible={isDark} paused={paused} reducedMotion={reducedMotion} />
+
+      {/* Miniature Architectural Campus Trees with Gentle Breeze Sway */}
+      <CampusTreeProp position={[-9.25, 0.02, 5.35]} scale={1.08} phase={0.0} paused={paused} reducedMotion={reducedMotion} />
+      <CampusTreeProp position={[8.95, 0.02, 4.95]} scale={1.14} phase={1.4} paused={paused} reducedMotion={reducedMotion} />
+      <CampusTreeProp position={[9.05, 0.02, -3.25]} scale={0.94} phase={2.7} paused={paused} reducedMotion={reducedMotion} />
+      <CampusTreeProp position={[6.95, 0.02, 4.35]} scale={0.82} phase={4.1} paused={paused} reducedMotion={reducedMotion} />
+      <CampusTreeProp position={[-9.25, 0.02, -3.05]} scale={0.88} phase={5.3} paused={paused} reducedMotion={reducedMotion} />
 
       {/* Translucent Glass-Globe Courtyard Lamps */}
       <CampusStreetLamp position={[-3.35, 0.02, 5.2]} theme={theme} />
