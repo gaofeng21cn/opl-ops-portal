@@ -239,7 +239,7 @@ export function App() {
         flyTo(DEFAULT_CAMPUS_CAM_POS, DEFAULT_CAMPUS_CAM_TARGET, 1);
         return null;
       }
-      const firstRoute = graph.logisticsRoutes.find((r) => !r.isHold) || graph.logisticsRoutes[0];
+      const firstRoute = graph.logisticsRoutes[0];
       if (!firstRoute) return null;
       setPaused(false);
       soundFx.playSelect('constellation');
@@ -404,12 +404,17 @@ export function App() {
 
         <button
           type="button"
+          disabled={graph.logisticsRoutes.length === 0 && !followedShuttleId}
           className={`c3d-icon-btn ${followedShuttleId ? 'is-active' : ''}`}
-          title="跟拍数据运载小车巡游"
+          title={
+            graph.logisticsRoutes.length === 0
+              ? '当前无活跃共享存储读写流'
+              : '跟拍活跃计算节点的存储读写数据包 (ICFS ⇄ 计算节点)'
+          }
           onClick={handleToggleTour}
         >
           <Video size={14} />
-          <span>{followedShuttleId ? '结束跟拍' : '跟拍巡游'}</span>
+          <span>{followedShuttleId ? '结束跟拍' : '跟拍数据流'}</span>
         </button>
 
         <button

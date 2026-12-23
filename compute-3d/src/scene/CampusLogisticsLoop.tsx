@@ -1,13 +1,18 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Billboard, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLB_PATHS, cloneSceneWithShadows } from '../components/glbRegistry';
 import type { HoverBadgeInfo, LogisticsRoute3D } from '../types';
-import { createShuttleTagTexture } from './signage';
+import { createShuttleTagTexture, createZoneFloorTexture } from './signage';
 import type { CampusThemePalette } from './themePalette';
 
-const TRACK_VERT = /* glsl */ `
+/**
+ * Calm Dual-Lane Bidirectional Storage I/O Trench Shader (replaces one-way >>>>>> conveyor arrows).
+ * Top lane drifts gently Storage -> Compute (Read); bottom lane drifts Compute -> Storage (Write).
+ * Completely calm when uActivity === 0.
+ */
+const IO_BUS_VERT = /* glsl */ `
   varying vec2 vUv;
   void main() {
     vUv = uv;
@@ -15,22 +20,27 @@ const TRACK_VERT = /* glsl */ `
   }
 `;
 
-const TRACK_FRAG = /* glsl */ `
+const IO_BUS_FRAG = /* glsl */ `
   uniform vec3 uBaseColor;
-  uniform vec3 uChevronColor;
-  uniform float uOffset;
+  uniform vec3 uPulseColor;
+  uniform float uPhase;
   uniform float uBaseAlpha;
+  uniform float uActivity;
   varying vec2 vUv;
   void main() {
-    float xDist = abs(vUv.x - 0.5) * 2.0;
-    float yPos = vUv.y * 26.0 - uOffset;
-    float chevron = fract(yPos - xDist * 0.38);
-    float band = smoothstep(0.42, 0.49, chevron) * (1.0 - smoothstep(0.58, 0.66, chevron));
-    float edgeMask = 1.0 - smoothstep(0.76, 0.96, xDist);
-    float railRim = smoothstep(0.86, 0.96, xDist) * (1.0 - smoothstep(0.96, 1.0, xDist));
-    vec3 pulseCol = uChevronColor * 1.38;
-    vec3 col = mix(uBaseColor, pulseCol, clamp(band * edgeMask * 0.85 + railRim * 0.55, 0.0, 1.0));
-    float alpha = clamp(uBaseAlpha + band * edgeMask * 0.46 + railRim * 0.35, 0.12, 0.92);
+    // vUv.x across width (0..1), vUv.y along corridor length (0..1)
+    float centerDist = abs(vUv.x - 0.5) * 2.0;
+    float divider = 1.0 - smoothstep(0.0, 0.055, centerDist);
+    float outerRim = smoothstep(0.86, 0.96, centerDist) * (1.0 - smoothstep(0.96, 1.0, centerDist));
+
+    // Dual opposing micro-pulse ticks along the two lanes (only visible when active routes exist)
+    float laneSign = vUv.x < 0.5 ? 1.0 : -1.0;
+    float laneMask = smoothstep(0.10, 0.22, centerDist) * (1.0 - smoothstep(0.72, 0.84, centerDist));
+    float tick = fract(vUv.y * 18.0 - uPhase * laneSign);
+    float pulse = smoothstep(0.72, 0.86, tick) * (1.0 - smoothstep(0.88, 0.96, tick)) * laneMask * uActivity;
+
+    vec3 col = mix(uBaseColor, uPulseColor * 1.28, clamp(pulse * 0.75 + divider * 0.35 + outerRim * 0.48, 0.0, 1.0));
+    float alpha = clamp(uBaseAlpha + pulse * 0.36 + divider * 0.18 + outerRim * 0.30, 0.10, 0.86);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -48,6 +58,43 @@ interface ShuttleInstance {
   route: LogisticsRoute3D;
   curve: THREE.CatmullRomCurve3;
   baseOffset: number;
+}
+
+function easeCosine(u: number): number {
+  const c = Math.max(0, Math.min(1, u));
+  return 0.5 - 0.5 * Math.cos(c * Math.PI);
+}
+
+/**
+ * Symmetric 4-phase Storage <-> Active Compute round-trip evaluator:
+ * - [0.00, 0.43): Outbound Read (ICFS -> Compute Node), t: 0 -> 1, yawOffset: 0
+ * - [0.43, 0.50): Docked at Compute Node (loading batch & smooth 180° turnaround)
+ * - [0.50, 0.93): Inbound Write (Compute Node -> ICFS), t: 1 -> 0, yawOffset: PI (identical cruise speed!)
+ * - [0.93, 1.00): Docked at Storage Silo (committing checkpoint & smooth 180° turnaround)
+ */
+function evaluateShuttleCycle(rawP: number): {
+  curveT: number;
+  turnOffset: number;
+  isWriteBack: boolean;
+  isDocked: boolean;
+} {
+  if (rawP < 0.43) {
+    const u = rawP / 0.43;
+    // Gentle ease near endpoints, steady linear cruise in the middle
+    const t = 0.82 * u + 0.18 * easeCosine(u);
+    return { curveT: t, turnOffset: 0, isWriteBack: false, isDocked: false };
+  }
+  if (rawP < 0.50) {
+    const turnU = easeCosine((rawP - 0.43) / 0.07);
+    return { curveT: 0.999, turnOffset: turnU * Math.PI, isWriteBack: turnU >= 0.5, isDocked: true };
+  }
+  if (rawP < 0.93) {
+    const u = (rawP - 0.50) / 0.43;
+    const t = 1 - (0.82 * u + 0.18 * easeCosine(u));
+    return { curveT: t, turnOffset: Math.PI, isWriteBack: true, isDocked: false };
+  }
+  const turnU = easeCosine((rawP - 0.93) / 0.07);
+  return { curveT: 0.001, turnOffset: Math.PI + turnU * Math.PI, isWriteBack: turnU < 0.5, isDocked: true };
 }
 
 function ShuttleUnit({
@@ -74,20 +121,26 @@ function ShuttleUnit({
   const gltf = useGLTF(GLB_PATHS.dataShuttle);
   const groupRef = useRef<THREE.Group>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const writeBeaconRef = useRef<THREE.Mesh>(null);
   const progressRef = useRef(item.baseOffset);
+  const [writePhaseUi, setWritePhaseUi] = useState(() => item.baseOffset >= 0.465 && item.baseOffset < 0.965);
 
   const scene = useMemo(
     () =>
       cloneSceneWithShadows(gltf.scene, {
-        shuttleColor: item.route.isHold ? '#f59e0b' : item.route.colorHex,
+        shuttleColor: item.route.colorHex,
         dimFactor: isDimmed ? 0.2 : 1,
       }),
-    [gltf.scene, item.route.colorHex, item.route.isHold, isDimmed],
+    [gltf.scene, item.route.colorHex, isDimmed],
   );
 
+  const followTagText = writePhaseUi
+    ? `回写结果 · ${item.route.targetNodeId} → ${item.route.sourceTitle}`
+    : `读取数据 · ${item.route.sourceTitle} → ${item.route.targetNodeId}`;
+
   const tagTex = useMemo(
-    () => (isFollowed ? createShuttleTagTexture(item.route.label, item.route.colorHex, isDark) : null),
-    [isFollowed, item.route.label, item.route.colorHex, isDark],
+    () => (isFollowed ? createShuttleTagTexture(followTagText, item.route.colorHex, isDark) : null),
+    [isFollowed, followTagText, item.route.colorHex, isDark],
   );
 
   useEffect(() => {
@@ -102,24 +155,34 @@ function ShuttleUnit({
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     if (!paused && !reducedMotion) {
-      const speedMul = item.route.isHold ? 0.06 : 0.12 + item.route.intensity * 0.22;
+      // Calm, readable ~11s–16s full round-trip cycle proportional to real compute utilization
+      const speedMul = 0.055 + item.route.intensity * 0.068;
       progressRef.current = (progressRef.current + dt * speedMul) % 1;
     }
 
-    const rawP = progressRef.current;
-    const t = rawP < 0.85 ? rawP / 0.85 : 1 - (rawP - 0.85) / 0.15;
-    const safeT = Math.min(0.999, Math.max(0.001, t));
+    const { curveT, turnOffset, isWriteBack, isDocked } = evaluateShuttleCycle(progressRef.current);
+    if (isFollowed && isWriteBack !== writePhaseUi) {
+      setWritePhaseUi(isWriteBack);
+    }
+
+    const safeT = Math.min(0.999, Math.max(0.001, curveT));
     item.curve.getPointAt(safeT, _pos);
     item.curve.getTangentAt(safeT, _tan);
-    const angle = Math.atan2(_tan.x, _tan.z) + (rawP >= 0.85 ? Math.PI : 0);
+    const angle = Math.atan2(_tan.x, _tan.z) + turnOffset;
 
     const bob =
-      paused || reducedMotion ? 0 : Math.sin(clock.getElapsedTime() * 5.2 + item.baseOffset * 12) * 0.018;
+      paused || reducedMotion || isDocked
+        ? 0
+        : Math.sin(clock.getElapsedTime() * 4.4 + item.baseOffset * 12) * 0.014;
 
     if (groupRef.current) {
       groupRef.current.position.set(_pos.x, _pos.y + 0.04 + bob, _pos.z);
       groupRef.current.rotation.set(0, angle, 0);
-      groupRef.current.scale.setScalar(isFollowed ? 1.25 : 1.0);
+      groupRef.current.scale.setScalar(isFollowed ? 1.24 : 0.98);
+    }
+
+    if (writeBeaconRef.current) {
+      writeBeaconRef.current.visible = isWriteBack && !isDimmed;
     }
 
     if (ringRef.current && isFollowed) {
@@ -147,12 +210,13 @@ function ShuttleUnit({
       onPointerOver={(e) => {
         e.stopPropagation();
         document.body.style.cursor = 'pointer';
+        const { isWriteBack } = evaluateShuttleCycle(progressRef.current);
         onHover({
-          title: item.route.label,
-          detail: item.route.isHold
-            ? '占卡低负载滞留小车 · 点击跟拍'
-            : `数据运载 · 负载 ${Math.round(item.route.intensity * 100)}% · 点击跟拍`,
-          accent: item.route.isHold ? '#f59e0b' : item.route.colorHex,
+          title: isWriteBack
+            ? `${item.route.ownerLabel} · 回写结果/检查点 (${item.route.targetNodeId} → ${item.route.sourceTitle})`
+            : `${item.route.ownerLabel} · 读取训练数据 (${item.route.sourceTitle} → ${item.route.targetNodeId})`,
+          detail: `活跃作业存储 I/O · 算力负载 ${Math.round(item.route.intensity * 100)}% · 点击跟拍数据流`,
+          accent: item.route.colorHex,
         });
       }}
       onPointerOut={() => {
@@ -160,7 +224,14 @@ function ShuttleUnit({
         onHover(null);
       }}
     >
-      <primitive object={scene} scale={0.96} />
+      <primitive object={scene} scale={0.95} />
+
+      {/* Warm Gold Checkpoint Crystal lit only during Inbound Write-Back (Compute -> ICFS) */}
+      <mesh ref={writeBeaconRef} position={[0, 0.29, -0.07]} visible={false}>
+        <octahedronGeometry args={[0.045, 0]} />
+        <meshBasicMaterial color="#fbbf24" toneMapped={false} />
+      </mesh>
+
       {isFollowed && (
         <>
           <mesh ref={ringRef} position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -176,7 +247,7 @@ function ShuttleUnit({
           {tagTex && (
             <Billboard position={[0, 0.68, 0]}>
               <mesh renderOrder={8}>
-                <planeGeometry args={[2.0, 0.42]} />
+                <planeGeometry args={[3.18, 0.44]} />
                 <meshBasicMaterial map={tagTex} transparent depthWrite={false} />
               </mesh>
             </Billboard>
@@ -210,24 +281,37 @@ export function CampusLogisticsLoop({
   onToggleFollowShuttle: (id: string) => void;
   onHover: (info: HoverBadgeInfo) => void;
 }) {
-  const offsetRef = useRef(0);
+  const phaseRef = useRef(0);
+  const hasActiveRoutes = routes.length > 0;
+
+  const busLabelTex = useMemo(
+    () => createZoneFloorTexture('共享存储 I/O 轨道', '仅活跃任务发车：去程读数据 ⇄ 返程写结果', theme),
+    [theme],
+  );
 
   const trackMat = useMemo(
     () =>
       new THREE.ShaderMaterial({
         uniforms: {
           uBaseColor: { value: new THREE.Color(theme.trackBed) },
-          uChevronColor: { value: new THREE.Color(theme.trackChevron) },
-          uOffset: { value: 0 },
-          uBaseAlpha: { value: theme.mode === 'dark' ? 0.42 : 0.34 },
+          uPulseColor: { value: new THREE.Color(theme.trackChevron) },
+          uPhase: { value: 0 },
+          uBaseAlpha: { value: theme.mode === 'dark' ? 0.38 : 0.28 },
+          uActivity: { value: hasActiveRoutes ? 1.0 : 0.0 },
         },
-        vertexShader: TRACK_VERT,
-        fragmentShader: TRACK_FRAG,
+        vertexShader: IO_BUS_VERT,
+        fragmentShader: IO_BUS_FRAG,
         transparent: true,
         depthWrite: false,
       }),
     [],
   );
+
+  useEffect(() => {
+    return () => {
+      busLabelTex.dispose();
+    };
+  }, [busLabelTex]);
 
   useEffect(() => {
     return () => {
@@ -237,16 +321,21 @@ export function CampusLogisticsLoop({
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    const speed = paused || reducedMotion ? 0 : 0.72 + (avgClusterUtilPct / 100) * 1.65;
-    offsetRef.current += dt * speed;
+    const speed = paused || reducedMotion || !hasActiveRoutes ? 0 : 0.45 + (avgClusterUtilPct / 100) * 0.95;
+    phaseRef.current += dt * speed;
     trackMat.uniforms.uBaseColor!.value.lerp(new THREE.Color(theme.trackBed), 0.14);
-    trackMat.uniforms.uChevronColor!.value.lerp(new THREE.Color(theme.trackChevron), 0.14);
+    trackMat.uniforms.uPulseColor!.value.lerp(new THREE.Color(theme.trackChevron), 0.14);
     trackMat.uniforms.uBaseAlpha!.value = THREE.MathUtils.lerp(
       trackMat.uniforms.uBaseAlpha!.value,
-      theme.mode === 'dark' ? 0.44 : 0.32,
+      theme.mode === 'dark' ? 0.38 : 0.28,
       0.14,
     );
-    trackMat.uniforms.uOffset!.value = offsetRef.current;
+    trackMat.uniforms.uActivity!.value = THREE.MathUtils.lerp(
+      trackMat.uniforms.uActivity!.value,
+      hasActiveRoutes ? 1.0 : 0.0,
+      0.14,
+    );
+    trackMat.uniforms.uPhase!.value = phaseRef.current;
 
     if (!followedShuttleId) {
       followedPoseRef.current.active = false;
@@ -264,14 +353,15 @@ export function CampusLogisticsLoop({
   const shuttles = useMemo<ShuttleInstance[]>(() => {
     const list: ShuttleInstance[] = [];
     routeCurves.forEach(({ route, curve }, rIdx) => {
-      const count = route.isHold ? 1 : route.intensity >= 0.72 ? 2 : 1;
+      // 1 shuttle for normal active workload, 2 staggered shuttles for heavy (>=80%) sustained training
+      const count = route.intensity >= 0.80 ? 2 : 1;
       for (let i = 0; i < count; i += 1) {
-        if (list.length >= 24) break;
+        if (list.length >= 18) break;
         list.push({
           id: `${route.id}#${i}`,
           route,
           curve,
-          baseOffset: (rIdx * 0.17 + i * 0.48) % 1,
+          baseOffset: (rIdx * 0.23 + i * 0.50) % 1,
         });
       }
     });
@@ -282,8 +372,8 @@ export function CampusLogisticsLoop({
     return routeCurves.map(({ route, curve }) => ({
       id: route.id,
       userKey: route.userKey,
-      colorHex: route.isHold ? '#f59e0b' : route.colorHex,
-      geom: new THREE.TubeGeometry(curve, 36, 0.028, 6, false),
+      colorHex: route.colorHex,
+      geom: new THREE.TubeGeometry(curve, 36, 0.024, 6, false),
     }));
   }, [routeCurves]);
 
@@ -293,22 +383,37 @@ export function CampusLogisticsLoop({
     };
   }, [tubeGeoms]);
 
+  // Storage I/O Bus spans ONLY Storage <-> CPU/GPU Compute Wing (x = -8.35 .. +4.65, center -1.85, len 13.0),
+  // terminating cleanly 2.6m BEFORE the right-hand VRAM-resident LLM Observatory Plaza!
+  const busCenterX = -1.85;
+  const busLength = 13.0;
+
   return (
     <group name="campus-logistics-loop">
-      {/* Recessed Translucent Optical Fiber-Glass Conduit Channel (z = -2.42) */}
-      <mesh position={[-0.25, 0.026, -2.42]} rotation={[-Math.PI / 2, 0, Math.PI / 2]} renderOrder={1}>
-        <planeGeometry args={[0.66, 16.4]} />
+      {/* Recessed Dual-Lane Bidirectional Storage I/O Bus (terminates before LLM Dome!) */}
+      <mesh position={[busCenterX, 0.026, -2.42]} rotation={[-Math.PI / 2, 0, Math.PI / 2]} renderOrder={1}>
+        <planeGeometry args={[0.62, busLength]} />
         <primitive object={trackMat} attach="material" />
       </mesh>
-      {/* Ultra-slim anodized edge hairlines framing the glass trench */}
-      {[-2.76, -2.08].map((tz) => (
-        <mesh key={tz} position={[-0.25, 0.028, tz]}>
-          <boxGeometry args={[16.5, 0.010, 0.024]} />
+      {[-2.74, -2.10].map((tz) => (
+        <mesh key={tz} position={[busCenterX, 0.028, tz]}>
+          <boxGeometry args={[busLength + 0.08, 0.010, 0.022]} />
           <meshStandardMaterial color={theme.windowFrame} roughness={0.22} metalness={0.78} />
         </mesh>
       ))}
+      {/* Clean Anodized End-Stop Cap at x = +4.65 separating Storage Bus from LLM API Plaza */}
+      <mesh position={[busCenterX + busLength / 2 + 0.03, 0.028, -2.42]}>
+        <boxGeometry args={[0.026, 0.012, 0.66]} />
+        <meshStandardMaterial color={theme.windowFrame} roughness={0.22} metalness={0.78} />
+      </mesh>
 
-      {/* Luminous Fiber-Optic Branch Conduits */}
+      {/* Subtle Ground-Silkscreened Self-Explaining Legend in Open Central Plaza beside Storage I/O Bus */}
+      <mesh position={[-2.68, 0.023, -1.48]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[2.36, 0.43]} />
+        <meshBasicMaterial map={busLabelTex} transparent opacity={0.86} depthWrite={false} />
+      </mesh>
+
+      {/* Luminous Fiber-Optic Branch Conduits (strictly Storage <-> Active Compute Nodes) */}
       {tubeGeoms.map((tb) => {
         const active = !focusedUserKey || tb.userKey === focusedUserKey;
         return (
@@ -317,14 +422,14 @@ export function CampusLogisticsLoop({
               color={tb.colorHex}
               toneMapped={!focusedUserKey || !active}
               transparent
-              opacity={focusedUserKey ? (active ? 0.85 : 0.06) : 0.34}
+              opacity={focusedUserKey ? (active ? 0.85 : 0.06) : 0.30}
               depthWrite={false}
             />
           </mesh>
         );
       })}
 
-      {/* Live Moving Faction-Colored Maglev Data Shuttles */}
+      {/* Live Bidirectional Dataset Read / Checkpoint Write Shuttles */}
       {shuttles.map((item) => {
         const isDimmed = Boolean(focusedUserKey && item.route.userKey !== focusedUserKey);
         return (

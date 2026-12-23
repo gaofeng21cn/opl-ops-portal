@@ -56,16 +56,18 @@ function BigMemTowerUnit({
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     if (!paused && !reducedMotion && node.ok) {
-      const speed = 1.6 + (node.cpuUtilPct / 100) * 11.0;
-      if (fanL) fanL.rotation.y += dt * speed;
-      if (fanR) fanR.rotation.y -= dt * speed;
+      const speed = node.cpuUtilPct < 3 ? 0 : 1.0 + (node.cpuUtilPct / 100) * 11.2;
+      if (fanL && speed > 0) fanL.rotation.y += dt * speed;
+      if (fanR && speed > 0) fanR.rotation.y -= dt * speed;
 
-      const t = clock.getElapsedTime();
-      bubbleRefs.current.forEach((m, i) => {
-        if (!m) return;
-        const p = (t * (0.45 + (node.cpuUtilPct / 100) * 0.5) + i * 0.33) % 1;
-        m.position.y = 0.24 + p * 1.18;
-      });
+      if (node.cpuUtilPct >= 8) {
+        const t = clock.getElapsedTime();
+        bubbleRefs.current.forEach((m, i) => {
+          if (!m) return;
+          const p = (t * (0.35 + (node.cpuUtilPct / 100) * 0.55) + i * 0.33) % 1;
+          m.position.y = 0.24 + p * 1.18;
+        });
+      }
     }
   });
 
@@ -204,8 +206,8 @@ function BigMemTowerUnit({
         );
       })}
 
-      {/* Rising Coolant Pipe Micro-Bubbles */}
-      {[0, 1, 2].map((bi) => (
+      {/* Rising Coolant Pipe Micro-Bubbles (Strictly active when node CPU load >= 8%) */}
+      {node.ok && node.cpuUtilPct >= 8 && [0, 1, 2].map((bi) => (
         <mesh
           key={bi}
           ref={(el) => {
@@ -280,8 +282,8 @@ function CpuBladeRackUnit({
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    if (fanNode && node.ok && !paused && !reducedMotion) {
-      fanNode.rotation.y += dt * (1.2 + (node.cpuUtilPct / 100) * 10.5);
+    if (fanNode && node.ok && !paused && !reducedMotion && node.cpuUtilPct >= 3) {
+      fanNode.rotation.y += dt * (1.0 + (node.cpuUtilPct / 100) * 10.5);
     }
   });
 
@@ -420,20 +422,18 @@ export function SlurmWaitingLounge({
   position,
   runningJobs,
   pendingJobs,
-  freeTargets,
+  queueBreakdownText,
   theme,
-  paused,
-  reducedMotion,
+  onHover,
 }: {
   position: [number, number, number];
   runningJobs: number;
   pendingJobs: number;
-  freeTargets: Array<{ label: string; pos: [number, number, number] }>;
+  queueBreakdownText: string;
   theme: CampusThemePalette;
-  paused: boolean;
-  reducedMotion: boolean;
+  onHover: (info: HoverBadgeInfo) => void;
 }) {
-  const arrowRef = useRef<THREE.Group>(null);
+  const [hovered, setHovered] = useState(false);
   const signTex = useMemo(
     () =>
       createNodePlaqueTexture(
@@ -451,14 +451,24 @@ export function SlurmWaitingLounge({
     };
   }, [signTex]);
 
-  useFrame(({ clock }) => {
-    if (arrowRef.current && !paused && !reducedMotion) {
-      arrowRef.current.position.x = 1.62 + Math.sin(clock.getElapsedTime() * 3.2) * 0.14;
-    }
-  });
-
   return (
-    <group position={position}>
+    <group
+      position={position}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        soundFx.playHoverTick();
+        setHovered(true);
+        onHover({
+          title: `Slurm 作业调度亭 · 运行 ${runningJobs} / 排队 ${pendingJobs}`,
+          detail: queueBreakdownText || (pendingJobs > 0 ? `当前共有 ${pendingJobs} 个作业等待资源分配` : '全部计算队列通畅，无排队积压'),
+          accent: pendingJobs > 0 ? theme.holdColor : theme.freeColor,
+        });
+      }}
+      onPointerOut={() => {
+        setHovered(false);
+        onHover(null);
+      }}
+    >
       {/* Frosted Crystal Shuttle Pavilion Platform */}
       <RoundedBox args={[2.45, 0.075, 1.15]} radius={0.045} smoothness={3} position={[0, 0.038, 0]} receiveShadow>
         <meshPhysicalMaterial color={theme.deckTop} roughness={0.18} clearcoat={0.8} />
@@ -499,14 +509,15 @@ export function SlurmWaitingLounge({
         <meshBasicMaterial map={signTex} transparent depthWrite={false} />
       </mesh>
 
-      {/* Pulsing HDR Mint Guide Arrow pointing to free GPU bays */}
-      {freeTargets.length > 0 && (
-        <group ref={arrowRef} position={[1.62, 0.06, -0.05]}>
-          <mesh rotation={[-Math.PI / 2, 0, -Math.PI / 2]}>
-            <coneGeometry args={[0.17, 0.36, 3]} />
-            <meshBasicMaterial color={theme.freeGlow} toneMapped={false} transparent opacity={0.92} />
-          </mesh>
-        </group>
+      {hovered && (
+        <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.28, 1.38, 32]} />
+          <meshBasicMaterial
+            color={pendingJobs > 0 ? theme.holdColor : theme.freeColor}
+            toneMapped={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
       )}
     </group>
   );

@@ -21,7 +21,7 @@ import type {
 import { AccelPlatformDeck, LlmReactorDomeUnit } from './AccelBayStage';
 import { CpuNodeUnit, SlurmWaitingLounge } from './CpuWingStage';
 import { ResearcherAvatar } from './ResearcherAvatar';
-import { StorageVaultWall, XunxunCorridorPatrol } from './StorageVaultWall';
+import { StorageVaultWall, XunxunLoungeMascot } from './StorageVaultWall';
 import { UserConstellationArcs } from './UserConstellationArcs';
 import { preloadAllCommonsGlbs } from './glbRegistry';
 
@@ -87,25 +87,20 @@ function CameraController({
   followedShuttleId,
   followedPoseRef,
   dofFocusRef,
-  reducedMotion,
-  paused,
   onBreakFollow,
 }: {
   cameraTarget: CameraPresetTarget | null;
   followedShuttleId: string | null;
   followedPoseRef: React.MutableRefObject<FollowedShuttlePose>;
   dofFocusRef: React.MutableRefObject<THREE.Vector3>;
-  reducedMotion: boolean;
-  paused: boolean;
   onBreakFollow: () => void;
 }) {
-  const { camera, size, pointer } = useThree();
+  const { camera, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const desiredPos = useRef(new THREE.Vector3(...DEFAULT_CAMPUS_CAM_POS));
   const desiredTarget = useRef(new THREE.Vector3(...DEFAULT_CAMPUS_CAM_TARGET));
   const flyingRef = useRef(false);
   const userOrbitingRef = useRef(false);
-  const parallaxRef = useRef(new THREE.Vector2(0, 0));
   const lastSizeRef = useRef('');
   const tmpDir = useMemo(() => new THREE.Vector3(), []);
 
@@ -185,20 +180,6 @@ function CameraController({
     if (controlsRef.current) {
       dofFocusRef.current.copy(controlsRef.current.target);
     }
-
-    if (!userOrbitingRef.current && !reducedMotion && !paused && controlsRef.current) {
-      const nx = THREE.MathUtils.damp(parallaxRef.current.x, pointer.x * 0.42, 3.8, dt);
-      const ny = THREE.MathUtils.damp(parallaxRef.current.y, pointer.y * 0.26, 3.8, dt);
-      const dx = nx - parallaxRef.current.x;
-      const dy = ny - parallaxRef.current.y;
-      parallaxRef.current.set(nx, ny);
-      if (Math.abs(dx) > 1e-5 || Math.abs(dy) > 1e-5) {
-        camera.position.x += dx;
-        camera.position.y += dy * 0.65;
-        camera.position.z -= dx * 0.42;
-        controlsRef.current.update();
-      }
-    }
   });
 
   return (
@@ -277,15 +258,6 @@ export function CommonsScene({
   });
   const dofFocusRef = useRef(new THREE.Vector3(...DEFAULT_CAMPUS_CAM_TARGET));
 
-  const activeFlowRatio =
-    graph.summary.dispatchCardsTotal > 0
-      ? Math.max(
-          0.18,
-          (graph.summary.dispatchCardsTotal - graph.summary.dispatchCardsFree) /
-            graph.summary.dispatchCardsTotal,
-        )
-      : 0.4;
-
   const isDark = theme.mode === 'dark';
 
   return (
@@ -300,15 +272,11 @@ export function CommonsScene({
         followedShuttleId={followedShuttleId}
         followedPoseRef={followedPoseRef}
         dofFocusRef={dofFocusRef}
-        reducedMotion={reducedMotion}
-        paused={paused}
         onBreakFollow={() => onToggleFollowShuttle(null)}
       />
 
       <CampusBase
         theme={theme}
-        paused={paused}
-        reducedMotion={reducedMotion}
         onClearSelection={onClearSelection}
       />
 
@@ -328,6 +296,7 @@ export function CommonsScene({
       {/* Zone A: Rear Raised Data Harbor Terrace */}
       <StorageVaultWall
         units={graph.storageUnits}
+        activeIoSiloIds={graph.activeIoSiloIds}
         theme={theme}
         filterMode={filterMode}
         selectedStorageId={selectedStorageId}
@@ -338,8 +307,8 @@ export function CommonsScene({
         onHover={onHover}
       />
 
-      <XunxunCorridorPatrol
-        activeFlow={activeFlowRatio}
+      <XunxunLoungeMascot
+        pendingJobs={graph.summary.pendingJobs}
         paused={paused}
         reducedMotion={reducedMotion}
         onHover={onHover}
@@ -366,10 +335,9 @@ export function CommonsScene({
         position={graph.loungePos}
         runningJobs={graph.summary.runningJobs}
         pendingJobs={graph.summary.pendingJobs}
-        freeTargets={graph.freeDispatchTargets}
+        queueBreakdownText={graph.queueBreakdownText}
         theme={theme}
-        paused={paused}
-        reducedMotion={reducedMotion}
+        onHover={onHover}
       />
 
       {/* Zone C: Center AI Accelerator Bays */}

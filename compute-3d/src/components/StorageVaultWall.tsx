@@ -39,17 +39,13 @@ function LedgerOwlGuardian({
     if (flapTimerRef.current > 0) flapTimerRef.current = Math.max(0, flapTimerRef.current - dt);
 
     if (headNode) {
-      headNode.rotation.y = Math.sin(t * 0.85) * 0.44;
-      headNode.rotation.z = Math.sin(t * 1.4) * 0.14;
+      headNode.rotation.y = Math.sin(t * 0.45) * 0.24;
     }
     if (eyesNode) {
-      const blink = (t * 0.7) % 4.5;
-      eyesNode.scale.y = blink < 0.14 ? 0.1 : 1.0;
+      const blink = (t * 0.6) % 5.0;
+      eyesNode.scale.y = blink < 0.13 ? 0.1 : 1.0;
     }
-    const flare =
-      flapTimerRef.current > 0
-        ? Math.abs(Math.sin(t * 14)) * 0.65
-        : Math.max(0, Math.sin(t * 0.9 - 1.2)) ** 4 * 0.35;
+    const flare = flapTimerRef.current > 0 ? Math.abs(Math.sin(t * 14)) * 0.65 : 0;
     if (wingL) wingL.rotation.z = -flare;
     if (wingR) wingR.rotation.z = flare;
   });
@@ -66,7 +62,7 @@ function LedgerOwlGuardian({
       onPointerOver={(e) => {
         e.stopPropagation();
         document.body.style.cursor = 'pointer';
-        onHover({ title: '账本猫头鹰', detail: '守卫只读冷归档仓 · 点击拍翅打招呼', accent: '#0ea5e9' });
+        onHover({ title: '账本猫头鹰', detail: '守卫只读冷归档封存库 · 点击拍翅打招呼', accent: '#0ea5e9' });
       }}
       onPointerOut={() => {
         document.body.style.cursor = 'auto';
@@ -78,31 +74,31 @@ function LedgerOwlGuardian({
   );
 }
 
-export function XunxunCorridorPatrol({
-  activeFlow,
+/**
+ * Calm Campus Mascot stationed beside the Slurm Waiting Pavilion (removed from the Storage I/O Bus
+ * so 100% of corridor traffic represents real dataset/checkpoint data shuttles without collision).
+ */
+export function XunxunLoungeMascot({
+  pendingJobs,
   paused,
   reducedMotion,
   onHover,
 }: {
-  activeFlow: number;
+  pendingJobs: number;
   paused: boolean;
   reducedMotion: boolean;
   onHover: (info: HoverBadgeInfo) => void;
 }) {
   const gltf = useGLTF(GLB_PATHS.xunxunRabbit);
   const groupRef = useRef<THREE.Group>(null);
-  const dustRefs = useRef<Array<THREE.Mesh | null>>([]);
   const hopRef = useRef(0);
 
-  const { scene, bodyNode, earL, earR, foreLegs, hindLegs } = useMemo(() => {
+  const { scene, earL, earR } = useMemo(() => {
     const cloned = cloneSceneWithShadows(gltf.scene);
     return {
       scene: cloned,
-      bodyNode: cloned.getObjectByName('RabbitBody') || null,
       earL: cloned.getObjectByName('EarL') || null,
       earR: cloned.getObjectByName('EarR') || null,
-      foreLegs: cloned.getObjectByName('ForeLegs') || null,
-      hindLegs: cloned.getObjectByName('HindLegs') || null,
     };
   }, [gltf.scene]);
 
@@ -112,38 +108,21 @@ export function XunxunCorridorPatrol({
     const t = clock.getElapsedTime();
     if (hopRef.current > 0) hopRef.current = Math.max(0, hopRef.current - dt);
 
-    const speed = 0.28 + activeFlow * 0.28;
-    const u = Math.sin(t * speed);
-    const dir = Math.cos(t * speed) >= 0 ? 1 : -1;
-    const x = u * 6.4;
-    const stride = Math.abs(Math.sin(t * 6.4));
     const binky = hopRef.current > 0 ? Math.abs(Math.sin(hopRef.current * Math.PI * 3)) * 0.22 : 0;
-
     if (groupRef.current) {
-      groupRef.current.position.set(x, 0.04 + stride * 0.1 + binky, -2.92);
-      const targetRotY = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, targetRotY, 0.18);
+      groupRef.current.position.y = 0.02 + binky;
     }
-    if (bodyNode) bodyNode.rotation.x = Math.cos(t * 6.4) * 0.16;
-    if (foreLegs) foreLegs.rotation.x = Math.sin(t * 6.4) * 0.48;
-    if (hindLegs) hindLegs.rotation.x = -Math.sin(t * 6.4) * 0.5;
-    const earBack = activeFlow > 0.65 ? -0.78 : -0.22 - stride * 0.22;
-    if (earL) earL.rotation.x = earBack;
-    if (earR) earR.rotation.x = earBack;
-
-    dustRefs.current.forEach((m, idx) => {
-      if (!m) return;
-      const dp = (t * 2.4 + idx * 0.33) % 1;
-      m.position.set(0, 0.04 + dp * 0.12, -0.2 - dp * 0.34);
-      m.scale.setScalar((1 - dp) * 0.9);
-    });
+    const earTwitch = -0.14 + Math.max(0, Math.sin(t * 1.3)) ** 8 * -0.18;
+    if (earL) earL.rotation.x = earTwitch;
+    if (earR) earR.rotation.x = earTwitch * 0.85;
   });
 
   return (
     <group
       ref={groupRef}
-      position={[0, 0.04, -2.92]}
-      scale={0.98}
+      position={[-4.22, 0.02, 4.92]}
+      rotation={[0, -0.35, 0]}
+      scale={0.94}
       onClick={(e) => {
         e.stopPropagation();
         hopRef.current = 0.72;
@@ -153,9 +132,12 @@ export function XunxunCorridorPatrol({
         e.stopPropagation();
         document.body.style.cursor = 'pointer';
         onHover({
-          title: '循循兔 · 数据信使',
-          detail: activeFlow > 0.65 ? '高吞吐疾驰巡场中 · 点击跳高' : '沿校园数据大道巡逻中 · 点击跳高',
-          accent: '#14b886',
+          title: '循循兔 · 候车亭吉祥物',
+          detail:
+            pendingJobs > 0
+              ? `陪伴 ${pendingJobs} 项排队作业静候配额 · 点击跳高`
+              : 'Slurm 队列畅通值守中 · 点击跳高',
+          accent: '#14b8a6',
         });
       }}
       onPointerOut={() => {
@@ -164,17 +146,6 @@ export function XunxunCorridorPatrol({
       }}
     >
       <primitive object={scene} />
-      {[0, 1, 2].map((i) => (
-        <mesh
-          key={i}
-          ref={(el) => {
-            dustRefs.current[i] = el;
-          }}
-        >
-          <sphereGeometry args={[0.04, 8, 8]} />
-          <meshBasicMaterial color="#e0f2fe" transparent opacity={0.55} depthWrite={false} />
-        </mesh>
-      ))}
     </group>
   );
 }
@@ -182,6 +153,7 @@ export function XunxunCorridorPatrol({
 function StorageUnitItem({
   unit,
   theme,
+  hasActiveIo,
   isSelected,
   isDimmed,
   paused,
@@ -191,6 +163,7 @@ function StorageUnitItem({
 }: {
   unit: StorageUnit3D;
   theme: CampusThemePalette;
+  hasActiveIo: boolean;
   isSelected: boolean;
   isDimmed: boolean;
   paused: boolean;
@@ -205,13 +178,10 @@ function StorageUnitItem({
   const isCold = unit.archetype === 'cold_vault';
   const sourceScene = isCold ? vaultGltf.scene : siloGltf.scene;
 
-  const { scene, wheelNode } = useMemo(() => {
-    const cloned = cloneSceneWithShadows(sourceScene, { dimFactor: isDimmed ? 0.36 : 1 });
-    return {
-      scene: cloned,
-      wheelNode: cloned.getObjectByName('VaultWheel') || null,
-    };
-  }, [sourceScene, isDimmed]);
+  const scene = useMemo(
+    () => cloneSceneWithShadows(sourceScene, { dimFactor: isDimmed ? 0.36 : 1 }),
+    [sourceScene, isDimmed],
+  );
 
   const ioRingRef = useRef<THREE.Mesh>(null);
   const bubbleRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -220,21 +190,27 @@ function StorageUnitItem({
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    if (paused || reducedMotion) return;
-    const t = clock.getElapsedTime();
-    if (wheelNode) wheelNode.rotation.z = Math.sin(t * 0.65) * 0.16;
-    if (ioRingRef.current && !isCold) {
-      ioRingRef.current.rotation.z += dt * 0.85;
-      const pulse = 0.95 + Math.sin(t * 2.5) * 0.05;
-      ioRingRef.current.scale.set(pulse, pulse, 1);
+    if (isCold) return; // Read-only Cold Archive vaults remain 100% locked and still!
+
+    if (ioRingRef.current) {
+      ioRingRef.current.visible = hasActiveIo;
+      if (hasActiveIo && !paused && !reducedMotion) {
+        const t = clock.getElapsedTime();
+        ioRingRef.current.rotation.z += dt * 0.72;
+        const pulse = 0.96 + Math.sin(t * 2.2) * 0.04;
+        ioRingRef.current.scale.set(pulse, pulse, 1);
+      }
     }
-    if (!isCold) {
-      bubbleRefs.current.forEach((m, i) => {
-        if (!m) return;
-        const p = (t * 0.42 + i * 0.33) % 1;
+
+    bubbleRefs.current.forEach((m, i) => {
+      if (!m) return;
+      m.visible = hasActiveIo && !isDimmed;
+      if (hasActiveIo && !paused && !reducedMotion) {
+        const t = clock.getElapsedTime();
+        const p = (t * 0.38 + i * 0.33) % 1;
         m.position.y = 0.28 + p * 0.92;
-      });
-    }
+      }
+    });
   });
 
   const isWarn = !isCold && unit.usedPct >= 83;
@@ -253,7 +229,7 @@ function StorageUnitItem({
         unit.shortTitle,
         accentColor,
         theme,
-        isCold ? `只读 ${Math.round(unit.usedPct)}%` : `余 ${unit.freeText}`,
+        isCold ? `只读封存 ${Math.round(unit.usedPct)}%` : `余 ${unit.freeText}`,
       ),
     [unit.shortTitle, accentColor, theme, isCold, unit.usedPct, unit.freeText],
   );
@@ -279,8 +255,8 @@ function StorageUnitItem({
         onHover({
           title: unit.shortTitle,
           detail: isCold
-            ? `只读冷归档 · 已用 ${unit.usedPct.toFixed(1)}% · ${unit.capacityText}`
-            : `已用 ${unit.usedPct.toFixed(1)}% · 剩余 ${unit.freeText}`,
+            ? `只读冷归档封存库 · 已用 ${unit.usedPct.toFixed(1)}% · ${unit.capacityText} (无在线计算写入)`
+            : `已用 ${unit.usedPct.toFixed(1)}% · 剩余 ${unit.freeText} · ${hasActiveIo ? '当前有活跃作业读写' : '当前静默无活跃读写'}`,
           accent: accentColor,
         });
       }}
@@ -318,6 +294,7 @@ function StorageUnitItem({
               ref={(el) => {
                 bubbleRefs.current[bi] = el;
               }}
+              visible={hasActiveIo && !isDimmed}
               position={[Math.cos(bi * 2.1) * 0.22, 0.4, Math.sin(bi * 2.1) * 0.22]}
               renderOrder={3}
             >
@@ -331,7 +308,7 @@ function StorageUnitItem({
               />
             </mesh>
           ))}
-          <mesh ref={ioRingRef} position={[0, 0.13, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <mesh ref={ioRingRef} visible={hasActiveIo} position={[0, 0.13, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[0.74, 0.81, 32]} />
             <meshBasicMaterial
               color={accentColor}
@@ -365,6 +342,7 @@ function StorageUnitItem({
 
 export function StorageVaultWall({
   units,
+  activeIoSiloIds,
   theme,
   filterMode,
   selectedStorageId,
@@ -375,6 +353,7 @@ export function StorageVaultWall({
   onHover,
 }: {
   units: StorageUnit3D[];
+  activeIoSiloIds: string[];
   theme: CampusThemePalette;
   filterMode: FilterMode;
   selectedStorageId: string | null;
@@ -384,6 +363,8 @@ export function StorageVaultWall({
   onSelectStorage: (u: StorageUnit3D) => void;
   onHover: (info: HoverBadgeInfo) => void;
 }) {
+  const activeSet = useMemo(() => new Set(activeIoSiloIds), [activeIoSiloIds]);
+
   return (
     <group name="campus-data-harbor">
       {/* Frosted Satin Crystal Data Harbor Terrace */}
@@ -411,6 +392,7 @@ export function StorageVaultWall({
             key={u.id}
             unit={u}
             theme={theme}
+            hasActiveIo={!u.readOnly && activeSet.has(u.id)}
             isSelected={selectedStorageId === u.id}
             isDimmed={isDimmed}
             paused={paused}

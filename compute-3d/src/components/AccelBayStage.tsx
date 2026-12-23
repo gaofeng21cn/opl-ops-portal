@@ -613,9 +613,27 @@ export function LlmReactorDomeUnit({
 
   useOutlineTarget(`reactor:${reactor.nodeId}`, hovered || isSelected, scene);
 
+  const isServing = reactor.ok && reactor.serviceCards > 0;
+  const isActivelyInferring = isServing && reactor.avgUtilPct > 6;
+
+  const plaqueTitle = useMemo(
+    () => reactor.serviceSummary.split(' · ')[0]?.trim() || reactor.serviceSummary,
+    [reactor.serviceSummary],
+  );
+  const plaquePortSuffix = useMemo(() => {
+    const m = reactor.serviceSummary.match(/\(:(\d+)\)/);
+    return m ? ` (:${m[1]})` : '';
+  }, [reactor.serviceSummary]);
+
   const plaqueTex = useMemo(
-    () => createNodePlaqueTexture(reactor.serviceSummary, theme.serviceColor, theme, `公共推理 · ${reactor.totalCards}卡`),
-    [reactor.serviceSummary, reactor.totalCards, theme],
+    () =>
+      createNodePlaqueTexture(
+        plaqueTitle,
+        isServing ? theme.serviceColor : '#64748b',
+        theme,
+        isServing ? `常驻 ${reactor.serviceCards}卡${plaquePortSuffix} · 算力 ${reactor.avgUtilPct}%` : '当前无常驻服务',
+      ),
+    [plaqueTitle, plaquePortSuffix, reactor.serviceCards, reactor.avgUtilPct, isServing, theme],
   );
 
   useEffect(() => {
@@ -632,12 +650,21 @@ export function LlmReactorDomeUnit({
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime();
+
+    if (!isServing) {
+      [wave1Ref.current, wave2Ref.current, ...tokenRefs.current].forEach((m) => {
+        if (m) m.visible = false;
+      });
+      return;
+    }
+
     if (!paused && !reducedMotion) {
-      const speedFactor = 0.8 + (reactor.avgUtilPct / 100) * 1.9;
+      const utilNorm = reactor.avgUtilPct / 100;
+      const speedFactor = isActivelyInferring ? 0.45 + utilNorm * 2.15 : 0.20;
       if (coreNode) {
         coreNode.rotation.y += dt * 1.15 * speedFactor;
         coreNode.rotation.x += dt * 0.55 * speedFactor;
-        coreNode.position.y = 1.00 + Math.sin(t * 2.2) * 0.055;
+        coreNode.position.y = 1.00 + Math.sin(t * (isActivelyInferring ? 2.2 : 1.1)) * 0.045;
       }
       if (outerRing) {
         outerRing.rotation.z += dt * 0.85 * speedFactor;
@@ -647,16 +674,24 @@ export function LlmReactorDomeUnit({
         innerRing.rotation.x -= dt * 1.3 * speedFactor;
         innerRing.rotation.y += dt * 0.72 * speedFactor;
       }
+      const waveRate = isActivelyInferring ? 0.26 + utilNorm * 0.46 : 0.14;
       [wave1Ref.current, wave2Ref.current].forEach((mesh, idx) => {
         if (!mesh) return;
-        const phase = (t * 0.52 + idx * 0.5) % 1.0;
-        const s = 0.6 + phase * 1.25;
+        mesh.visible = true;
+        const phase = (t * waveRate + idx * 0.5) % 1.0;
+        const s = 0.65 + phase * 1.18;
         mesh.scale.set(s, s, 1);
-        (mesh.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * (dim ? 0.08 : 0.42);
+        const peakOp = dim ? 0.08 : isActivelyInferring ? 0.44 : 0.16;
+        (mesh.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * peakOp;
       });
       tokenRefs.current.forEach((m, idx) => {
         if (!m) return;
-        const p = (t * 0.48 + idx * 0.25) % 1;
+        if (!isActivelyInferring) {
+          m.visible = false;
+          return;
+        }
+        m.visible = true;
+        const p = (t * (0.28 + utilNorm * 0.34) + idx * 0.25) % 1;
         const ang = idx * 1.57 + t * 0.8;
         m.position.set(Math.cos(ang) * (0.25 + p * 0.3), 1.35 + p * 1.05, Math.sin(ang) * (0.25 + p * 0.3));
         m.scale.setScalar((1 - p) * 0.062 + 0.02);
@@ -677,8 +712,8 @@ export function LlmReactorDomeUnit({
         setHovered(true);
         document.body.style.cursor = 'pointer';
         onHover({
-          title: reactor.nodeId,
-          detail: `${reactor.serviceSummary} · 常驻 ${reactor.totalCards} 卡 · 平均算力 ${reactor.avgUtilPct}%`,
+          title: `${reactor.nodeId} · 大模型推理网关`,
+          detail: `${reactor.serviceSummary} · 权重常驻显存 (${Math.round(reactor.totalVramGib)} GiB) · 内网 API 直连 (无共享盘读写) · 实时算力 ${reactor.avgUtilPct}%`,
           accent: theme.serviceColor,
         });
       }}
