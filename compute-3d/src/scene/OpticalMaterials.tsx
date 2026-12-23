@@ -1,12 +1,46 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import { Environment, Lightformer } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
+import { N8AOPostPass } from 'n8ao';
+import {
+  BlendFunction,
+  BloomEffect,
+  DepthOfFieldEffect,
+  EdgeDetectionMode,
+  EffectComposer,
+  EffectPass,
+  KernelSize,
+  OutlineEffect,
+  RenderPass,
+  SMAAEffect,
+  SMAAPreset,
+  ToneMappingEffect,
+  ToneMappingMode,
+  VignetteEffect,
+} from 'postprocessing';
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { CampusThemePalette } from './themePalette';
+
+/* -------------------------------------------------------------------------- */
+/* 0. Selective Outline Registry Context (Hovered / Selected 3D Silhouettes)  */
+/* -------------------------------------------------------------------------- */
+
+interface OutlineRegistryApi {
+  setTarget: (key: string, root: THREE.Object3D | null) => void;
+}
+
+const OutlineRegistryContext = createContext<OutlineRegistryApi | null>(null);
+
+export function useOutlineTarget(key: string, active: boolean, root: THREE.Object3D | null): void {
+  const api = useContext(OutlineRegistryContext);
+  useEffect(() => {
+    if (!api) return;
+    api.setTarget(key, active ? root : null);
+    return () => {
+      api.setTarget(key, null);
+    };
+  }, [api, key, active, root]);
+}
 
 /* -------------------------------------------------------------------------- */
 /* 1. 3D Atmospheric Sky Gradient Dome (Airy Horizon + Refraction Backdrop)   */
@@ -156,91 +190,192 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 3. Linear HalfFloat HDR Selective Bloom + Khronos PBR Neutral OutputPass   */
+/* 3. Merged pmndrs Post-Processing Stack: N8AO + MipmapBlur Bloom +          */
+/*    Selective Outline + Miniature Tilt-Shift DoF + SMAA + Vignette + AgX    */
 /* -------------------------------------------------------------------------- */
 
-const SAFE_HIGH_PASS_FRAG = /* glsl */ `
-  uniform sampler2D tDiffuse;
-  uniform vec3 defaultColor;
-  uniform float defaultOpacity;
-  uniform float luminosityThreshold;
-  uniform float smoothWidth;
-  varying vec2 vUv;
-  void main() {
-    vec4 texel = texture2D(tDiffuse, vUv);
-    vec3 rgb = texel.rgb;
-    if (!(rgb.r >= 0.0 && rgb.r <= 60000.0)) rgb.r = 0.0;
-    if (!(rgb.g >= 0.0 && rgb.g <= 60000.0)) rgb.g = 0.0;
-    if (!(rgb.b >= 0.0 && rgb.b <= 60000.0)) rgb.b = 0.0;
-    rgb = min(rgb, vec3(8.0));
-    float v = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-    vec4 outputColor = vec4(defaultColor.rgb, defaultOpacity);
-    float alpha = smoothstep(luminosityThreshold, luminosityThreshold + smoothWidth, v);
-    gl_FragColor = mix(outputColor, vec4(rgb, 1.0), alpha);
-  }
-`;
-
-export function OpticalPostFX({ theme }: { theme: CampusThemePalette }) {
+export function OpticalPostFX({
+  theme,
+  tiltShiftEnabled,
+  dofFocusRef,
+  children,
+}: {
+  theme: CampusThemePalette;
+  tiltShiftEnabled: boolean;
+  dofFocusRef: React.MutableRefObject<THREE.Vector3>;
+  children?: React.ReactNode;
+}) {
   const { gl, scene, camera, size, viewport } = useThree();
-  const bloomRef = useRef<UnrealBloomPass | null>(null);
+  const isDark = theme.mode === 'dark';
+  const outlineTargetsRef = useRef<Map<string, THREE.Object3D>>(new Map());
+  const smoothDofTargetRef = useRef(new THREE.Vector3(-0.15, 0.56, -0.15));
 
-  const composer = useMemo(() => {
-    const rt = new THREE.WebGLRenderTarget(Math.max(1, size.width), Math.max(1, size.height), {
-      type: THREE.HalfFloatType,
-      format: THREE.RGBAFormat,
-      colorSpace: THREE.LinearSRGBColorSpace,
-      depthBuffer: true,
-      stencilBuffer: false,
-      samples: 4,
+  const pipeline = useMemo(() => {
+    // Prevent double tone mapping: let ToneMappingEffect(AGX) run once in the merged final pass
+    gl.toneMapping = THREE.NoToneMapping;
+    gl.outputColorSpace = THREE.SRGBColorSpace;
+
+    const composer = new EffectComposer(gl, {
+      frameBufferType: THREE.HalfFloatType,
+      multisampling: 0,
     });
-    const comp = new EffectComposer(gl, rt);
-    const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, size.width), Math.max(1, size.height)),
-      theme.bloomStrength,
-      theme.bloomRadius,
-      theme.bloomThreshold,
-    );
-    bloomPass.materialHighPassFilter.fragmentShader = SAFE_HIGH_PASS_FRAG;
-    bloomPass.materialHighPassFilter.needsUpdate = true;
 
-    const outputPass = new OutputPass();
-    comp.addPass(renderPass);
-    comp.addPass(bloomPass);
-    comp.addPass(outputPass);
-    bloomRef.current = bloomPass;
-    return comp;
+    const renderPass = new RenderPass(scene, camera);
+
+    // Half-resolution N8AO with bilateral denoise (zero extra NormalPass overhead!)
+    const n8aoPass = new N8AOPostPass(scene, camera, Math.max(1, size.width), Math.max(1, size.height));
+    n8aoPass.configuration.halfRes = true;
+    n8aoPass.configuration.aoRadius = 0.92;
+    n8aoPass.configuration.distanceFalloff = 0.85;
+    n8aoPass.configuration.intensity = isDark ? 2.15 : 1.32;
+    n8aoPass.configuration.aoSamples = 10;
+    n8aoPass.configuration.denoiseSamples = 4;
+    n8aoPass.configuration.denoiseRadius = 8;
+    n8aoPass.configuration.gammaCorrection = false;
+    n8aoPass.configuration.color = new THREE.Color(isDark ? '#020617' : '#334e73');
+
+    const bloomEffect = new BloomEffect({
+      mipmapBlur: true,
+      luminanceThreshold: theme.bloomThreshold,
+      luminanceSmoothing: 0.16,
+      intensity: theme.bloomStrength,
+      radius: theme.bloomRadius,
+    });
+
+    const outlineEffect = new OutlineEffect(scene, camera, {
+      blendFunction: BlendFunction.SCREEN,
+      multisampling: 0,
+      edgeStrength: 3.4,
+      pulseSpeed: 0.0,
+      visibleEdgeColor: isDark ? 0x38bdf8 : 0x0284c7,
+      hiddenEdgeColor: isDark ? 0x1e3a5f : 0x7dd3fc,
+      resolutionScale: 0.75,
+      blur: false,
+      xRay: false,
+      kernelSize: KernelSize.SMALL,
+    });
+
+    const dofEffect = new DepthOfFieldEffect(camera, {
+      worldFocusDistance: 36,
+      worldFocusRange: 17.5,
+      bokehScale: tiltShiftEnabled ? 1.45 : 0.0,
+      resolutionScale: 0.5,
+    });
+    dofEffect.target = smoothDofTargetRef.current;
+
+    const smaaEffect = new SMAAEffect({
+      preset: SMAAPreset.HIGH,
+      edgeDetectionMode: EdgeDetectionMode.COLOR,
+    });
+
+    const vignetteEffect = new VignetteEffect({
+      eskil: false,
+      offset: 0.30,
+      darkness: isDark ? 0.30 : 0.04,
+    });
+
+    const toneMappingEffect = new ToneMappingEffect({
+      mode: ToneMappingMode.AGX,
+    });
+
+    const finalPass = new EffectPass(
+      camera,
+      dofEffect,
+      bloomEffect,
+      outlineEffect,
+      smaaEffect,
+      vignetteEffect,
+      toneMappingEffect,
+    );
+
+    composer.addPass(renderPass);
+    composer.addPass(n8aoPass);
+    composer.addPass(finalPass);
+
+    return {
+      composer,
+      n8aoPass,
+      bloomEffect,
+      outlineEffect,
+      dofEffect,
+      vignetteEffect,
+    };
   }, [gl, scene, camera]);
 
+  const syncOutlineSelection = useMemo(() => {
+    return () => {
+      const meshes: THREE.Object3D[] = [];
+      for (const root of outlineTargetsRef.current.values()) {
+        root.traverse((n) => {
+          if ((n as THREE.Mesh).isMesh && n.visible) {
+            const mat = (n as THREE.Mesh).material;
+            // Exclude transparent glass envelopes from outline mask for crisp hardware silhouettes
+            const isGlass = !Array.isArray(mat) && Boolean((mat as THREE.MeshPhysicalMaterial).transparent);
+            if (!isGlass) meshes.push(n);
+          }
+        });
+      }
+      pipeline.outlineEffect.selection.set(meshes.slice(0, 48));
+    };
+  }, [pipeline]);
+
+  const outlineApi = useMemo<OutlineRegistryApi>(
+    () => ({
+      setTarget: (key, root) => {
+        if (root) {
+          outlineTargetsRef.current.set(key, root);
+        } else {
+          outlineTargetsRef.current.delete(key);
+        }
+        syncOutlineSelection();
+      },
+    }),
+    [syncOutlineSelection],
+  );
+
+  // Quiet-by-default pixel budget: cap at 2.6MP on desktop / 1.6MP on mobile to keep laptops quiet
   useEffect(() => {
-    composer.setPixelRatio(viewport.dpr);
-    composer.setSize(size.width, size.height);
-  }, [composer, size.width, size.height, viewport.dpr]);
+    const maxPixels = size.width <= 640 ? 1_600_000 : 2_600_000;
+    const rawPixels = Math.max(1, size.width * size.height);
+    const budgetDpr = Math.sqrt(maxPixels / rawPixels);
+    const clampedDpr = Math.max(1, Math.min(viewport.dpr, 2, budgetDpr));
+    gl.setPixelRatio(clampedDpr);
+    pipeline.composer.setSize(size.width, size.height, false);
+  }, [gl, pipeline, size.width, size.height, viewport.dpr]);
 
   useEffect(() => {
-    if (bloomRef.current) {
-      bloomRef.current.threshold = theme.bloomThreshold;
-      bloomRef.current.strength = theme.bloomStrength;
-      bloomRef.current.radius = theme.bloomRadius;
-    }
-  }, [theme.bloomThreshold, theme.bloomStrength, theme.bloomRadius]);
+    pipeline.n8aoPass.configuration.intensity = isDark ? 2.15 : 1.32;
+    pipeline.n8aoPass.configuration.color.set(isDark ? '#020617' : '#334e73');
+    pipeline.bloomEffect.luminanceMaterial.threshold = theme.bloomThreshold;
+    pipeline.bloomEffect.intensity = theme.bloomStrength;
+    pipeline.bloomEffect.mipmapBlurPass.radius = theme.bloomRadius;
+    pipeline.outlineEffect.visibleEdgeColor.set(isDark ? 0x38bdf8 : 0x0284c7);
+    pipeline.outlineEffect.hiddenEdgeColor.set(isDark ? 0x1e3a5f : 0x7dd3fc);
+    pipeline.vignetteEffect.darkness = isDark ? 0.30 : 0.04;
+  }, [pipeline, isDark, theme.bloomThreshold, theme.bloomStrength, theme.bloomRadius]);
+
+  useEffect(() => {
+    pipeline.dofEffect.bokehScale = tiltShiftEnabled ? 1.45 : 0.0;
+  }, [pipeline, tiltShiftEnabled]);
 
   useEffect(() => {
     return () => {
-      bloomRef.current?.dispose();
-      composer.renderTarget1.dispose();
-      composer.renderTarget2.dispose();
+      pipeline.outlineEffect.selection.clear();
+      pipeline.composer.dispose();
     };
-  }, [composer]);
+  }, [pipeline]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    gl.toneMapping = THREE.NeutralToneMapping;
-    gl.toneMappingExposure = THREE.MathUtils.damp(gl.toneMappingExposure, theme.toneExposure, 6, dt);
-    composer.render();
+    smoothDofTargetRef.current.lerp(dofFocusRef.current, 1 - Math.exp(-dt * 5.5));
+    pipeline.composer.render(dt);
   }, 1);
 
-  return null;
+  return (
+    <OutlineRegistryContext.Provider value={outlineApi}>
+      {children}
+    </OutlineRegistryContext.Provider>
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -281,7 +416,6 @@ const QUARTZ_RIM_FRAG = /* glsl */ `
     float specSecond = pow(max(dot(n, counterHalf), 1e-3), 28.0) * 0.45;
     float capCatch = smoothstep(0.92, 1.0, vUv.y) * 0.45 + (1.0 - smoothstep(0.0, 0.08, vUv.y)) * 0.28;
 
-    // In light gallery mode, refractive quartz walls show a crisp ice-cobalt rim + bright white specular ribbon
     vec3 rimEdge = mix(uRimColor, vec3(0.14, 0.42, 0.68), uIsLight * 0.72);
     vec3 col = mix(uTint, rimEdge, clamp(fresnel * 0.90, 0.0, 1.0));
     col = mix(col, vec3(1.0), clamp(specRibbon + specSecond * 0.8 + capCatch * 0.5, 0.0, 1.0));
@@ -344,7 +478,7 @@ export function QuartzGlassCylinder({
         <meshPhysicalMaterial
           color={theme.glassTint}
           transparent
-          opacity={isDimmed ? 0.04 : theme.mode === 'dark' ? 0.14 : 0.14}
+          opacity={isDimmed ? 0.04 : 0.14}
           roughness={0.075}
           metalness={0.0}
           ior={1.52}
@@ -391,7 +525,7 @@ export function QuartzGlassPane({
         <meshPhysicalMaterial
           color={theme.glassTint}
           transparent
-          opacity={isDimmed ? 0.05 : theme.mode === 'dark' ? 0.16 : 0.16}
+          opacity={isDimmed ? 0.05 : 0.16}
           roughness={0.08}
           ior={1.5}
           reflectivity={1}
@@ -501,7 +635,6 @@ export function OpticalLiquidColumn({
 
   useEffect(() => {
     gelMat.uniforms.uColor!.value.set(color);
-    // Rich Beer-Lambert stained-glass saturation on white gallery floor; luminous glow on dark floor
     gelMat.uniforms.uOpacity!.value = isDimmed ? 0.22 : isFree ? (isDark ? 0.44 : 0.60) : isDark ? 0.70 : 0.82;
     gelMat.uniforms.uGlowBoost!.value = isDimmed ? 0.85 : isDark ? 1.25 : 1.05;
     gelMat.uniforms.uWhiteMix!.value = isDark ? 0.34 : 0.12;

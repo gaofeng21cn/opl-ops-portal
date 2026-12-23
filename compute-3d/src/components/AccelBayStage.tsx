@@ -4,7 +4,8 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { soundFx } from '../audio/soundFx';
 import { normalizeUserKey } from '../data/adapter';
-import { OpticalLiquidColumn, QuartzGlassCylinder } from '../scene/OpticalMaterials';
+import { OpticalLiquidColumn, QuartzGlassCylinder, useOutlineTarget } from '../scene/OpticalMaterials';
+import { createMiniTelemetryTexture } from '../scene/ProceduralMicroMaps';
 import { createNodePlaqueTexture, createTerritoryFlagTexture } from '../scene/signage';
 import { getLoadHeatColor, type CampusThemePalette } from '../scene/themePalette';
 import type { AccelPlatform3D, ColorMode, FilterMode, HoverBadgeInfo, PodSlot3D, TerritoryPatch3D } from '../types';
@@ -50,6 +51,8 @@ function GpuPodUnit({
   const steamRefs = useRef<Array<THREE.Mesh | null>>([]);
   const podGroupRef = useRef<THREE.Group>(null);
 
+  useOutlineTarget(`pod:${pod.id}`, hovered || isSelected, scene);
+
   const liquidColor = useMemo(() => {
     if (pod.state === 'free') return theme.freeColor;
     if (pod.state === 'offline') return '#64748b';
@@ -60,6 +63,12 @@ function GpuPodUnit({
     if (pod.state === 'hold') return theme.holdColor;
     return pod.ownerColor || theme.serviceColor;
   }, [pod.state, pod.utilPct, pod.tempC, pod.ownerColor, colorMode, theme]);
+
+  const screenTex = useMemo(
+    () => createMiniTelemetryTexture(liquidColor, pod.utilPct, pod.state === 'hold' ? 'hold' : pod.state === 'free' ? 'free' : 'active', theme.mode === 'dark'),
+    [liquidColor, pod.utilPct, pod.state, theme.mode],
+  );
+  useEffect(() => () => screenTex.dispose(), [screenTex]);
 
   const isHot = (pod.state === 'active' || pod.state === 'service') && (pod.utilPct >= 55 || (pod.tempC ?? 0) >= 58);
 
@@ -147,6 +156,12 @@ function GpuPodUnit({
       }}
     >
       <primitive object={scene} />
+
+      {/* Live Miniature Telemetry Console Screen on Pod Front Desk */}
+      <mesh position={[0, 0.317, 0.258]} rotation={[-1.33, 0, 0]} renderOrder={3}>
+        <planeGeometry args={[0.17, 0.088]} />
+        <meshBasicMaterial map={screenTex} toneMapped={false} transparent opacity={isDimmed ? 0.22 : 0.94} />
+      </mesh>
 
       {/* Dual-Layer Translucent VRAM Liquid + HDR Glowing Inner Filament + Meniscus Ring */}
       <OpticalLiquidColumn
@@ -570,6 +585,7 @@ export function LlmReactorDomeUnit({
   onHover: (info: HoverBadgeInfo) => void;
 }) {
   const gltf = useGLTF(GLB_PATHS.llmReactorDome);
+  const [hovered, setHovered] = useState(false);
   const dim = isDimmed || filterMode !== 'all';
   const isDark = theme.mode === 'dark';
 
@@ -594,6 +610,8 @@ export function LlmReactorDomeUnit({
   const wave1Ref = useRef<THREE.Mesh>(null);
   const wave2Ref = useRef<THREE.Mesh>(null);
   const tokenRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  useOutlineTarget(`reactor:${reactor.nodeId}`, hovered || isSelected, scene);
 
   const plaqueTex = useMemo(
     () => createNodePlaqueTexture(reactor.serviceSummary, theme.serviceColor, theme, `公共推理 · ${reactor.totalCards}卡`),
@@ -656,6 +674,7 @@ export function LlmReactorDomeUnit({
       }}
       onPointerOver={(e) => {
         e.stopPropagation();
+        setHovered(true);
         document.body.style.cursor = 'pointer';
         onHover({
           title: reactor.nodeId,
@@ -664,6 +683,7 @@ export function LlmReactorDomeUnit({
         });
       }}
       onPointerOut={() => {
+        setHovered(false);
         document.body.style.cursor = 'auto';
         onHover(null);
       }}

@@ -3,7 +3,7 @@ import { RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { soundFx } from '../audio/soundFx';
-import { QuartzGlassPane } from '../scene/OpticalMaterials';
+import { QuartzGlassPane, useOutlineTarget } from '../scene/OpticalMaterials';
 import { createNodePlaqueTexture } from '../scene/signage';
 import { getLoadHeatColor, type CampusThemePalette } from '../scene/themePalette';
 import type { ColorMode, CpuNode3D, FilterMode, HoverBadgeInfo } from '../types';
@@ -50,6 +50,8 @@ function BigMemTowerUnit({
   }, [gltf.scene, isDimmed]);
 
   const bubbleRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  useOutlineTarget(`cpu:${node.nodeId}`, hovered || isSelected, scene);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -273,6 +275,8 @@ function CpuBladeRackUnit({
     });
     return { scene: cloned, fanNode: fn as THREE.Object3D | null };
   }, [gltf.scene, isDimmed]);
+
+  useOutlineTarget(`cpu:${node.nodeId}`, hovered || isSelected, scene);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);

@@ -15,9 +15,68 @@ import math
 import os
 import bpy
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "models")
 os.makedirs(OUT_DIR, exist_ok=True)
+
+
+def _hemisphere_samples(count=14):
+    """Deterministic golden-angle hemisphere directions in tangent space (+Z up)."""
+    dirs = []
+    golden = math.pi * (3.0 - math.sqrt(5.0))
+    for i in range(count):
+        z = (i + 0.5) / count
+        r = math.sqrt(max(0.0, 1.0 - z * z))
+        theta = golden * i
+        dirs.append(Vector((math.cos(theta) * r, math.sin(theta) * r, z)).normalized())
+    return dirs
+
+
+_HEMI_DIRS = _hemisphere_samples(14)
+
+
+def bake_vertex_ao(obj, strength=0.30, max_dist=0.52):
+    """
+    Bake analytical raycast Vertex Color AO (`Color` attribute -> glTF `COLOR_0`)
+    directly into mesh vertices for zero-texture-overhead crevice depth.
+    """
+    if obj is None or obj.type != "MESH":
+        return
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bvh = BVHTree.FromObject(obj, depsgraph)
+    mesh = obj.data
+    n_verts = len(mesh.vertices)
+    ao_vals = [1.0] * n_verts
+
+    for i, v in enumerate(mesh.vertices):
+        n = v.normal.normalized()
+        if n.length_squared < 1e-6:
+            continue
+        up = Vector((0.0, 0.0, 1.0)) if abs(n.z) < 0.92 else Vector((1.0, 0.0, 0.0))
+        t1 = n.cross(up).normalized()
+        t2 = n.cross(t1).normalized()
+        origin = v.co + n * 0.0045
+        hits = 0.0
+        for d in _HEMI_DIRS:
+            wdir = (t1 * d.x + t2 * d.y + n * d.z).normalized()
+            loc, _norm, _idx, dist = bvh.ray_cast(origin, wdir, max_dist)
+            if loc is not None and dist is not None:
+                hits += 1.0 - (dist / max_dist) * 0.65
+        occ = min(1.0, hits / len(_HEMI_DIRS))
+        ao_vals[i] = max(0.62, 1.0 - occ * strength)
+
+    if "Color" in mesh.color_attributes:
+        mesh.color_attributes.remove(mesh.color_attributes["Color"])
+    attr = mesh.color_attributes.new(name="Color", type="BYTE_COLOR", domain="CORNER")
+    for poly in mesh.polygons:
+        for loop_idx in poly.loop_indices:
+            v_idx = mesh.loops[loop_idx].vertex_index
+            c = ao_vals[v_idx]
+            attr.data[loop_idx].color = (c, c, c, 1.0)
+    mesh.color_attributes.active_color = attr
+    mesh.color_attributes.render_color_index = 0
 
 
 def reset_scene():
@@ -192,6 +251,7 @@ def export_glb(filename):
         export_apply=True,
         export_yup=True,
         export_normals=True,
+        export_vertex_color="ACTIVE",
         export_materials="EXPORT",
         export_draco_mesh_compression_enable=False,
     )
@@ -396,7 +456,8 @@ def build_accel_pod_base():
             add_box(f"RearFin{fi}", (0.28, 0.034, 0.024), loc=(0, 0.295, 0.28 + fi * 0.10), mat=m_brass, bevel=0.004)
         )
 
-    join_objects(parts, "PodBody")
+    pod_body = join_objects(parts, "PodBody")
+    bake_vertex_ao(pod_body, strength=0.30, max_dist=0.45)
     rotor = _make_fan_rotor("PodRotor", 0.0, 0.04, 0.892, 0.172, m_brass, m_blade, blade_count=6)
     # Add outer spinning accent ring to make fan rotation crisp even zoomed out
     ring = add_torus("PodRotorRing", 0.168, 0.010, loc=(0, 0.04, 0.898), major_segs=24, minor_segs=6, mat=m_brass)
@@ -456,7 +517,8 @@ def build_llm_reactor_dome():
             )
         )
 
-    join_objects(parts, "ReactorBase")
+    reactor_base = join_objects(parts, "ReactorBase")
+    bake_vertex_ao(reactor_base, strength=0.28, max_dist=0.58)
 
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.26, location=(0, 0, 1.00))
     core = bpy.context.active_object
@@ -509,7 +571,8 @@ def build_bigmem_tower():
         add_torus("ShroudL", 0.19, 0.024, loc=(-0.25, 0.04, 1.645), major_segs=24, minor_segs=8, mat=m_sage),
         add_torus("ShroudR", 0.19, 0.024, loc=(0.25, 0.04, 1.645), major_segs=24, minor_segs=8, mat=m_sage),
     ]
-    join_objects(parts, "BigMemBody")
+    bm_body = join_objects(parts, "BigMemBody")
+    bake_vertex_ao(bm_body, strength=0.32, max_dist=0.56)
     _make_fan_rotor("FanL", -0.25, 0.04, 1.645, 0.16, m_brass, m_blade, blade_count=6)
     _make_fan_rotor("FanR", 0.25, 0.04, 1.645, 0.16, m_brass, m_blade, blade_count=6)
     export_glb("bigmem_tower.glb")
@@ -536,7 +599,8 @@ def build_cpu_blade_rack():
         bz = 0.22 + bi * 0.132
         parts.append(add_box(f"Handle_{bi}", (0.065, 0.026, 0.046), loc=(-0.28, -0.37, bz), mat=m_brass, bevel=0.004))
 
-    join_objects(parts, "CpuRackBody")
+    rack_body = join_objects(parts, "CpuRackBody")
+    bake_vertex_ao(rack_body, strength=0.30, max_dist=0.48)
     _make_fan_rotor("RackFan", 0.0, 0.02, 1.385, 0.17, m_brass, m_blade, blade_count=6)
     export_glb("cpu_blade_rack.glb")
 
@@ -570,7 +634,8 @@ def build_storage_silo():
     parts.append(
         add_torus("ValveWheel", 0.09, 0.016, loc=(0.68, -0.10, 0.68), rot=(0, math.radians(90), 0), major_segs=18, minor_segs=6, mat=m_brass)
     )
-    join_objects(parts, "StorageSilo")
+    silo = join_objects(parts, "StorageSilo")
+    bake_vertex_ao(silo, strength=0.28, max_dist=0.55)
     export_glb("storage_silo.glb")
 
 
@@ -602,7 +667,8 @@ def build_cold_vault():
         add_cyl("PerchPostR", 0.018, 0.10, loc=(0.22, -0.10, 1.54), verts=10, mat=m_brass),
         add_cyl("PerchBar", 0.022, 0.54, loc=(0, -0.10, 1.59), rot=(0, math.radians(90), 0), verts=12, mat=m_brass),
     ]
-    join_objects(parts, "ColdVaultBody")
+    vault_body = join_objects(parts, "ColdVaultBody")
+    bake_vertex_ao(vault_body, strength=0.30, max_dist=0.54)
 
     wheel_parts = [
         add_torus("WheelRim", 0.12, 0.020, loc=(0.12, -0.385, 0.68), rot=(math.radians(90), 0, 0), major_segs=22, minor_segs=8, mat=m_brass),
@@ -766,25 +832,46 @@ def build_xunxun_rabbit():
 
 
 def build_campus_tree():
-    """Stylized multi-puff miniature campus tree resting inside a warm oak planter box."""
+    """Architectural miniature campus tree with ceramic/anodized planter, forked trunk & 9-cluster organic canopy."""
     reset_scene()
-    m_oak = make_mat("PlanterOak", (0.76, 0.61, 0.44), roughness=0.58)
-    m_soil = make_mat("PlanterSoil", (0.44, 0.34, 0.26), roughness=0.88)
-    m_trunk = make_mat("TreeTrunk", (0.56, 0.42, 0.30), roughness=0.76)
-    m_leaf_a = make_mat("LeafLight", (0.46, 0.76, 0.56), roughness=0.68)
-    m_leaf_b = make_mat("LeafMid", (0.34, 0.66, 0.48), roughness=0.70)
-    m_leaf_c = make_mat("LeafWarm", (0.58, 0.82, 0.54), roughness=0.66)
+    m_oak = make_mat("PlanterOak", (0.76, 0.61, 0.44), roughness=0.52)
+    m_rim = make_mat("PlanterCeramic", (0.94, 0.96, 0.98), roughness=0.38, coat=0.18)
+    m_soil = make_mat("PlanterSoil", (0.38, 0.31, 0.25), roughness=0.86)
+    m_pebble = make_mat("PlanterPebble", (0.80, 0.84, 0.88), roughness=0.56)
+    m_trunk = make_mat("TreeTrunk", (0.50, 0.37, 0.27), roughness=0.72)
+    m_leaf_deep = make_mat("LeafDeep", (0.24, 0.56, 0.44), roughness=0.66)
+    m_leaf_mid = make_mat("LeafMid", (0.35, 0.68, 0.50), roughness=0.64)
+    m_leaf_light = make_mat("LeafLight", (0.48, 0.78, 0.56), roughness=0.62)
+    m_leaf_warm = make_mat("LeafWarm", (0.62, 0.84, 0.54), roughness=0.60)
 
-    parts = [
-        add_box("Planter", (0.64, 0.64, 0.20), loc=(0, 0, 0.10), mat=m_oak, bevel=0.025, segs=3),
-        add_box("Soil", (0.52, 0.52, 0.04), loc=(0, 0, 0.19), mat=m_soil, bevel=0.01),
-        add_cyl("Trunk", 0.058, 0.52, loc=(0, 0, 0.42), verts=14, mat=m_trunk),
-        add_sphere("CrownBase", 0.29, loc=(0.0, 0.0, 0.78), scale=(1.06, 1.0, 0.92), segs=18, rings=12, mat=m_leaf_b),
-        add_sphere("CrownTop", 0.24, loc=(-0.05, 0.04, 1.02), scale=(1.0, 0.95, 0.92), segs=18, rings=12, mat=m_leaf_a),
-        add_sphere("CrownSide", 0.19, loc=(0.18, -0.06, 0.86), scale=(1.0, 0.96, 0.90), segs=16, rings=10, mat=m_leaf_c),
-        add_sphere("CrownFront", 0.17, loc=(-0.15, -0.14, 0.74), scale=(1.0, 0.94, 0.88), segs=16, rings=10, mat=m_leaf_a),
+    planter_parts = [
+        add_box("PlanterBody", (0.66, 0.66, 0.19), loc=(0, 0, 0.095), mat=m_rim, bevel=0.032, segs=3),
+        add_box("PlanterBand", (0.68, 0.68, 0.036), loc=(0, 0, 0.175), mat=m_oak, bevel=0.010, segs=2),
+        add_box("Soil", (0.54, 0.54, 0.04), loc=(0, 0, 0.186), mat=m_soil, bevel=0.008),
+        add_sphere("Pebble1", 0.042, loc=(-0.15, -0.14, 0.21), scale=(1.2, 0.9, 0.55), segs=10, rings=6, mat=m_pebble),
+        add_sphere("Pebble2", 0.036, loc=(0.16, -0.11, 0.21), scale=(1.1, 1.0, 0.52), segs=10, rings=6, mat=m_pebble),
+        add_sphere("Pebble3", 0.038, loc=(0.08, 0.16, 0.21), scale=(1.0, 1.2, 0.52), segs=10, rings=6, mat=m_pebble),
     ]
-    join_objects(parts, "CampusTree")
+    planter = join_objects(planter_parts, "TreePlanter")
+    bake_vertex_ao(planter, strength=0.28, max_dist=0.38)
+
+    canopy_parts = [
+        add_cone("TrunkMain", 0.068, 0.040, 0.56, loc=(0, 0, 0.44), verts=14, mat=m_trunk),
+        add_cone("BranchL", 0.034, 0.018, 0.26, loc=(-0.09, -0.02, 0.64), rot=(0.08, -0.58, 0.0), verts=10, mat=m_trunk),
+        add_cone("BranchR", 0.032, 0.016, 0.24, loc=(0.09, 0.03, 0.68), rot=(-0.10, 0.52, 0.0), verts=10, mat=m_trunk),
+        add_sphere("CrownCore", 0.26, loc=(0.0, 0.0, 0.80), scale=(1.08, 1.02, 0.88), segs=18, rings=12, mat=m_leaf_deep),
+        add_sphere("CrownUpper", 0.23, loc=(-0.04, 0.03, 1.04), scale=(1.04, 0.96, 0.90), segs=18, rings=12, mat=m_leaf_light),
+        add_sphere("CrownApex", 0.16, loc=(0.03, -0.02, 1.22), scale=(1.05, 0.98, 0.86), segs=16, rings=10, mat=m_leaf_warm),
+        add_sphere("CrownEast", 0.19, loc=(0.21, -0.04, 0.88), scale=(1.05, 0.95, 0.88), segs=16, rings=10, mat=m_leaf_mid),
+        add_sphere("CrownWest", 0.18, loc=(-0.21, 0.04, 0.84), scale=(1.02, 0.98, 0.86), segs=16, rings=10, mat=m_leaf_mid),
+        add_sphere("CrownFront", 0.16, loc=(-0.11, -0.18, 0.77), scale=(1.04, 0.94, 0.86), segs=14, rings=10, mat=m_leaf_light),
+        add_sphere("CrownBack", 0.17, loc=(0.11, 0.17, 0.83), scale=(1.02, 0.96, 0.88), segs=14, rings=10, mat=m_leaf_deep),
+        add_sphere("CrownSunL", 0.14, loc=(-0.15, -0.08, 0.99), scale=(1.06, 0.96, 0.84), segs=14, rings=10, mat=m_leaf_warm),
+        add_sphere("CrownSunR", 0.13, loc=(0.16, 0.06, 1.01), scale=(1.04, 0.96, 0.84), segs=14, rings=10, mat=m_leaf_light),
+    ]
+    canopy = join_objects(canopy_parts, "TreeCanopy")
+    set_origin(canopy, (0.0, 0.0, 0.20))
+    bake_vertex_ao(canopy, strength=0.32, max_dist=0.45)
     export_glb("campus_tree.glb")
 
 

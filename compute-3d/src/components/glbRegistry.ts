@@ -1,5 +1,6 @@
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { getBrushedMetalMicroMaps, getCeramicMicroMaps } from '../scene/ProceduralMicroMaps';
 
 export const GLB_PATHS = {
   researcher: './models/researcher.glb',
@@ -25,6 +26,8 @@ const OAK_TRIM_NAMES = new Set([
   'PlanterOak',
 ]);
 
+const CERAMIC_MAT_HINTS = ['Ceramic', 'Stone', 'LabCoat', 'ShuttleShell', 'Planter'];
+
 export function preloadAllCommonsGlbs(): void {
   Object.values(GLB_PATHS).forEach((p) => {
     useGLTF.preload(p);
@@ -36,20 +39,31 @@ export function cloneSceneWithShadows(
   opts?: { shirtColor?: string; shuttleColor?: string; dimFactor?: number },
 ): THREE.Group {
   const root = source.clone(true) as THREE.Group;
+  const brushedMaps = getBrushedMetalMicroMaps();
+  const ceramicMaps = getCeramicMicroMaps();
+
   root.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      const hasVertexColor = Boolean(mesh.geometry?.attributes?.color);
       if (mesh.material) {
         const cloneMat = (m: THREE.Material) => {
           const cm = m.clone() as THREE.MeshStandardMaterial;
 
-          // Harmonize warm brown oak trims into sleek anodized silver-champagne hardware trim
+          if (hasVertexColor) {
+            cm.vertexColors = true;
+          }
+
+          // Harmonize warm brown oak trims into sleek brushed anodized silver-champagne hardware trim
           if (OAK_TRIM_NAMES.has(cm.name)) {
             cm.color = new THREE.Color('#cfdbe8');
-            cm.roughness = 0.30;
-            cm.metalness = 0.42;
+            cm.roughness = 0.34;
+            cm.metalness = 0.44;
+            cm.roughnessMap = brushedMaps.roughnessMap;
+            cm.normalMap = brushedMaps.normalMap;
+            cm.normalScale = new THREE.Vector2(0.14, 0.14);
           }
 
           if (
@@ -85,12 +99,22 @@ export function cloneSceneWithShadows(
             cm.roughness = Math.min(cm.roughness, 0.44);
           }
 
-          // Keep opaque dielectrics calm & un-washed while letting metallic collars catch crisp Lightformer glints
+          // Apply procedural micro-surface maps so ceramic & anodized metal catch tactile studio light
           if (cm.metalness >= 0.45) {
-            cm.roughness = Math.min(cm.roughness, 0.22);
+            cm.roughness = Math.min(cm.roughness, 0.28);
             cm.envMapIntensity = 1.28;
+            if (!cm.normalMap) {
+              cm.roughnessMap = brushedMaps.roughnessMap;
+              cm.normalMap = brushedMaps.normalMap;
+              cm.normalScale = new THREE.Vector2(0.12, 0.12);
+            }
           } else {
             cm.envMapIntensity = 0.46;
+            if (!cm.normalMap && CERAMIC_MAT_HINTS.some((hint) => cm.name.includes(hint))) {
+              cm.roughnessMap = ceramicMaps.roughnessMap;
+              cm.normalMap = ceramicMaps.normalMap;
+              cm.normalScale = new THREE.Vector2(0.08, 0.08);
+            }
           }
 
           return cm;

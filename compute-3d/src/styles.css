@@ -597,6 +597,12 @@ body,
   border-color: var(--c3d-border-strong);
 }
 
+@media (max-width: 960px) {
+  .c3d-bookmark-group {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
   .c3d-hud-topleft {
     top: 8px;

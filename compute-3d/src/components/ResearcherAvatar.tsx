@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Billboard, useGLTF } from '@react-three/drei';
+import { Billboard, RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { useOutlineTarget } from '../scene/OpticalMaterials';
 import { createEmoteBubbleTexture } from '../scene/signage';
 import type { HoverBadgeInfo, ResearcherAvatar3D } from '../types';
 import { GLB_PATHS, cloneSceneWithShadows } from './glbRegistry';
@@ -50,6 +51,8 @@ export function ResearcherAvatar({
   const emoteRef = useRef<THREE.Mesh>(null);
   const hopTimerRef = useRef(0);
   const wasSelectedRef = useRef(isSelected);
+
+  useOutlineTarget(`avatar:${avatar.id}`, hovered || isSelected, scene);
 
   const phaseOffset = useMemo(() => {
     let acc = 0;
@@ -246,12 +249,21 @@ export function ResearcherAvatar({
     >
       <primitive object={scene} scale={0.94} />
 
-      {/* Rolled blueprint job crate when waiting at Slurm Pavilion */}
+      {/* Miniature anodized compute job crate with carry handle & glowing badge when waiting at Slurm Pavilion */}
       {avatar.stance === 'queued' && (
-        <mesh position={[0, 0.34, -0.22]} rotation={[0, 0, Math.PI / 2]} castShadow>
-          <boxGeometry args={[0.20, 0.22, 0.24]} />
-          <meshStandardMaterial color="#fbbf24" roughness={0.5} />
-        </mesh>
+        <group position={[0, 0.34, -0.22]}>
+          <RoundedBox args={[0.22, 0.18, 0.20]} radius={0.028} smoothness={3} castShadow>
+            <meshPhysicalMaterial color="#f8fafc" roughness={0.34} clearcoat={0.5} />
+          </RoundedBox>
+          <mesh position={[0, 0.02, 0.102]}>
+            <boxGeometry args={[0.14, 0.04, 0.01]} />
+            <meshBasicMaterial color="#f59e0b" toneMapped={false} />
+          </mesh>
+          <mesh position={[0, 0.105, 0]}>
+            <torusGeometry args={[0.048, 0.01, 8, 16, Math.PI]} />
+            <meshStandardMaterial color="#94a3b8" roughness={0.28} metalness={0.78} />
+          </mesh>
+        </group>
       )}
 
       {/* Floor spotlight ring for viewer / focused user / sleeping hold */}
