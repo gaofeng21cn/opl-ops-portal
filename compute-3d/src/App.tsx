@@ -5,9 +5,9 @@ import * as THREE from 'three';
 import { soundFx } from './audio/soundFx';
 import {
   CommonsScene,
+  DEFAULT_CAMPUS_CAM_FOV,
   DEFAULT_CAMPUS_CAM_POS,
   DEFAULT_CAMPUS_CAM_TARGET,
-  DEFAULT_CAMPUS_CAM_ZOOM,
   type CameraPresetTarget,
 } from './components/CommonsScene';
 import { InspectorDrawer, type InspectorSelection } from './components/InspectorDrawer';
@@ -216,21 +216,21 @@ export function App() {
   return (
     <div className={`c3d-root theme-${themeMode}`}>
       <Canvas
-        orthographic
         frameloop={visible ? 'always' : 'demand'}
         shadows="percentage"
         dpr={[1, 2]}
         style={{ touchAction: 'none' }}
         gl={{
           antialias: true,
-          toneMapping: THREE.ACESFilmicToneMapping,
+          powerPreference: 'high-performance',
+          toneMapping: THREE.NeutralToneMapping,
           toneMappingExposure: theme.toneExposure,
         }}
         camera={{
           position: DEFAULT_CAMPUS_CAM_POS,
-          zoom: DEFAULT_CAMPUS_CAM_ZOOM,
-          near: -60,
-          far: 120,
+          fov: DEFAULT_CAMPUS_CAM_FOV,
+          near: 0.6,
+          far: 190,
         }}
         onPointerMissed={() => {
           setSelection(null);

@@ -29,9 +29,15 @@ function ConstellationFiberBeam({
     mid.y = Math.max(p0.y, p2.y) + arcHeight;
 
     const bezier = new THREE.QuadraticBezierCurve3(p0, mid, p2);
-    const geom = new THREE.TubeGeometry(bezier, 36, 0.032, 8, false);
+    const geom = new THREE.TubeGeometry(bezier, 38, 0.026, 8, false);
     return { curve: bezier, tubeGeom: geom };
   }, [start, end]);
+
+  const hdrArcColor = useMemo(
+    () => new THREE.Color(colorHex).lerp(new THREE.Color('#ffffff'), 0.25).multiplyScalar(1.45),
+    [colorHex],
+  );
+  const hdrPhotonColor = useMemo(() => new THREE.Color('#ffffff').multiplyScalar(1.8), []);
 
   useEffect(() => {
     return () => {
@@ -51,23 +57,29 @@ function ConstellationFiberBeam({
 
   return (
     <group>
-      <mesh geometry={tubeGeom}>
-        <meshStandardMaterial
-          color={colorHex}
-          emissive={colorHex}
-          emissiveIntensity={1.25}
+      <mesh geometry={tubeGeom} renderOrder={5}>
+        <meshBasicMaterial
+          color={hdrArcColor}
+          toneMapped={false}
           transparent
-          opacity={0.82}
-          roughness={0.22}
+          opacity={0.78}
+          depthWrite={false}
         />
       </mesh>
-      <mesh ref={photonRef}>
-        <sphereGeometry args={[0.08, 12, 10]} />
-        <meshBasicMaterial color="#ffffff" />
+      <mesh ref={photonRef} renderOrder={6}>
+        <sphereGeometry args={[0.072, 12, 10]} />
+        <meshBasicMaterial color={hdrPhotonColor} toneMapped={false} />
       </mesh>
-      <mesh position={[end[0], end[1] + 0.06, end[2]]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.17, 0.26, 20]} />
-        <meshBasicMaterial color={colorHex} transparent opacity={0.92} side={THREE.DoubleSide} />
+      <mesh position={[end[0], end[1] + 0.06, end[2]]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={5}>
+        <ringGeometry args={[0.17, 0.25, 22]} />
+        <meshBasicMaterial
+          color={hdrArcColor}
+          toneMapped={false}
+          transparent
+          opacity={0.9}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+        />
       </mesh>
     </group>
   );

@@ -15,6 +15,16 @@ export const GLB_PATHS = {
   dataShuttle: './models/data_shuttle.glb',
 } as const;
 
+const OAK_TRIM_NAMES = new Set([
+  'PodOak',
+  'ObsOak',
+  'BigMemOak',
+  'RackOak',
+  'SiloOak',
+  'VaultOak',
+  'PlanterOak',
+]);
+
 export function preloadAllCommonsGlbs(): void {
   Object.values(GLB_PATHS).forEach((p) => {
     useGLTF.preload(p);
@@ -34,6 +44,14 @@ export function cloneSceneWithShadows(
       if (mesh.material) {
         const cloneMat = (m: THREE.Material) => {
           const cm = m.clone() as THREE.MeshStandardMaterial;
+
+          // Harmonize warm brown oak trims into sleek anodized silver-champagne hardware trim
+          if (OAK_TRIM_NAMES.has(cm.name)) {
+            cm.color = new THREE.Color('#cfdbe8');
+            cm.roughness = 0.30;
+            cm.metalness = 0.42;
+          }
+
           if (
             opts?.shirtColor &&
             (cm.name === 'ResearcherShirt' || cm.name === 'ResearcherAccent' || cm.name === 'IdBadge')
@@ -41,22 +59,40 @@ export function cloneSceneWithShadows(
             cm.color = new THREE.Color(opts.shirtColor);
             if (cm.name === 'IdBadge') {
               cm.emissive = new THREE.Color(opts.shirtColor);
-              cm.emissiveIntensity = 0.55;
+              cm.emissiveIntensity = 0.85;
             }
           }
+
           if (opts?.shuttleColor && cm.name === 'ShuttleAccent') {
             cm.color = new THREE.Color(opts.shuttleColor);
             cm.emissive = new THREE.Color(opts.shuttleColor);
-            cm.emissiveIntensity = 1.05;
+            cm.emissiveIntensity = 1.35;
+            cm.toneMapped = false;
           }
+
+          // Hero LLM reactor core & tensor bus emit linear HDR light through the crystal dome
+          if (cm.name === 'ReactorCobalt') {
+            cm.emissiveIntensity = 1.85;
+            cm.toneMapped = false;
+          }
+
           if (typeof opts?.dimFactor === 'number' && opts.dimFactor < 1) {
             cm.transparent = true;
             cm.opacity = opts.dimFactor;
           }
-          if (!cm.transparent && cm.roughness > 0.62 && cm.name !== 'Foliage' && cm.name !== 'Canopy') {
-            cm.roughness = Math.min(cm.roughness, 0.48);
+
+          if (!cm.transparent && cm.roughness > 0.62 && !cm.name.startsWith('Leaf')) {
+            cm.roughness = Math.min(cm.roughness, 0.44);
           }
-          cm.envMapIntensity = 1.05;
+
+          // Keep opaque dielectrics calm & un-washed while letting metallic collars catch crisp Lightformer glints
+          if (cm.metalness >= 0.45) {
+            cm.roughness = Math.min(cm.roughness, 0.22);
+            cm.envMapIntensity = 1.28;
+          } else {
+            cm.envMapIntensity = 0.46;
+          }
+
           return cm;
         };
         if (Array.isArray(mesh.material)) {

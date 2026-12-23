@@ -3,6 +3,7 @@ import { RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { soundFx } from '../audio/soundFx';
+import { OpticalLiquidColumn, QuartzGlassCylinder } from '../scene/OpticalMaterials';
 import { createNodePlaqueTexture } from '../scene/signage';
 import type { CampusThemePalette } from '../scene/themePalette';
 import type { FilterMode, HoverBadgeInfo, StorageUnit3D } from '../types';
@@ -45,7 +46,10 @@ function LedgerOwlGuardian({
       const blink = (t * 0.7) % 4.5;
       eyesNode.scale.y = blink < 0.14 ? 0.1 : 1.0;
     }
-    const flare = flapTimerRef.current > 0 ? Math.abs(Math.sin(t * 14)) * 0.65 : Math.max(0, Math.sin(t * 0.9 - 1.2)) ** 4 * 0.35;
+    const flare =
+      flapTimerRef.current > 0
+        ? Math.abs(Math.sin(t * 14)) * 0.65
+        : Math.max(0, Math.sin(t * 0.9 - 1.2)) ** 4 * 0.35;
     if (wingL) wingL.rotation.z = -flare;
     if (wingR) wingR.rotation.z = flare;
   });
@@ -168,7 +172,7 @@ export function XunxunCorridorPatrol({
           }}
         >
           <sphereGeometry args={[0.04, 8, 8]} />
-          <meshBasicMaterial color="#e2e8f0" transparent opacity={0.65} depthWrite={false} />
+          <meshBasicMaterial color="#e0f2fe" transparent opacity={0.55} depthWrite={false} />
         </mesh>
       ))}
     </group>
@@ -226,7 +230,7 @@ function StorageUnitItem({
       bubbleRefs.current.forEach((m, i) => {
         if (!m) return;
         const p = (t * 0.42 + i * 0.33) % 1;
-        m.position.y = 0.28 + p * 0.95;
+        m.position.y = 0.28 + p * 0.92;
       });
     }
   });
@@ -239,8 +243,7 @@ function StorageUnitItem({
       : theme.holdColor;
 
   const maxFillH = 1.04;
-  const fillH = Math.max(0.1, (unit.usedPct / 100) * maxFillH);
-  const fillY = 0.24 + fillH / 2;
+  const fillH = Math.max(0.12, (unit.usedPct / 100) * maxFillH);
 
   const plaqueTex = useMemo(
     () =>
@@ -287,34 +290,26 @@ function StorageUnitItem({
     >
       <primitive object={scene} />
 
-      {/* Translucent Glass Drum & Full-Width Glowing Water-Tower Liquid Level */}
+      {/* Dual-Layer Translucent Storage Liquid + Fresnel Optical Quartz Drum */}
       {!isCold && (
         <>
-          <mesh position={[0, 0.78, 0]}>
-            <cylinderGeometry args={[0.50, 0.50, 1.08, 28]} />
-            <meshPhysicalMaterial
-              color="#e0f2fe"
-              transparent
-              opacity={isDimmed ? 0.05 : 0.11}
-              roughness={0.05}
-              clearcoat={1}
-              clearcoatRoughness={0.04}
-              envMapIntensity={1.45}
-              depthWrite={false}
-            />
-          </mesh>
-          <mesh position={[0, fillY, 0]}>
-            <cylinderGeometry args={[0.455, 0.455, fillH, 26]} />
-            <meshStandardMaterial
-              color={accentColor}
-              emissive={accentColor}
-              emissiveIntensity={isDimmed ? 0.12 : theme.mode === 'dark' ? 0.95 : 0.36}
-              transparent
-              opacity={isDimmed ? 0.3 : 0.88}
-              roughness={0.22}
-            />
-          </mesh>
-          {/* Floating Liquid Bubbles */}
+          <OpticalLiquidColumn
+            radius={0.448}
+            height={fillH}
+            bottomY={0.24}
+            color={accentColor}
+            isDark={theme.mode === 'dark'}
+            isDimmed={isDimmed}
+            segments={28}
+          />
+          <QuartzGlassCylinder
+            radius={0.50}
+            height={1.08}
+            position={[0, 0.78, 0]}
+            theme={theme}
+            isDimmed={isDimmed}
+            segments={30}
+          />
           {[0, 1, 2].map((bi) => (
             <mesh
               key={bi}
@@ -322,36 +317,46 @@ function StorageUnitItem({
                 bubbleRefs.current[bi] = el;
               }}
               position={[Math.cos(bi * 2.1) * 0.22, 0.4, Math.sin(bi * 2.1) * 0.22]}
+              renderOrder={3}
             >
-              <sphereGeometry args={[0.045, 8, 8]} />
-              <meshBasicMaterial color="#ffffff" transparent opacity={isDimmed ? 0.1 : 0.65} />
+              <sphereGeometry args={[0.042, 10, 10]} />
+              <meshBasicMaterial
+                color="#ffffff"
+                toneMapped={false}
+                transparent
+                opacity={isDimmed ? 0.1 : 0.72}
+                depthWrite={false}
+              />
             </mesh>
           ))}
           <mesh ref={ioRingRef} position={[0, 0.13, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[0.74, 0.81, 32]} />
             <meshBasicMaterial
               color={accentColor}
+              toneMapped={false}
               transparent
-              opacity={isDimmed ? 0.12 : 0.65}
+              opacity={isDimmed ? 0.12 : 0.68}
               side={THREE.DoubleSide}
+              depthWrite={false}
             />
           </mesh>
         </>
       )}
 
+      {(isSelected || hovered) && (
+        <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.76, 0.86, 32]} />
+          <meshBasicMaterial color="#facc15" toneMapped={false} side={THREE.DoubleSide} />
+        </mesh>
+      )}
+
       {unit.hasOwlPerch && <LedgerOwlGuardian paused={paused} reducedMotion={reducedMotion} onHover={onHover} />}
 
-      {/* Physical Museum Plaque Anchored Cleanly on Raised Deck Apron */}
-      <group position={[0, 0.18, 0.96]} rotation={[-0.75, 0, 0]}>
-        <mesh castShadow>
-          <boxGeometry args={[1.86, 0.43, 0.045]} />
-          <meshStandardMaterial color={isSelected || hovered ? '#facc15' : theme.plaqueBorder} roughness={0.45} />
-        </mesh>
-        <mesh position={[0, 0, 0.026]}>
-          <planeGeometry args={[1.78, 0.39]} />
-          <meshBasicMaterial map={plaqueTex} transparent opacity={isDimmed ? 0.4 : 1} />
-        </mesh>
-      </group>
+      {/* Slim Floating Frosted-Acrylic Apron Plaque */}
+      <mesh position={[0, 0.145, 0.98]} rotation={[-0.68, 0, 0]} renderOrder={6}>
+        <planeGeometry args={[1.88, 0.36]} />
+        <meshBasicMaterial map={plaqueTex} transparent opacity={isDimmed ? 0.36 : 0.98} depthWrite={false} />
+      </mesh>
     </group>
   );
 }
@@ -379,13 +384,20 @@ export function StorageVaultWall({
 }) {
   return (
     <group name="campus-data-harbor">
-      {/* Raised Rear Data Harbor Terrace */}
-      <RoundedBox args={[17.8, 0.24, 2.35]} radius={0.08} smoothness={3} position={[-0.35, 0.12, -4.55]} receiveShadow>
-        <meshStandardMaterial color={theme.deckTop} roughness={0.58} />
+      {/* Frosted Satin Crystal Data Harbor Terrace */}
+      <RoundedBox args={[17.8, 0.22, 2.35]} radius={0.075} smoothness={4} position={[-0.35, 0.11, -4.55]} receiveShadow>
+        <meshPhysicalMaterial
+          color={theme.deckTop}
+          roughness={0.18}
+          metalness={0.04}
+          clearcoat={0.85}
+          clearcoatRoughness={0.08}
+          envMapIntensity={0.85}
+        />
       </RoundedBox>
-      <mesh position={[-0.35, 0.24, -3.38]}>
-        <boxGeometry args={[17.6, 0.04, 0.05]} />
-        <meshStandardMaterial color={theme.brassAccent} roughness={0.28} metalness={0.82} />
+      <mesh position={[-0.35, 0.22, -3.38]}>
+        <boxGeometry args={[17.6, 0.024, 0.036]} />
+        <meshStandardMaterial color={theme.brassAccent} roughness={0.20} metalness={0.88} />
       </mesh>
 
       {units.map((u) => {

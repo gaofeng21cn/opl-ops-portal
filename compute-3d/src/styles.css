@@ -26,27 +26,27 @@ body,
   width: 100%;
   height: 100%;
   user-select: none;
-  background: #e8f1f8;
+  background: radial-gradient(circle at 50% 38%, #f8fbff 0%, #e4effb 100%);
 }
 
 .c3d-root.theme-light {
   color-scheme: light;
-  --c3d-surface: rgba(255, 255, 255, 0.86);
-  --c3d-inset: rgba(241, 246, 251, 0.92);
-  --c3d-ink: #1e293b;
-  --c3d-ink-sec: #475569;
+  --c3d-surface: rgba(255, 255, 255, 0.84);
+  --c3d-inset: rgba(241, 247, 254, 0.92);
+  --c3d-ink: #0f172a;
+  --c3d-ink-sec: #334155;
   --c3d-ink-muted: #64748b;
-  --c3d-border: rgba(30, 41, 59, 0.11);
-  --c3d-border-strong: rgba(30, 41, 59, 0.18);
+  --c3d-border: rgba(30, 58, 95, 0.11);
+  --c3d-border-strong: rgba(30, 58, 95, 0.19);
   --c3d-accent: #0284c7;
   --c3d-accent-soft: rgba(2, 132, 199, 0.12);
-  --c3d-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.05);
+  --c3d-shadow: 0 8px 26px -6px rgba(15, 35, 66, 0.11), 0 1px 2px rgba(15, 35, 66, 0.05);
 }
 
 .c3d-root.theme-dark {
   color-scheme: dark;
-  background: #0e1628;
-  --c3d-surface: rgba(20, 30, 48, 0.84);
+  background: radial-gradient(circle at 50% 38%, #112240 0%, #070d1a 100%);
+  --c3d-surface: rgba(16, 26, 46, 0.82);
   --c3d-inset: rgba(30, 44, 68, 0.9);
   --c3d-ink: #f1f5f9;
   --c3d-ink-sec: #cbd5e1;

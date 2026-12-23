@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RoundedBox, useGLTF } from '@react-three/drei';
+import { MeshTransmissionMaterial, RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { soundFx } from '../audio/soundFx';
 import { normalizeUserKey } from '../data/adapter';
+import { OpticalLiquidColumn, QuartzGlassCylinder } from '../scene/OpticalMaterials';
 import { createNodePlaqueTexture, createTerritoryFlagTexture } from '../scene/signage';
 import { getLoadHeatColor, type CampusThemePalette } from '../scene/themePalette';
 import type { AccelPlatform3D, ColorMode, FilterMode, HoverBadgeInfo, PodSlot3D, TerritoryPatch3D } from '../types';
@@ -49,7 +50,6 @@ function GpuPodUnit({
   const steamRefs = useRef<Array<THREE.Mesh | null>>([]);
   const podGroupRef = useRef<THREE.Group>(null);
 
-  // Axis 0: Faction-color territory ownership (default) OR Load/Temp heatmap
   const liquidColor = useMemo(() => {
     if (pod.state === 'free') return theme.freeColor;
     if (pod.state === 'offline') return '#64748b';
@@ -87,7 +87,6 @@ function GpuPodUnit({
       beaconRef.current.position.y = 0.54 + Math.sin(t * 2.4) * 0.045;
     }
 
-    // Rising energy/heat motes for busy GPUs (highly visible from isometric panorama!)
     if (isHot && !isDimmed && !paused && !reducedMotion) {
       steamRefs.current.forEach((m, si) => {
         if (!m) return;
@@ -98,7 +97,7 @@ function GpuPodUnit({
           0.95 + p * 0.55,
           -0.04 + Math.cos(p * 5 + si) * 0.06,
         );
-        m.scale.setScalar((1 - p) * 0.07 + 0.02);
+        m.scale.setScalar((1 - p) * 0.065 + 0.02);
         (m.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.72;
       });
     } else {
@@ -114,8 +113,7 @@ function GpuPodUnit({
   });
 
   const maxLiquidH = 0.61;
-  const liquidH = pod.state === 'free' ? 0.065 : Math.max(0.09, Math.min(maxLiquidH, pod.vramRatio * maxLiquidH));
-  const liquidCenterY = 0.175 + liquidH / 2;
+  const liquidH = pod.state === 'free' ? 0.075 : Math.max(0.10, Math.min(maxLiquidH, pod.vramRatio * maxLiquidH));
 
   const spotlightFree = filterMode === 'free' && pod.state === 'free';
   const spotlightHold = filterMode === 'hold' && pod.state === 'hold';
@@ -150,55 +148,51 @@ function GpuPodUnit({
     >
       <primitive object={scene} />
 
-      {/* Translucent Quartz VRAM Glass Sleeve */}
-      <mesh position={[0, 0.48, -0.04]}>
-        <cylinderGeometry args={[0.174, 0.174, 0.64, 22]} />
-        <meshPhysicalMaterial
-          color="#e0f2fe"
+      {/* Dual-Layer Translucent VRAM Liquid + HDR Glowing Inner Filament + Meniscus Ring */}
+      <OpticalLiquidColumn
+        radius={0.146}
+        height={liquidH}
+        bottomY={0.175}
+        offsetZ={-0.04}
+        color={liquidColor}
+        isDark={theme.mode === 'dark'}
+        isDimmed={isDimmed}
+        isFree={pod.state === 'free'}
+        segments={22}
+      />
+
+      {/* Hold Amber Frost Crystal Crown */}
+      {pod.state === 'hold' && !isDimmed && (
+        <mesh position={[0, 0.175 + liquidH + 0.014, -0.04]} renderOrder={3}>
+          <cylinderGeometry args={[0.150, 0.150, 0.022, 18]} />
+          <meshBasicMaterial color="#fde68a" toneMapped={false} transparent opacity={0.78} depthWrite={false} />
+        </mesh>
+      )}
+
+      {/* Fresnel + Specular Studio Ribbon Optical Quartz Sleeve */}
+      <QuartzGlassCylinder
+        radius={0.176}
+        height={0.64}
+        position={[0, 0.48, -0.04]}
+        theme={theme}
+        isDimmed={isDimmed}
+        segments={24}
+      />
+
+      {/* Ground Status Halo Ring */}
+      <mesh ref={ringRef} position={[0, 0.016, -0.02]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.235, isSelected || hovered ? 0.315 : 0.275, 24]} />
+        <meshBasicMaterial
+          color={isSelected ? '#facc15' : liquidColor}
+          toneMapped={!isSelected && !hovered}
           transparent
-          opacity={isDimmed ? 0.05 : 0.11}
-          roughness={0.05}
-          clearcoat={1}
-          clearcoatRoughness={0.04}
-          envMapIntensity={1.45}
+          opacity={isDimmed ? 0.10 : isSelected || hovered ? 0.95 : 0.62}
+          side={THREE.DoubleSide}
           depthWrite={false}
         />
       </mesh>
 
-      {/* Live Glowing VRAM Liquid Column (Height = VRAM Occupancy, Color = Owner or Heatmap) */}
-      <mesh position={[0, liquidCenterY, -0.04]}>
-        <cylinderGeometry args={[0.148, 0.148, liquidH, 22]} />
-        <meshStandardMaterial
-          color={liquidColor}
-          emissive={liquidColor}
-          emissiveIntensity={isDimmed ? 0.12 : theme.mode === 'dark' ? 1.15 : 0.55}
-          roughness={0.2}
-          metalness={0.08}
-          transparent={isDimmed}
-          opacity={isDimmed ? 0.32 : 0.96}
-        />
-      </mesh>
-
-      {/* Subtle Hold Frost Cap to contrast idle VRAM against active load */}
-      {pod.state === 'hold' && !isDimmed && (
-        <mesh position={[0, 0.175 + liquidH + 0.012, -0.04]}>
-          <cylinderGeometry args={[0.152, 0.152, 0.025, 18]} />
-          <meshStandardMaterial color="#fef3c7" emissive="#fbbf24" emissiveIntensity={0.45} roughness={0.35} />
-        </mesh>
-      )}
-
-      {/* Ground Status Halo Ring */}
-      <mesh ref={ringRef} position={[0, 0.016, -0.02]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.23, isSelected || hovered ? 0.31 : 0.275, 24]} />
-        <meshBasicMaterial
-          color={isSelected ? '#facc15' : liquidColor}
-          transparent
-          opacity={isDimmed ? 0.12 : isSelected || hovered ? 0.96 : 0.72}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
-
-      {/* Rising Heat/Compute Motes on High-Load Pods */}
+      {/* Rising Photon/Compute Motes on High-Load Pods */}
       {[0, 1, 2].map((si) => (
         <mesh
           key={si}
@@ -210,8 +204,9 @@ function GpuPodUnit({
           <sphereGeometry args={[1, 8, 8]} />
           <meshBasicMaterial
             color={colorMode === 'load' ? liquidColor : '#ffffff'}
+            toneMapped={false}
             transparent
-            opacity={0.65}
+            opacity={0.7}
             depthWrite={false}
           />
         </mesh>
@@ -219,12 +214,13 @@ function GpuPodUnit({
 
       {/* Free Mint Docking Beacon */}
       {pod.state === 'free' && !isDimmed && (
-        <mesh ref={beaconRef} position={[0, 0.54, -0.04]}>
-          <cylinderGeometry args={[0.045, 0.14, spotlightFree ? 1.0 : 0.42, 16, 1, true]} />
+        <mesh ref={beaconRef} position={[0, 0.54, -0.04]} renderOrder={4}>
+          <cylinderGeometry args={[0.04, 0.135, spotlightFree ? 1.0 : 0.40, 16, 1, true]} />
           <meshBasicMaterial
             color={theme.freeGlow}
+            toneMapped={false}
             transparent
-            opacity={spotlightFree ? 0.36 : 0.14}
+            opacity={spotlightFree ? 0.38 : 0.14}
             side={THREE.DoubleSide}
             depthWrite={false}
           />
@@ -233,9 +229,16 @@ function GpuPodUnit({
 
       {/* Hold Amber Caution Beam */}
       {spotlightHold && !isDimmed && (
-        <mesh position={[0, 0.72, -0.04]}>
-          <cylinderGeometry args={[0.06, 0.15, 1.15, 16, 1, true]} />
-          <meshBasicMaterial color={theme.holdGlow} transparent opacity={0.3} side={THREE.DoubleSide} depthWrite={false} />
+        <mesh position={[0, 0.72, -0.04]} renderOrder={4}>
+          <cylinderGeometry args={[0.055, 0.145, 1.12, 16, 1, true]} />
+          <meshBasicMaterial
+            color={theme.holdGlow}
+            toneMapped={false}
+            transparent
+            opacity={0.32}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
         </mesh>
       )}
     </group>
@@ -244,49 +247,94 @@ function GpuPodUnit({
 
 function TerritoryPad({
   patch,
+  isDark,
   isDimmed,
   isFocused,
   onSelectUser,
 }: {
   patch: TerritoryPatch3D;
+  isDark: boolean;
   isDimmed: boolean;
   isFocused: boolean;
   onSelectUser: (userKey: string) => void;
 }) {
-  const flagTex = useMemo(
-    () => createTerritoryFlagTexture(patch.displayName, patch.cardCount, patch.colorHex, patch.hasHold),
-    [patch.displayName, patch.cardCount, patch.colorHex, patch.hasHold],
+  const badgeMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const badgeTex = useMemo(
+    () => createTerritoryFlagTexture(patch.displayName, patch.cardCount, patch.colorHex, patch.hasHold, isDark),
+    [patch.displayName, patch.cardCount, patch.colorHex, patch.hasHold, isDark],
   );
 
   useEffect(() => {
     return () => {
-      flagTex.dispose();
+      badgeTex.dispose();
     };
-  }, [flagTex]);
+  }, [badgeTex]);
+
+  const hdrBorderColor = useMemo(() => {
+    const c = new THREE.Color(patch.colorHex);
+    return c.multiplyScalar(isFocused ? 1.65 : isDark ? 1.25 : 1.08);
+  }, [patch.colorHex, isFocused, isDark]);
+
+  // Semantic Camera-Distance LOD: keep territory badges crisp up close, subtly calmer when zoomed far out
+  useFrame(({ camera }) => {
+    if (!badgeMatRef.current) return;
+    const d = camera.position.length();
+    const lodFade = THREE.MathUtils.clamp(1.22 - (d - 34) * 0.014, 0.58, 1.0);
+    const targetOp = isDimmed ? 0.18 : isFocused ? 1.0 : 0.92 * lodFade;
+    badgeMatRef.current.opacity = THREE.MathUtils.lerp(badgeMatRef.current.opacity, targetOp, 0.18);
+  });
+
+  const [sx, sz] = patch.localSize;
+  const [cx, cz] = patch.localCenter;
+  const railT = 0.022;
 
   return (
     <group>
-      {/* Seamless Faction-Colored Ground Carpet Linking Contiguous Cards Owned by Same Researcher */}
+      {/* Translucent Glass Light-Well Territory Pad (lets crystal white deck shine through!) */}
       <RoundedBox
-        args={[patch.localSize[0], 0.022, patch.localSize[1]]}
+        args={[sx, 0.012, sz]}
         radius={0.04}
         smoothness={2}
-        position={[patch.localCenter[0], 0.148, patch.localCenter[1]]}
-        receiveShadow
+        position={[cx, 0.144, cz]}
       >
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           color={patch.colorHex}
-          emissive={patch.colorHex}
-          emissiveIntensity={isFocused ? 0.45 : 0.16}
           transparent
-          opacity={isDimmed ? 0.08 : isFocused ? 0.56 : 0.34}
-          roughness={0.55}
+          opacity={isDimmed ? 0.05 : isFocused ? 0.30 : isDark ? 0.20 : 0.16}
+          roughness={0.18}
+          clearcoat={0.8}
+          depthWrite={false}
         />
       </RoundedBox>
 
-      {/* Miniature Physical Faction Pennant Flag on Corner Pole (zero DOM) */}
-      <group
-        position={patch.flagLocalPos}
+      {/* Crisp 4-Edge Luminous Fiber Light-Well Perimeter Frame */}
+      {[
+        [cx, 0.151, cz - sz * 0.5 + railT * 0.5, sx, 0.008, railT],
+        [cx, 0.151, cz + sz * 0.5 - railT * 0.5, sx, 0.008, railT],
+        [cx - sx * 0.5 + railT * 0.5, 0.151, cz, railT, 0.008, sz],
+        [cx + sx * 0.5 - railT * 0.5, 0.151, cz, railT, 0.008, sz],
+      ].map(([px, py, pz, bw, bh, bd], idx) => (
+        <mesh key={idx} position={[px!, py!, pz!]} renderOrder={2}>
+          <boxGeometry args={[bw!, bh!, bd!]} />
+          <meshBasicMaterial
+            color={hdrBorderColor}
+            toneMapped={!isFocused}
+            transparent
+            opacity={isDimmed ? 0.14 : isFocused ? 0.96 : 0.72}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
+
+      {/* Low-Profile Flush Acrylic Holo-Badge (offset from center node plaque, tilted -0.68 rad toward camera!) */}
+      <mesh
+        position={[
+          cz > 0.1 && Math.abs(cx) < 1.12 ? (cx < 0 ? -1.24 : 1.24) : cx,
+          0.195,
+          cz + sz * 0.5 + 0.08,
+        ]}
+        rotation={[-0.68, 0, 0]}
+        renderOrder={6}
         onClick={(e) => {
           e.stopPropagation();
           onSelectUser(patch.userKey);
@@ -299,20 +347,15 @@ function TerritoryPad({
           document.body.style.cursor = 'auto';
         }}
       >
-        <mesh position={[0, 0.56, 0]}>
-          <cylinderGeometry args={[0.014, 0.018, 1.12, 8]} />
-          <meshStandardMaterial color="#e2e8f0" roughness={0.3} metalness={0.6} />
-        </mesh>
-        <mesh position={[0.42, 0.96, 0]} rotation={[0, -0.35, 0]}>
-          <planeGeometry args={[0.88, 0.29]} />
-          <meshBasicMaterial
-            map={flagTex}
-            transparent
-            opacity={isDimmed ? 0.25 : 0.98}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      </group>
+        <planeGeometry args={[0.98, 0.24]} />
+        <meshBasicMaterial
+          ref={badgeMatRef}
+          map={badgeTex}
+          transparent
+          opacity={0.92}
+          depthWrite={false}
+        />
+      </mesh>
     </group>
   );
 }
@@ -348,6 +391,7 @@ export function AccelPlatformDeck({
 }) {
   const [w, d] = platform.deckSize;
   const isNodeSelected = selectedNodeId === platform.nodeId;
+  const isDark = theme.mode === 'dark';
 
   const userOccupiesPlatform = useMemo(() => {
     if (!focusedUserKey) return true;
@@ -368,6 +412,11 @@ export function AccelPlatformDeck({
       : platform.holdCards > 0
         ? theme.holdColor
         : theme.serviceColor;
+
+  const railHdrColor = useMemo(
+    () => new THREE.Color(railColor).multiplyScalar(isNodeSelected ? 1.75 : isDark ? 1.35 : 1.15),
+    [railColor, isNodeSelected, isDark],
+  );
 
   const tagText = !platform.ok
     ? '离线'
@@ -390,12 +439,12 @@ export function AccelPlatformDeck({
 
   return (
     <group position={platform.position}>
-      {/* Ceramic Campus Platform Deck */}
+      {/* Frosted Satin Crystal-Ceramic Platform Deck */}
       <RoundedBox
-        args={[w, 0.14, d]}
-        radius={0.07}
-        smoothness={3}
-        position={[0, 0.07, 0]}
+        args={[w, 0.135, d]}
+        radius={0.065}
+        smoothness={4}
+        position={[0, 0.068, 0]}
         receiveShadow
         castShadow
         onClick={(e) => {
@@ -403,34 +452,42 @@ export function AccelPlatformDeck({
           onSelectPlatform(platform);
         }}
       >
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           color={theme.deckTop}
-          roughness={0.55}
-          metalness={0.06}
+          roughness={0.18}
+          metalness={0.04}
+          clearcoat={0.85}
+          clearcoatRoughness={0.08}
+          envMapIntensity={0.85}
           transparent={platformDimmed}
-          opacity={platformDimmed ? 0.44 : 1}
+          opacity={platformDimmed ? 0.42 : 1}
         />
       </RoundedBox>
 
-      {/* Subtle Front Status Rail Strip */}
-      <mesh position={[0, 0.085, d / 2 + 0.008]}>
-        <boxGeometry args={[w - 0.24, 0.045, 0.025]} />
-        <meshStandardMaterial
-          color={railColor}
-          emissive={railColor}
-          emissiveIntensity={platformDimmed ? 0.12 : isNodeSelected ? 1.4 : 0.72}
+      {/* Luminous Front Optical Status Strip */}
+      <mesh position={[0, 0.082, d / 2 + 0.006]}>
+        <boxGeometry args={[w - 0.26, 0.028, 0.018]} />
+        <meshBasicMaterial
+          color={railHdrColor}
+          toneMapped={false}
+          transparent
+          opacity={platformDimmed ? 0.22 : 0.94}
         />
       </mesh>
 
-      {/* Seamless Faction Territory Carpets + Corner Pennant Flags */}
+      {/* Flush Glass Light-Well Territory Pads + Low-Profile Holo-Badges */}
       {colorMode === 'owner' &&
         platform.territories.map((patch) => {
           const tFocused = focusedUserKey === patch.userKey;
-          const tDimmed = (focusedUserKey !== null && !tFocused) || (filterMode === 'hold' && !patch.hasHold) || filterMode === 'free';
+          const tDimmed =
+            (focusedUserKey !== null && !tFocused) ||
+            (filterMode === 'hold' && !patch.hasHold) ||
+            filterMode === 'free';
           return (
             <TerritoryPad
               key={patch.id}
               patch={patch}
+              isDark={isDark}
               isDimmed={tDimmed}
               isFocused={tFocused}
               onSelectUser={onSelectUser}
@@ -438,7 +495,7 @@ export function AccelPlatformDeck({
           );
         })}
 
-      {/* Discrete GPU / PPU Docking Pods */}
+      {/* Discrete GPU / PPU Optical Quartz Docking Pods */}
       {platform.pods.map((pod) => {
         const podMatchesUser = !focusedUserKey || normalizeUserKey(pod.ownerId) === focusedUserKey;
         const podMatchesFilter =
@@ -462,10 +519,11 @@ export function AccelPlatformDeck({
         );
       })}
 
-      {/* Physical Museum-Style Tilted Node Plaque (Zero DOM!) */}
-      <group
-        position={[0, 0.25, d / 2 + 0.28]}
-        rotation={[-0.72, 0, 0]}
+      {/* Slim Floating Frosted-Acrylic Apron Plaque (Crisp -0.68 rad camera-facing tilt, zero solid brick!) */}
+      <mesh
+        position={[0, 0.165, d / 2 + 0.42]}
+        rotation={[-0.68, 0, 0]}
+        renderOrder={6}
         onClick={(e) => {
           e.stopPropagation();
           onSelectPlatform(platform);
@@ -478,15 +536,14 @@ export function AccelPlatformDeck({
           document.body.style.cursor = 'auto';
         }}
       >
-        <mesh castShadow>
-          <boxGeometry args={[2.16, 0.49, 0.05]} />
-          <meshStandardMaterial color={isNodeSelected ? '#facc15' : theme.plaqueBorder} roughness={0.45} />
-        </mesh>
-        <mesh position={[0, 0, 0.029]}>
-          <planeGeometry args={[2.08, 0.45]} />
-          <meshBasicMaterial map={plaqueTex} transparent opacity={platformDimmed ? 0.45 : 1} />
-        </mesh>
-      </group>
+        <planeGeometry args={[2.14, 0.41]} />
+        <meshBasicMaterial
+          map={plaqueTex}
+          transparent
+          opacity={platformDimmed ? 0.36 : 0.98}
+          depthWrite={false}
+        />
+      </mesh>
     </group>
   );
 }
@@ -514,6 +571,7 @@ export function LlmReactorDomeUnit({
 }) {
   const gltf = useGLTF(GLB_PATHS.llmReactorDome);
   const dim = isDimmed || filterMode !== 'all';
+  const isDark = theme.mode === 'dark';
 
   const { scene, coreNode, outerRing, innerRing } = useMemo(() => {
     const cloned = cloneSceneWithShadows(gltf.scene, { dimFactor: dim ? 0.36 : 1 });
@@ -548,6 +606,11 @@ export function LlmReactorDomeUnit({
     };
   }, [plaqueTex]);
 
+  const tokenHdrColor = useMemo(
+    () => new THREE.Color(theme.serviceGlow).multiplyScalar(isDark ? 1.65 : 1.32),
+    [theme.serviceGlow, isDark],
+  );
+
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime();
@@ -571,16 +634,15 @@ export function LlmReactorDomeUnit({
         const phase = (t * 0.52 + idx * 0.5) % 1.0;
         const s = 0.6 + phase * 1.25;
         mesh.scale.set(s, s, 1);
-        (mesh.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * (dim ? 0.1 : 0.44);
+        (mesh.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * (dim ? 0.08 : 0.42);
       });
-      // Rising token sparks drifting out of the observatory dome
       tokenRefs.current.forEach((m, idx) => {
         if (!m) return;
         const p = (t * 0.48 + idx * 0.25) % 1;
         const ang = idx * 1.57 + t * 0.8;
         m.position.set(Math.cos(ang) * (0.25 + p * 0.3), 1.35 + p * 1.05, Math.sin(ang) * (0.25 + p * 0.3));
-        m.scale.setScalar((1 - p) * 0.065 + 0.02);
-        (m.material as THREE.MeshBasicMaterial).opacity = (1 - p) * (dim ? 0.12 : 0.85);
+        m.scale.setScalar((1 - p) * 0.062 + 0.02);
+        (m.material as THREE.MeshBasicMaterial).opacity = (1 - p) * (dim ? 0.12 : 0.88);
       });
     }
   });
@@ -608,35 +670,65 @@ export function LlmReactorDomeUnit({
     >
       <primitive object={scene} />
 
-      {/* Translucent Observatory Glass Dome */}
+      {/* Hero Physical Refractive Crystal Observatory Dome (<MeshTransmissionMaterial>) */}
       <mesh position={[0, 0.27, 0]}>
-        <sphereGeometry args={[1.04, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
-        <meshPhysicalMaterial
-          color={theme.mode === 'dark' ? '#38bdf8' : '#e0f2fe'}
-          emissive={theme.serviceColor}
-          emissiveIntensity={dim ? 0.02 : theme.mode === 'dark' ? 0.18 : 0.04}
-          transparent
-          opacity={dim ? 0.06 : 0.12}
-          roughness={0.05}
+        <sphereGeometry args={[1.045, 40, 26, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
+        <MeshTransmissionMaterial
+          samples={6}
+          resolution={512}
+          transmission={1}
+          thickness={0.54}
+          roughness={0.07}
+          ior={1.48}
+          chromaticAberration={0.028}
+          anisotropicBlur={0.08}
           clearcoat={1}
-          clearcoatRoughness={0.04}
-          envMapIntensity={1.45}
+          clearcoatRoughness={0.07}
+          attenuationColor={theme.domeAttenuation}
+          attenuationDistance={1.9}
+          color="#ffffff"
+          envMapIntensity={dim ? 0.5 : 1.95}
+        />
+      </mesh>
+
+      {/* Ultra-Slender Meridian Crystal Ribs Framing the Observatory Hemisphere */}
+      {[0, Math.PI / 3, (Math.PI * 2) / 3].map((rotY, idx) => (
+        <mesh key={idx} position={[0, 0.27, 0]} rotation={[0, rotY, 0]} renderOrder={4}>
+          <torusGeometry args={[1.052, 0.0085, 8, 44, Math.PI]} />
+          <meshBasicMaterial
+            color={theme.glassRimColor}
+            transparent
+            opacity={dim ? 0.12 : isDark ? 0.42 : 0.55}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
+
+      {/* Expanding API Inference Pulse Rings */}
+      <mesh ref={wave1Ref} position={[0, 0.036, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.94, 1.02, 36]} />
+        <meshBasicMaterial
+          color={tokenHdrColor}
+          toneMapped={false}
+          transparent
+          opacity={0.4}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+        />
+      </mesh>
+      <mesh ref={wave2Ref} position={[0, 0.036, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.94, 1.02, 36]} />
+        <meshBasicMaterial
+          color={tokenHdrColor}
+          toneMapped={false}
+          transparent
+          opacity={0.4}
           side={THREE.DoubleSide}
           depthWrite={false}
         />
       </mesh>
 
-      {/* Expanding API Inference Pulse Rings */}
-      <mesh ref={wave1Ref} position={[0, 0.042, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.92, 1.02, 36]} />
-        <meshBasicMaterial color={theme.serviceGlow} transparent opacity={0.4} side={THREE.DoubleSide} />
-      </mesh>
-      <mesh ref={wave2Ref} position={[0, 0.042, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.92, 1.02, 36]} />
-        <meshBasicMaterial color={theme.serviceGlow} transparent opacity={0.4} side={THREE.DoubleSide} />
-      </mesh>
-
-      {/* Floating Token Particles */}
+      {/* Floating HDR Token Particles */}
       {[0, 1, 2, 3].map((idx) => (
         <mesh
           key={idx}
@@ -645,21 +737,23 @@ export function LlmReactorDomeUnit({
           }}
         >
           <octahedronGeometry args={[1, 0]} />
-          <meshBasicMaterial color={theme.serviceGlow} transparent opacity={0.7} depthWrite={false} />
+          <meshBasicMaterial color={tokenHdrColor} toneMapped={false} transparent opacity={0.8} depthWrite={false} />
         </mesh>
       ))}
 
-      {/* Physical Tilted Plaque */}
-      <group position={[0, 0.28, 1.56]} rotation={[-0.72, 0, 0]}>
-        <mesh castShadow>
-          <boxGeometry args={[2.32, 0.52, 0.05]} />
-          <meshStandardMaterial color={isSelected ? '#facc15' : theme.plaqueBorder} roughness={0.45} />
+      {/* Selected Base Ring */}
+      {isSelected && (
+        <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.38, 1.48, 36]} />
+          <meshBasicMaterial color="#facc15" toneMapped={false} side={THREE.DoubleSide} />
         </mesh>
-        <mesh position={[0, 0, 0.029]}>
-          <planeGeometry args={[2.24, 0.48]} />
-          <meshBasicMaterial map={plaqueTex} transparent opacity={dim ? 0.45 : 1} />
-        </mesh>
-      </group>
+      )}
+
+      {/* Slim Floating Frosted-Acrylic Apron Plaque */}
+      <mesh position={[0, 0.17, 1.62]} rotation={[-0.68, 0, 0]} renderOrder={6}>
+        <planeGeometry args={[2.22, 0.43]} />
+        <meshBasicMaterial map={plaqueTex} transparent opacity={dim ? 0.36 : 0.98} depthWrite={false} />
+      </mesh>
     </group>
   );
 }
