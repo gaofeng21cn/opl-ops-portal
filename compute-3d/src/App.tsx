@@ -11,8 +11,13 @@ import {
   type CameraPresetTarget,
 } from './components/CommonsScene';
 import { InspectorDrawer, type InspectorSelection } from './components/InspectorDrawer';
-import { buildCommonsSceneGraph, fmtStorageGib, normalizeUserKey } from './data/adapter';
-import { DEMO_COMPUTE_ENVELOPE, DEMO_PORTAL_CFG } from './data/demoSnapshot';
+import { buildCommonsSceneGraph, fmtStorageGib } from './data/adapter';
+import {
+  postComputeHostAction,
+  readInitialComputeBootState,
+  subscribeComputeHostSync,
+} from '@sdk/bridge';
+import { DEMO_COMPUTE_ENVELOPE, DEMO_PORTAL_CFG } from '@sdk/demoSnapshot';
 import { getCampusTheme } from './scene/themePalette';
 import type {
   AccelPlatform3D,
@@ -27,99 +32,25 @@ import type {
   ThemeMode,
 } from './types';
 
-interface ParentSyncPayload {
-  source?: string;
-  type?: string;
-  payload?: ComputeLiveEnvelope | null;
-  cfg?: ComputePortalCfg;
-  viewer?: { username?: string; isAdmin?: boolean } | null;
-  theme?: ThemeMode;
-  filterMode?: FilterMode;
-  locatableNodeIds?: string[];
-}
-
-declare global {
-  interface Window {
-    __OPL_COMPUTE_3D_BOOT__?: ParentSyncPayload;
-  }
-}
-
-function readInitialBootState(): {
-  envelope: ComputeLiveEnvelope;
-  cfg: ComputePortalCfg;
-  viewerUsername: string;
-  theme: ThemeMode;
-  filterMode: FilterMode;
-  locatableIds: Set<string>;
-  isDemo: boolean;
-  initialFocusUser: string | null;
-} {
-  const qs = new URLSearchParams(window.location.search);
-  const qsTheme = qs.get('theme');
-  const qsFilter = qs.get('filter');
-  const qsMe = qs.get('me') || '';
-  const qsFocus = qs.get('focusUser');
-  const forceDemo = qs.get('demo') === '1';
-
-  let parentBoot: ParentSyncPayload | undefined;
-  if (!forceDemo) {
-    try {
-      if (window.parent && window.parent !== window && window.parent.__OPL_COMPUTE_3D_BOOT__) {
-        parentBoot = window.parent.__OPL_COMPUTE_3D_BOOT__;
-      }
-    } catch {
-      // Cross-origin fallback falls back to postMessage
-    }
-  }
-
-  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const resolvedTheme: ThemeMode =
-    qsTheme === 'dark' || qsTheme === 'light'
-      ? qsTheme
-      : parentBoot?.theme === 'dark' || parentBoot?.theme === 'light'
-        ? parentBoot.theme
-        : prefersDark
-          ? 'dark'
-          : 'light';
-
-  const resolvedFilter: FilterMode =
-    qsFilter === 'free' || qsFilter === 'hold' || qsFilter === 'all'
-      ? qsFilter
-      : parentBoot?.filterMode || 'all';
-
-  if (parentBoot?.payload?.available && parentBoot.payload.snapshot) {
-    return {
-      envelope: parentBoot.payload,
-      cfg: parentBoot.cfg || {},
-      viewerUsername: qsMe || parentBoot.viewer?.username || '',
-      theme: resolvedTheme,
-      filterMode: resolvedFilter,
-      locatableIds: new Set(parentBoot.locatableNodeIds || []),
-      isDemo: false,
-      initialFocusUser: qsFocus ? normalizeUserKey(qsFocus) : null,
-    };
-  }
-
-  return {
-    envelope: DEMO_COMPUTE_ENVELOPE,
-    cfg: DEMO_PORTAL_CFG,
-    viewerUsername: qsMe,
-    theme: resolvedTheme,
-    filterMode: resolvedFilter,
-    locatableIds: new Set(['accel-ppu-01', 'accel-a100-01', 'accel-rtx-01', 'accel-llm-01', 'cpu-bigmem-01']),
-    isDemo: true,
-    initialFocusUser: qsFocus ? normalizeUserKey(qsFocus) : null,
-  };
-}
-
 export function App() {
-  const initial = useMemo(() => readInitialBootState(), []);
-  const [envelope, setEnvelope] = useState<ComputeLiveEnvelope>(initial.envelope);
-  const [cfg, setCfg] = useState<ComputePortalCfg>(initial.cfg);
+  const initial = useMemo(
+    () =>
+      readInitialComputeBootState([
+        'accel-ppu-01',
+        'accel-a100-01',
+        'accel-rtx-01',
+        'accel-llm-01',
+        'cpu-bigmem-01',
+      ]),
+    [],
+  );
+  const [envelope, setEnvelope] = useState<ComputeLiveEnvelope>(initial.envelope || DEMO_COMPUTE_ENVELOPE);
+  const [cfg, setCfg] = useState<ComputePortalCfg>(initial.cfg || DEMO_PORTAL_CFG);
   const [viewerUsername, setViewerUsername] = useState<string>(initial.viewerUsername);
   const [themeMode, setThemeMode] = useState<ThemeMode>(initial.theme);
   const [colorMode, setColorMode] = useState<ColorMode>('owner');
   const [filterMode, setFilterMode] = useState<FilterMode>(initial.filterMode);
+  const [visible, setVisible] = useState<boolean>(initial.visible);
   const [locatableIds, setLocatableIds] = useState<Set<string>>(initial.locatableIds);
   const [isDemo, setIsDemo] = useState<boolean>(initial.isDemo);
 
@@ -150,14 +81,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const onMessage = (ev: MessageEvent) => {
-      if (ev.origin !== window.location.origin) return;
-      const data = ev.data as ParentSyncPayload | undefined;
-      if (!data || data.source !== 'opl-compute-portal' || data.type !== 'opl-compute-sync') return;
+    return subscribeComputeHostSync('3d', (data) => {
       if (data.theme === 'light' || data.theme === 'dark') setThemeMode(data.theme);
       if (data.filterMode === 'all' || data.filterMode === 'free' || data.filterMode === 'hold') {
         setFilterMode(data.filterMode);
       }
+      if (typeof data.visible === 'boolean') setVisible(data.visible);
       if (data.cfg) setCfg(data.cfg);
       if (data.viewer && typeof data.viewer.username === 'string') {
         setViewerUsername(data.viewer.username);
@@ -169,16 +98,7 @@ export function App() {
         setEnvelope(data.payload);
         setIsDemo(false);
       }
-    };
-    window.addEventListener('message', onMessage);
-    if (window.parent && window.parent !== window) {
-      try {
-        window.parent.postMessage({ source: 'opl-compute-3d', type: 'opl-compute-ready' }, window.location.origin);
-      } catch {
-        // ignore cross-frame boot edge cases
-      }
-    }
-    return () => window.removeEventListener('message', onMessage);
+    });
   }, []);
 
   const graph = useMemo(
@@ -205,12 +125,7 @@ export function App() {
     setFollowedShuttleId(null);
     setFilterMode('all');
     flyTo(DEFAULT_CAMPUS_CAM_POS, DEFAULT_CAMPUS_CAM_TARGET, 1);
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage(
-        { source: 'opl-compute-3d', type: 'opl-set-filter', filterMode: 'all' },
-        window.location.origin,
-      );
-    }
+    postComputeHostAction('3d', { type: 'opl-set-filter', filterMode: 'all' });
   }, [flyTo]);
 
   useEffect(() => {
@@ -223,12 +138,7 @@ export function App() {
 
   const handleFilterChange = useCallback((nextMode: FilterMode) => {
     setFilterMode(nextMode);
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage(
-        { source: 'opl-compute-3d', type: 'opl-set-filter', filterMode: nextMode },
-        window.location.origin,
-      );
-    }
+    postComputeHostAction('3d', { type: 'opl-set-filter', filterMode: nextMode });
   }, []);
 
   const handleToggleUser = useCallback((userKey: string) => {
@@ -291,12 +201,7 @@ export function App() {
   }, [graph.logisticsRoutes, flyTo]);
 
   const handleLocateInfra = useCallback((nodeId: string) => {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage(
-        { source: 'opl-compute-3d', type: 'opl-locate-infra', nodeId },
-        window.location.origin,
-      );
-    }
+    postComputeHostAction('3d', { type: 'opl-locate-infra', nodeId });
   }, []);
 
   const selectedNodeId =
@@ -312,6 +217,7 @@ export function App() {
     <div className={`c3d-root theme-${themeMode}`}>
       <Canvas
         orthographic
+        frameloop={visible ? 'always' : 'demand'}
         shadows="percentage"
         dpr={[1, 2]}
         style={{ touchAction: 'none' }}

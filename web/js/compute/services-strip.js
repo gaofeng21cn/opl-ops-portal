@@ -3,14 +3,15 @@ import {
   fmtStorageGib,
   getUserDisplayParts,
   parseStorageVolumeDisplay,
-} from "../cost/format.js?v=20261223v5";
-import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261223v5";
+} from "../cost/format.js?v=20261223v7";
+import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261223v7";
 
 export function renderHeaderBar({
   cfg,
   stats,
   filterMode,
-  viewMode = "2d",
+  viewMode = "panel",
+  availableViews = null,
   syncBadgeSpec,
   onSetFilterMode,
   onSetViewMode,
@@ -57,10 +58,18 @@ export function renderHeaderBar({
     const modeGroup = el("div", "alert-filter-bar compute-filter-seg compute-view-seg");
     modeGroup.setAttribute("role", "tablist");
     modeGroup.setAttribute("aria-label", "切换视图呈现形态");
-    const modeDefs = [
-      { id: "2d", label: "2D 精密面板", title: "零延迟瑞士网格精密遥测矩阵" },
-      { id: "3d", label: "3D 算力沙盘", title: "微缩超算科研大厅 · 双维物理卡槽与跨节点资源星座" },
-    ];
+    const modeDefs =
+      Array.isArray(availableViews) && availableViews.length > 0
+        ? availableViews.map((v) => ({
+            id: v.id,
+            label: v.label,
+            title: v.description || v.fullTitle || v.label,
+          }))
+        : [
+            { id: "panel", label: "面板", title: "零延迟瑞士网格精密遥测矩阵" },
+            { id: "pixel", label: "像素", title: "2.5D 像素实验室" },
+            { id: "3d", label: "沙盘", title: "3D 算力沙盘" },
+          ];
     for (const md of modeDefs) {
       const btn = el(
         "button",

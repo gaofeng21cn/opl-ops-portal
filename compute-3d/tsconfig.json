@@ -15,7 +15,11 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@sdk/*": ["../compute-view-sdk/*"]
+    },
     "types": ["vite/client"]
   },
-  "include": ["src"]
+  "include": ["src", "../compute-view-sdk"]
 }

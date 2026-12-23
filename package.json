@@ -11,6 +11,9 @@
     "check:web": "node scripts/check-web-syntax.mjs",
     "typecheck:3d": "tsc -p compute-3d/tsconfig.json --noEmit",
     "build:3d": "vite build --config compute-3d/vite.config.ts",
+    "typecheck:pixel": "tsc -p compute-pixel/tsconfig.json --noEmit",
+    "build:pixel": "vite build --config compute-pixel/vite.config.ts",
+    "build:views": "npm run build:3d && npm run build:pixel",
     "test": "node scripts/public-release-check.mjs && node scripts/check-web-syntax.mjs && python3 -m unittest discover -s tests -p 'test_*.py' -v",
     "start": "python3 -m opl_ops_portal"
   }

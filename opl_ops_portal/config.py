@@ -367,6 +367,67 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             )
         cs_ui["quickLaunch"] = {"actions": norm_actions}
 
+    default_view = cs_ui.get("defaultView")
+    if default_view is not None:
+        if not isinstance(default_view, str) or not default_view.strip():
+            raise ConfigValidationError("'computeStatus.defaultView' must be a non-empty string.")
+        cs_ui["defaultView"] = default_view.strip().lower()
+
+    view_plugins = cs_ui.get("viewPlugins")
+    if view_plugins is not None:
+        if not isinstance(view_plugins, list):
+            raise ConfigValidationError("'computeStatus.viewPlugins' must be an array when provided.")
+        seen_plugin_ids = set()
+        norm_plugins = []
+        for idx, raw_p in enumerate(view_plugins):
+            if not isinstance(raw_p, dict):
+                raise ConfigValidationError(f"'computeStatus.viewPlugins[{idx}]' must be an object.")
+            pid = str(raw_p.get("id") or "").strip().lower()
+            label = str(raw_p.get("label") or "").strip()
+            kind = str(raw_p.get("kind") or "iframe").strip().lower()
+            if not pid or not label:
+                raise ConfigValidationError(
+                    f"'computeStatus.viewPlugins[{idx}]' requires non-empty 'id' and 'label'."
+                )
+            if pid in seen_plugin_ids:
+                raise ConfigValidationError(f"Duplicate computeStatus.viewPlugins id: '{pid}'.")
+            seen_plugin_ids.add(pid)
+            if kind not in {"native", "iframe"}:
+                raise ConfigValidationError(
+                    f"'computeStatus.viewPlugins[{idx}].kind' must be 'native' or 'iframe'."
+                )
+            entry = str(raw_p.get("entry") or "").strip()
+            if kind == "iframe":
+                if not entry or not (
+                    (entry.startswith("/") and not entry.startswith("//"))
+                    or entry.startswith(("web/", "./", "http://", "https://"))
+                ):
+                    raise ConfigValidationError(
+                        f"'computeStatus.viewPlugins[{idx}].entry' must be a relative path or http(s) URL."
+                    )
+            norm_p = dict(raw_p)
+            norm_p["id"] = pid
+            norm_p["label"] = label
+            norm_p["kind"] = kind
+            if kind == "iframe":
+                norm_p["entry"] = entry
+            if "enabled" in raw_p:
+                norm_p["enabled"] = bool(raw_p.get("enabled"))
+            if "order" in raw_p:
+                try:
+                    norm_p["order"] = int(raw_p.get("order"))
+                except (TypeError, ValueError):
+                    raise ConfigValidationError(f"'computeStatus.viewPlugins[{idx}].order' must be an integer.")
+            if "aliases" in raw_p:
+                aliases = raw_p.get("aliases")
+                if not isinstance(aliases, list) or not all(isinstance(a, str) and a.strip() for a in aliases):
+                    raise ConfigValidationError(
+                        f"'computeStatus.viewPlugins[{idx}].aliases' must be an array of non-empty strings."
+                    )
+                norm_p["aliases"] = [a.strip().lower() for a in aliases]
+            norm_plugins.append(norm_p)
+        cs_ui["viewPlugins"] = norm_plugins
+
     cost_ui = out.setdefault("costLedger", {})
     if not isinstance(cost_ui, dict):
         raise ConfigValidationError("'costLedger' must be an object.")
