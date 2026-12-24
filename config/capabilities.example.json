@@ -7,6 +7,7 @@
   "knownIssueAnnotations": true,
   "offlineFrameGuard": true,
   "publicOverview": true,
+  "agentStatus": true,
   "infraMap": true,
   "computeStatus": true,
   "metricsDashboards": true,
@@ -14,6 +15,7 @@
   "promqlConsole": true,
   "snapshotCacheTtlSec": 2.5,
   "publicOverviewCacheTtlSec": 30,
+  "agentStatusCacheTtlSec": 30,
   "computeStatusCacheTtlSec": 15,
   "metricsDashboardCacheTtlSec": 15
 }

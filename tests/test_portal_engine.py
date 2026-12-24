@@ -3128,5 +3128,295 @@ class PortalEngineTests(unittest.TestCase):
             self.assertIn(marker, css_file.read_text(encoding="utf-8"))
 
 
+    def test_public_agent_status_zero_pii_recommendations_and_etag(self) -> None:
+        import datetime
+        import gzip
+        import http.client
+        import tempfile
+        from pathlib import Path
+
+        mock_state = _MockMonitoringState()
+        mock_state.scalars.update(
+            {
+                'count(up{job="cluster_nodes"} == 1)': 14.0,
+                'count(up{job="cluster_nodes"})': 14.0,
+                'count(node_cpu_seconds_total{job="cluster_nodes",mode="idle"})': 1824.0,
+                '100 * (1 - avg(rate(node_cpu_seconds_total{job="cluster_nodes",mode="idle"}[2m])))': 15.2,
+                "sum(gpu_total_fast)": 8.0,
+                "count(gpu_free_fast)": 5.0,
+                "sum(gpu_total_big)": 8.0,
+                "count(gpu_free_big)": 2.0,
+                "sum(gpu_total_spec)": 16.0,
+                "count(gpu_free_spec)": 14.0,
+                "avg(pool_ratio)": 0.84,
+                "sum(pool_avail)": 120.0 * (1024 ** 4),
+                "sum(pool_total)": 700.0 * (1024 ** 4),
+                "min(svc_portal_up)": 1.0,
+            }
+        )
+        mock_srv, mock_port = _start_mock_monitoring(mock_state)
+        try:
+            now_iso = (
+                datetime.datetime.now(datetime.timezone.utc)
+                .replace(microsecond=0)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
+            with tempfile.TemporaryDirectory() as td:
+                snap_file = Path(td) / "compute-status.json"
+                snap_file.write_text(
+                    json.dumps(
+                        {
+                            "schemaVersion": 2,
+                            "collectorHost": "secret-collector-host-01",
+                            "collectedAt": now_iso,
+                            "scheduler": {
+                                "kind": "slurm",
+                                "ok": True,
+                                "state": "operational",
+                                "summary": {
+                                    "totalNodes": 14,
+                                    "onlineNodes": 14,
+                                    "allocCores": 320,
+                                    "idleCores": 1504,
+                                    "totalCores": 1824,
+                                    "runningJobs": 6,
+                                    "pendingJobs": 1,
+                                },
+                                "partitions": [
+                                    {
+                                        "id": "cpu",
+                                        "label": "cpu",
+                                        "isDefault": True,
+                                        "isSubsetOf": None,
+                                        "nodeIds": ["secret-node-cpu-01"],
+                                        "totalNodes": 10,
+                                        "onlineNodes": 10,
+                                        "allocCores": 200,
+                                        "idleCores": 1624,
+                                        "totalCores": 1824,
+                                        "allocGpus": 0,
+                                        "idleGpus": 0,
+                                        "totalGpus": 0,
+                                        "runningJobs": 4,
+                                        "pendingJobs": 0,
+                                    },
+                                    {
+                                        "id": "gpu-fast",
+                                        "label": "gpu-fast",
+                                        "isDefault": False,
+                                        "isSubsetOf": "gpu",
+                                        "nodeIds": ["secret-node-gpu-01"],
+                                        "totalNodes": 1,
+                                        "onlineNodes": 1,
+                                        "allocCores": 32,
+                                        "idleCores": 96,
+                                        "totalCores": 128,
+                                        "allocGpus": 0,
+                                        "idleGpus": 0,
+                                        "totalGpus": 0,
+                                        "runningJobs": 2,
+                                        "pendingJobs": 0,
+                                    },
+                                ],
+                                "nodes": {},
+                            },
+                            "nodes": [
+                                {
+                                    "nodeId": "secret-node-gpu-01",
+                                    "hostName": "secret-node-gpu-01",
+                                    "ip": "198.51.100.44",
+                                    "ok": True,
+                                    "cpuCores": 128,
+                                    "memoryTotalGib": 512.0,
+                                    "gpus": [
+                                        {
+                                            "index": 0,
+                                            "name": "Accel-24G",
+                                            "vendor": "nvidia",
+                                            "utilPct": 88.0,
+                                            "vramUsedMib": 20480,
+                                            "vramTotalMib": 24576,
+                                            "owners": ["secret-user-alice (20.0G)"],
+                                        }
+                                    ],
+                                }
+                            ],
+                            "userResources": [
+                                {
+                                    "account": "secret-user-alice",
+                                    "displayName": "Alice Secret",
+                                    "cpuCoresUsed": 32.0,
+                                    "memUsedGib": 128.0,
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                cfg = validate_portal_config(
+                    {
+                        "providers": {
+                            "prometheus": {"enabled": True, "baseUrl": f"http://127.0.0.1:{mock_port}"},
+                            "computeStatus": {"enabled": True, "filePath": str(snap_file)},
+                        },
+                        "upstreams": {
+                            "prometheus": {"label": "Prometheus", "port": mock_port, "required": True},
+                        },
+                        "publicOverview": {
+                            "cluster": {
+                                "nodesOnlineQuery": 'count(up{job="cluster_nodes"} == 1)',
+                                "nodesTotalQuery": 'count(up{job="cluster_nodes"})',
+                                "cpuCoresTotalQuery": 'count(node_cpu_seconds_total{job="cluster_nodes",mode="idle"})',
+                                "cpuUtilPctQuery": '100 * (1 - avg(rate(node_cpu_seconds_total{job="cluster_nodes",mode="idle"}[2m])))',
+                            },
+                            "gpus": [
+                                {
+                                    "id": "pool-fast",
+                                    "label": "Fast GPU",
+                                    "partition": "gpu-fast",
+                                    "mode": "slurm",
+                                    "totalQuery": "sum(gpu_total_fast)",
+                                    "freeQuery": "count(gpu_free_fast)",
+                                },
+                                {
+                                    "id": "pool-big",
+                                    "label": "Big VRAM GPU",
+                                    "partition": "gpu-big",
+                                    "mode": "slurm",
+                                    "totalQuery": "sum(gpu_total_big)",
+                                    "freeQuery": "count(gpu_free_big)",
+                                },
+                                {
+                                    "id": "pool-spec",
+                                    "label": "Specialized Accel",
+                                    "partition": "gpu-spec",
+                                    "mode": "slurm",
+                                    "totalQuery": "sum(gpu_total_spec)",
+                                    "freeQuery": "count(gpu_free_spec)",
+                                },
+                            ],
+                            "storage": [
+                                {
+                                    "id": "work",
+                                    "label": "Work Pool",
+                                    "pathHint": "~/work",
+                                    "ratioQuery": "avg(pool_ratio)",
+                                    "availBytesQuery": "sum(pool_avail)",
+                                    "totalBytesQuery": "sum(pool_total)",
+                                    "warnPct": 80,
+                                    "dangerPct": 90,
+                                }
+                            ],
+                            "services": [
+                                {"id": "portal", "label": "Portal", "query": "min(svc_portal_up)", "required": True}
+                            ],
+                        },
+                        "agentStatus": {
+                            "portalUrl": "https://portal.example.org",
+                            "defaultCpuPartition": "cpu",
+                            "bigmemCpuPartition": "cpu-bigmem",
+                            "defaultGpuPartition": "gpu",
+                            "primaryGpuPartitions": ["gpu-fast", "gpu-big"],
+                            "specializedGpuPartitions": ["gpu-spec"],
+                            "discovery": {
+                                "llmsTxt": "/llms.txt",
+                                "skillMd": "/skill.md",
+                                "wellKnownSkills": "/.well-known/agent-skills/index.json",
+                            },
+                        },
+                        "views": [{"id": "overview", "navLabel": "Overview"}],
+                    }
+                )
+                srv, col = create_portal_server(
+                    host="127.0.0.1",
+                    port=0,
+                    portal_config=cfg,
+                    capabilities={"publicOverview": True, "agentStatus": True, "computeStatus": True},
+                )
+                # Browser /api/config must strip agentStatus so SSR HTML stays lean
+                self.assertNotIn("agentStatus", col.get_client_config(is_admin=True))
+                t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+                t_srv.start()
+                port = srv.server_address[1]
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    try:
+                        conn.request("GET", "/api/public-agent-status", headers={"Accept-Encoding": "gzip"})
+                        resp = conn.getresponse()
+                        raw_gz = resp.read()
+                        self.assertEqual(resp.status, 200)
+                        self.assertEqual(resp.getheader("Content-Encoding"), "gzip")
+                        etag = resp.getheader("ETag")
+                        self.assertTrue(etag and etag.startswith('"'))
+                        body = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+
+                        self.assertEqual(body["schema_version"], "opl-agent-status.v1")
+                        self.assertEqual(body["status"], "operational")
+                        self.assertEqual(body["recommendations"]["cpu_partition"], "cpu")
+                        self.assertEqual(body["recommendations"]["bigmem_cpu_partition"], "cpu-bigmem")
+                        self.assertEqual(body["recommendations"]["gpu_partition"], "gpu")
+                        self.assertEqual(body["recommendations"]["best_specific_gpu_partition"], "gpu-fast")
+                        self.assertEqual(len(body["recommendations"]["storage_warnings"]), 1)
+                        self.assertEqual(body["contract"]["discovery"]["skillMd"], "/skill.md")
+
+                        # Partition GPU counts cross-filled from publicOverview GPU pool without leaking nodeIds/topUsers
+                        p_gpu = next(p for p in body["partitions"] if p["id"] == "gpu-fast")
+                        self.assertEqual(p_gpu["gpus_idle"], 5)
+                        self.assertEqual(p_gpu["gpus_total"], 8)
+                        self.assertNotIn("nodeIds", p_gpu)
+                        self.assertNotIn("topUsers", p_gpu)
+
+                        serialized = json.dumps(body, ensure_ascii=False)
+                        self.assertNotIn("secret-user-alice", serialized)
+                        self.assertNotIn("Alice Secret", serialized)
+                        self.assertNotIn("secret-node-gpu-01", serialized)
+                        self.assertNotIn("secret-node-cpu-01", serialized)
+                        self.assertNotIn("secret-collector-host-01", serialized)
+                        self.assertNotIn("198.51.100.44", serialized)
+
+                        # Conditional ETag -> 304 Not Modified + alias /api/agent-status + HEAD
+                        conn.request("GET", "/api/agent-status", headers={"If-None-Match": etag})
+                        r_304 = conn.getresponse()
+                        self.assertEqual(r_304.read(), b"")
+                        self.assertEqual(r_304.status, 304)
+
+                        conn.request("HEAD", "/api/public-agent-status")
+                        r_head = conn.getresponse()
+                        self.assertEqual(r_head.read(), b"")
+                        self.assertEqual(r_head.status, 200)
+                    finally:
+                        conn.close()
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    col.close()
+
+                # Disabled capability returns 404
+                srv_off, col_off = create_portal_server(
+                    host="127.0.0.1",
+                    port=0,
+                    portal_config=cfg,
+                    capabilities={"agentStatus": False},
+                )
+                t_off = threading.Thread(target=srv_off.serve_forever, daemon=True)
+                t_off.start()
+                try:
+                    with self.assertRaises(urllib.error.HTTPError) as ctx404:
+                        urllib.request.urlopen(
+                            f"http://127.0.0.1:{srv_off.server_address[1]}/api/public-agent-status",
+                            timeout=3,
+                        )
+                    self.assertEqual(ctx404.exception.code, 404)
+                    ctx404.exception.close()
+                finally:
+                    srv_off.shutdown()
+                    srv_off.server_close()
+                    col_off.close()
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "knownIssueAnnotations": True,
     "offlineFrameGuard": True,
     "publicOverview": True,
+    "agentStatus": True,
     "infraMap": True,
     "computeStatus": True,
     "diskFleet": True,
@@ -32,6 +33,7 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "promqlConsole": True,
     "snapshotCacheTtlSec": 2.5,
     "publicOverviewCacheTtlSec": 30.0,
+    "agentStatusCacheTtlSec": 30.0,
     "computeStatusCacheTtlSec": 15.0,
     "costLedgerCacheTtlSec": 30.0,
     "diskFleetCacheTtlSec": 30.0,
@@ -310,6 +312,9 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     pub = out.setdefault("publicOverview", {})
     if not isinstance(pub, dict):
         raise ConfigValidationError("'publicOverview' must be an object.")
+    agent_cfg = out.setdefault("agentStatus", {})
+    if not isinstance(agent_cfg, dict):
+        raise ConfigValidationError("'agentStatus' must be an object.")
 
     cs_ui = out.setdefault("computeStatus", {})
     if not isinstance(cs_ui, dict):
@@ -456,6 +461,10 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(pub_ttl, (int, float)) or isinstance(pub_ttl, bool) or pub_ttl < 0 or pub_ttl > 600:
         raise ConfigValidationError("'publicOverviewCacheTtlSec' must be a number between 0 and 600.")
     merged["publicOverviewCacheTtlSec"] = float(pub_ttl)
+    ag_ttl = merged.get("agentStatusCacheTtlSec", 30.0)
+    if not isinstance(ag_ttl, (int, float)) or isinstance(ag_ttl, bool) or ag_ttl < 0 or ag_ttl > 600:
+        raise ConfigValidationError("'agentStatusCacheTtlSec' must be a number between 0 and 600.")
+    merged["agentStatusCacheTtlSec"] = float(ag_ttl)
     cs_ttl = merged.get("computeStatusCacheTtlSec", 15.0)
     if not isinstance(cs_ttl, (int, float)) or isinstance(cs_ttl, bool) or cs_ttl < 0 or cs_ttl > 600:
         raise ConfigValidationError("'computeStatusCacheTtlSec' must be a number between 0 and 600.")
@@ -477,6 +486,7 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         raise ConfigValidationError("'metricsDashboardCacheTtlSec' must be a number between 0 and 300.")
     merged["metricsDashboardCacheTtlSec"] = float(md_ttl)
     merged["publicOverview"] = bool(merged.get("publicOverview", True))
+    merged["agentStatus"] = bool(merged.get("agentStatus", True))
     merged["infraMap"] = bool(merged.get("infraMap", True))
     merged["computeStatus"] = bool(merged.get("computeStatus", True))
     merged["diskFleet"] = bool(merged.get("diskFleet", True))

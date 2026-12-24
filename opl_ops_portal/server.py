@@ -533,6 +533,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bundle(collector.get_public_overview_bundle(), send_body=False)
                 return
 
+            if raw_path in ("/api/public-agent-status", "/api/agent-status"):
+                if not collector.agent_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                self._send_bundle(collector.get_agent_status_bundle(), send_body=False)
+                return
+
             if raw_path == "/api/summary" or raw_path.endswith("/api/summary"):
                 self._send_bundle(collector.get_summary_bundle(), send_body=False)
                 return
@@ -672,6 +679,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                     self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
                     return
                 self._send_bundle(collector.get_public_overview_bundle())
+                return
+
+            if raw_path in ("/api/public-agent-status", "/api/agent-status"):
+                if not collector.agent_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                self._send_bundle(collector.get_agent_status_bundle())
                 return
 
             if raw_path == "/api/config" or raw_path.endswith("/api/config"):
@@ -953,6 +967,19 @@ def run_self_test(
             alerts = json.loads(r.read().decode("utf-8"))
             assert alerts["ok"] is True
             assert "counts" in alerts and "alerts" in alerts
+
+        if collector.public_overview_enabled:
+            with urllib.request.urlopen(f"{base}/api/public-overview", timeout=5) as r:
+                assert r.status == 200
+                pub_ov = json.loads(r.read().decode("utf-8"))
+                assert pub_ov["ok"] is True
+
+        if collector.agent_status_enabled:
+            with urllib.request.urlopen(f"{base}/api/public-agent-status", timeout=5) as r:
+                assert r.status == 200
+                ag_st = json.loads(r.read().decode("utf-8"))
+                assert ag_st["ok"] is True
+                assert ag_st["schema_version"] == "opl-agent-status.v1"
 
         if collector.infra_map_enabled:
             with urllib.request.urlopen(f"{base}/api/infra", timeout=5) as r:

@@ -23,6 +23,7 @@ _COST_STRIP_CONFIG_KEYS = (
     "kpiSection",
     "serviceSection",
     "publicOverview",
+    "agentStatus",
     "alerts",
     "banner",
     "upstreams",
@@ -71,6 +72,10 @@ class PortalCollector:
             ttl_sec=float(capabilities.get("publicOverviewCacheTtlSec", 30.0)),
             max_entries=4,
         )
+        self._agent_cache = SnapshotCache(
+            ttl_sec=float(capabilities.get("agentStatusCacheTtlSec", 30.0)),
+            max_entries=4,
+        )
         self._compute_cache = SnapshotCache(
             ttl_sec=float(capabilities.get("computeStatusCacheTtlSec", 15.0)),
             max_entries=12,
@@ -104,6 +109,7 @@ class PortalCollector:
         self._alerts_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._infra_telemetry_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._public_overview_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
+        self._agent_status_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._infra_map_bundle: Optional[Dict[str, Any]] = None
 
     @staticmethod
@@ -139,6 +145,7 @@ class PortalCollector:
             full = copy.deepcopy(raw_cfg)
             full.pop("adminUsers", None)
             full.pop("_metricsDashboards", None)
+            full.pop("agentStatus", None)
             if isinstance(full.get("views"), list):
                 for v_obj in full["views"]:
                     if isinstance(v_obj, dict):
@@ -215,6 +222,14 @@ class PortalCollector:
     def public_overview_enabled(self) -> bool:
         pub = self._config.get("publicOverview")
         return bool(self._capabilities.get("publicOverview", True) and isinstance(pub, dict) and pub)
+
+    @property
+    def agent_status_enabled(self) -> bool:
+        if not self._capabilities.get("agentStatus", True):
+            return False
+        ag = self._config.get("agentStatus")
+        pub = self._config.get("publicOverview")
+        return bool((isinstance(ag, dict) and ag) or (isinstance(pub, dict) and pub))
 
     @property
     def infra_map_enabled(self) -> bool:
@@ -362,6 +377,22 @@ class PortalCollector:
         bundle = self._encode_http_bundle(pub, etag_basis)
         with self._bundle_lock:
             self._public_overview_bundle = (obj_id, bundle)
+        return bundle
+
+    def get_agent_status(self) -> Dict[str, Any]:
+        return self._agent_cache.get_or_compute("agent_status", self._collect_agent_status)
+
+    def get_agent_status_bundle(self) -> Dict[str, Any]:
+        payload = self.get_agent_status()
+        obj_id = id(payload)
+        with self._bundle_lock:
+            cached = self._agent_status_bundle
+            if cached is not None and cached[0] == obj_id:
+                return cached[1]
+        etag_basis = {k: v for k, v in payload.items() if k != "updated_at"}
+        bundle = self._encode_http_bundle(payload, etag_basis)
+        with self._bundle_lock:
+            self._agent_status_bundle = (obj_id, bundle)
         return bundle
 
     def get_compute_status(self) -> Dict[str, Any]:
@@ -1282,6 +1313,187 @@ class PortalCollector:
             "gpus": gpus_out,
             "storage": storage_out,
             "services": services_out,
+        }
+
+    def _collect_agent_status(self) -> Dict[str, Any]:
+        ag_cfg = self._config.get("agentStatus") if isinstance(self._config.get("agentStatus"), dict) else {}
+        if self.public_overview_enabled:
+            pub = self.get_public_overview()
+        else:
+            pub = {
+                "status": "operational",
+                "status_label": "Agent telemetry endpoint active",
+                "cluster": {},
+                "gpus": [],
+                "storage": [],
+                "services": [],
+            }
+
+        gpus_list = copy.deepcopy(pub.get("gpus") or [])
+        gpu_by_part: Dict[str, Dict[str, int]] = {}
+        for g in gpus_list:
+            if not isinstance(g, dict) or g.get("mode") != "slurm":
+                continue
+            pid = str(g.get("partition") or "").strip()
+            if not pid:
+                continue
+            rec = gpu_by_part.setdefault(pid, {"total": 0, "free": 0, "busy": 0})
+            if isinstance(g.get("total"), int):
+                rec["total"] += int(g["total"])
+            if isinstance(g.get("free"), int):
+                rec["free"] += int(g["free"])
+            if isinstance(g.get("busy"), int):
+                rec["busy"] += int(g["busy"])
+
+        partitions_out: List[Dict[str, Any]] = []
+        if self.compute_status_enabled:
+            try:
+                cs_payload = self.get_compute_status()
+                cs_snap = cs_payload.get("snapshot") if isinstance(cs_payload, dict) else None
+                sched = (
+                    cs_snap.get("scheduler")
+                    if isinstance(cs_snap, dict) and isinstance(cs_snap.get("scheduler"), dict)
+                    else {}
+                )
+                for p in sched.get("partitions") or []:
+                    if not isinstance(p, dict) or not p.get("id"):
+                        continue
+                    pid = str(p["id"])
+                    tot_nodes = int(p.get("totalNodes") or 0)
+                    on_nodes = int(p.get("onlineNodes") or 0)
+                    tot_gpus = int(p.get("totalGpus") or 0)
+                    idle_gpus = int(p.get("idleGpus") or 0)
+                    alloc_gpus = int(p.get("allocGpus") or 0)
+                    if tot_gpus == 0 and pid in gpu_by_part:
+                        tot_gpus = gpu_by_part[pid]["total"]
+                        idle_gpus = gpu_by_part[pid]["free"]
+                        alloc_gpus = gpu_by_part[pid]["busy"]
+                    raw_p_state = str(p.get("state") or "").strip().lower()
+                    if raw_p_state in ("drain", "drained", "down", "inactive"):
+                        p_state = raw_p_state
+                    else:
+                        p_state = "operational" if (tot_nodes == 0 or on_nodes > 0) else "unavailable"
+                    partitions_out.append(
+                        {
+                            "id": pid,
+                            "label": str(p.get("label") or pid),
+                            "is_default": bool(p.get("isDefault", False)),
+                            "is_subset_of": str(p["isSubsetOf"]) if p.get("isSubsetOf") else None,
+                            "state": p_state,
+                            "nodes_total": tot_nodes,
+                            "nodes_online": on_nodes,
+                            "cores_total": int(p.get("totalCores") or 0),
+                            "cores_idle": int(p.get("idleCores") or 0),
+                            "cores_alloc": int(p.get("allocCores") or 0),
+                            "gpus_total": tot_gpus,
+                            "gpus_idle": idle_gpus,
+                            "gpus_alloc": alloc_gpus,
+                            "jobs_running": int(p.get("runningJobs") or 0),
+                            "jobs_pending": int(p.get("pendingJobs") or 0),
+                        }
+                    )
+            except Exception:
+                partitions_out = []
+
+        default_cpu_part = str(ag_cfg.get("defaultCpuPartition") or "cpu").strip()
+        bigmem_cpu_part = str(ag_cfg.get("bigmemCpuPartition") or "").strip() or None
+        default_gpu_part = str(ag_cfg.get("defaultGpuPartition") or "gpu").strip()
+        primary_gpu_parts = [
+            str(x).strip()
+            for x in (ag_cfg.get("primaryGpuPartitions") or [])
+            if isinstance(x, str) and str(x).strip()
+        ]
+        specialized_gpu_parts = {
+            str(x).strip()
+            for x in (ag_cfg.get("specializedGpuPartitions") or [])
+            if isinstance(x, str) and str(x).strip()
+        }
+
+        slurm_gpu_pools = [
+            g for g in gpus_list if isinstance(g, dict) and g.get("mode") == "slurm" and g.get("partition")
+        ]
+        pools_with_free = [
+            {
+                "id": str(g["id"]),
+                "label": str(g.get("label") or g["id"]),
+                "partition": str(g["partition"]),
+                "free": int(g.get("free") or 0),
+                "total": int(g.get("total") or 0),
+            }
+            for g in slurm_gpu_pools
+            if int(g.get("free") or 0) > 0
+        ]
+        pools_with_free.sort(key=lambda item: (item["partition"] in specialized_gpu_parts, -item["free"]))
+
+        if primary_gpu_parts:
+            primary_free = [p for p in pools_with_free if p["partition"] in primary_gpu_parts]
+        else:
+            primary_free = [p for p in pools_with_free if p["partition"] not in specialized_gpu_parts]
+
+        best_specific_gpu: Optional[str] = None
+        if primary_free:
+            best_specific_gpu = max(primary_free, key=lambda item: item["free"])["partition"]
+            recommended_gpu: Optional[str] = default_gpu_part or best_specific_gpu
+        elif pools_with_free:
+            best_specific_gpu = pools_with_free[0]["partition"]
+            recommended_gpu = best_specific_gpu
+        else:
+            recommended_gpu = default_gpu_part or None
+
+        storage_list = copy.deepcopy(pub.get("storage") or [])
+        storage_warnings = [
+            {
+                "id": str(s.get("id") or ""),
+                "label": str(s.get("label") or ""),
+                "path_hint": str(s.get("path_hint") or ""),
+                "used_pct": s.get("used_pct"),
+                "avail_tib": s.get("avail_tib"),
+                "level": str(s.get("level") or "warn"),
+            }
+            for s in storage_list
+            if isinstance(s, dict) and s.get("level") in ("warn", "danger")
+        ]
+
+        contract_out: Dict[str, Any] = {}
+        for key in (
+            "portalUrl",
+            "discovery",
+            "entrypoints",
+            "scheduler",
+            "paths",
+            "cliTools",
+            "inferenceApi",
+            "guardrails",
+        ):
+            if key in ag_cfg and ag_cfg[key] is not None:
+                contract_out[key] = copy.deepcopy(ag_cfg[key])
+
+        updated_at = (
+            datetime.datetime.now(datetime.timezone.utc)
+            .astimezone()
+            .isoformat(timespec="seconds")
+        )
+        return {
+            "ok": True,
+            "schema_version": "opl-agent-status.v1",
+            "status": str(pub.get("status") or "operational"),
+            "status_label": str(pub.get("status_label") or ""),
+            "cache_ttl_sec": int(round(self._agent_cache.ttl_sec)),
+            "updated_at": updated_at,
+            "recommendations": {
+                "cpu_partition": default_cpu_part or None,
+                "bigmem_cpu_partition": bigmem_cpu_part,
+                "gpu_partition": recommended_gpu,
+                "best_specific_gpu_partition": best_specific_gpu,
+                "free_gpu_pools": pools_with_free,
+                "storage_warnings": storage_warnings,
+            },
+            "cluster": copy.deepcopy(pub.get("cluster") or {}),
+            "gpus": gpus_list,
+            "partitions": partitions_out,
+            "storage": storage_list,
+            "services": copy.deepcopy(pub.get("services") or []),
+            "contract": contract_out,
         }
 
     def _gather_promql_expressions(self) -> List[str]:
