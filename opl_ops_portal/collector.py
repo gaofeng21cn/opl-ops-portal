@@ -1463,10 +1463,22 @@ class PortalCollector:
             "paths",
             "cliTools",
             "inferenceApi",
+            "resourcePolicy",
             "guardrails",
         ):
             if key in ag_cfg and ag_cfg[key] is not None:
                 contract_out[key] = copy.deepcopy(ag_cfg[key])
+
+        raw_default_gpus = ag_cfg.get("defaultGpusPerJob", 1)
+        default_gpus_per_job = (
+            int(raw_default_gpus)
+            if isinstance(raw_default_gpus, int) and not isinstance(raw_default_gpus, bool) and raw_default_gpus >= 1
+            else 1
+        )
+        scale_out_policy = str(
+            ag_cfg.get("scaleOutPolicy")
+            or "Request minimum necessary resources (start with 0 GPU on cpu or 1 GPU smoke/benchmark; scale >1 GPU only when VRAM or measured >=75% scaling efficiency requires it) and release allocations immediately upon completion."
+        ).strip()
 
         updated_at = (
             datetime.datetime.now(datetime.timezone.utc)
@@ -1485,6 +1497,8 @@ class PortalCollector:
                 "bigmem_cpu_partition": bigmem_cpu_part,
                 "gpu_partition": recommended_gpu,
                 "best_specific_gpu_partition": best_specific_gpu,
+                "default_gpus_per_job": default_gpus_per_job,
+                "scale_out_policy": scale_out_policy,
                 "free_gpu_pools": pools_with_free,
                 "storage_warnings": storage_warnings,
             },

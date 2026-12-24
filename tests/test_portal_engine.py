@@ -3357,6 +3357,8 @@ class PortalEngineTests(unittest.TestCase):
                         self.assertEqual(body["recommendations"]["bigmem_cpu_partition"], "cpu-bigmem")
                         self.assertEqual(body["recommendations"]["gpu_partition"], "gpu")
                         self.assertEqual(body["recommendations"]["best_specific_gpu_partition"], "gpu-fast")
+                        self.assertEqual(body["recommendations"]["default_gpus_per_job"], 1)
+                        self.assertIn("minimum necessary", body["recommendations"]["scale_out_policy"])
                         self.assertEqual(len(body["recommendations"]["storage_warnings"]), 1)
                         self.assertEqual(body["contract"]["discovery"]["skillMd"], "/skill.md")
 
