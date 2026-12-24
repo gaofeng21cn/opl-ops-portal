@@ -1,24 +1,34 @@
 """
-Blender 5.3 headless generator for OPL Ops Portal `#compute` 3D Tactile Science Museum Diorama `.glb` assets.
+Blender 5.3 headless generator & CC0 open-source asset harmonizer for OPL Ops Portal `#compute` 3D Diorama.
 
-Art Direction (Plan B — Two Point Museum × Precision Science Scale-Model Diorama):
-- Warm Museum Ivory & Soft Cream Ceramic housings `(0.97, 0.945, 0.90)` instead of cold hospital blue-white.
-- Natural Honey Oak plinths, desks & frames `(0.80, 0.62, 0.42)` + Warm Terracotta accents `(0.80, 0.47, 0.34)`.
-- Two Point Museum Sage-Celadon trims `(0.44, 0.63, 0.55)` & Satin Champagne Brass hardware `(0.86, 0.68, 0.36)`.
-- Soft-Touch Matte Vinyl / Claymation character & mascot finish (`roughness 0.64..0.74`) contrasted with glossy
-  `0.08` resin eyes and analytical raycast Vertex Color AO (`COLOR_0`) for tactile miniature tabletop depth.
+Art Direction — Unified Architectural Cleanroom & Cool-Slate Scale-Model Diorama:
+- Eliminates 100% of warm-orange / walnut / terracotta / yellow-brass vs. cold-cyan color clashes.
+- Unifies all architectural housings, furniture, pedestals, and props into a single low-saturation
+  Nordic Architectural Cleanroom palette:
+    * Satin Alabaster Polymer   `(0.945, 0.958, 0.975)`
+    * Cool Dove-Slate           `(0.51, 0.57, 0.65)`
+    * Pale Nordic White-Ash     `(0.83, 0.85, 0.88)`
+    * Anodized Graphite-Slate   `(0.19, 0.23, 0.29)`
+    * Brushed Titanium-Silver   `(0.79, 0.83, 0.88)` (`metallic=0.80, roughness=0.23`)
+    * Architectural Eucalyptus  `(0.27, 0.47, 0.39)`
+- Directly integrates public-domain CC0 1.0 3D models from KayKit (Kay Lousberg) and Kenney
+  (`compute-3d/assets-src/cc0/`, documented in `compute-3d/THIRD_PARTY_NOTICES.md`) instead of
+  hand-rolling primitive vehicles, furniture, monitors, appliances, lamps, or trees.
 
 Coordinate convention:
 - Build each asset resting on Blender Z = 0, facing -Y (front), +Z up.
 - Export with `export_yup=True` so in Three.js it rests on Y = 0, faces +Z, +Y up.
 """
+import colorsys
 import math
 import os
 import bpy
-from mathutils import Vector
+from mathutils import Euler, Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "public", "models")
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CC0_DIR = os.path.join(ROOT_DIR, "assets-src", "cc0")
+OUT_DIR = os.path.join(ROOT_DIR, "public", "models")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 
@@ -37,7 +47,7 @@ def _hemisphere_samples(count=16):
 _HEMI_DIRS = _hemisphere_samples(16)
 
 
-def bake_vertex_ao(obj, strength=0.32, max_dist=0.54):
+def bake_vertex_ao(obj, strength=0.28, max_dist=0.52):
     """
     Bake analytical raycast Vertex Color AO (`Color` attribute -> glTF `COLOR_0`)
     directly into mesh vertices for zero-texture-overhead miniature crevice depth.
@@ -49,6 +59,8 @@ def bake_vertex_ao(obj, strength=0.32, max_dist=0.54):
     bvh = BVHTree.FromObject(obj, depsgraph)
     mesh = obj.data
     n_verts = len(mesh.vertices)
+    if n_verts == 0:
+        return
     ao_vals = [1.0] * n_verts
 
     for i, v in enumerate(mesh.vertices):
@@ -66,10 +78,10 @@ def bake_vertex_ao(obj, strength=0.32, max_dist=0.54):
             if loc is not None and dist is not None:
                 hits += 1.0 - (dist / max_dist) * 0.65
         occ = min(1.0, hits / len(_HEMI_DIRS))
-        ao_vals[i] = max(0.60, 1.0 - occ * strength)
+        ao_vals[i] = max(0.64, 1.0 - occ * strength)
 
-    if "Color" in mesh.color_attributes:
-        mesh.color_attributes.remove(mesh.color_attributes["Color"])
+    while len(mesh.color_attributes) > 0:
+        mesh.color_attributes.remove(mesh.color_attributes[0])
     attr = mesh.color_attributes.new(name="Color", type="BYTE_COLOR", domain="CORNER")
     for poly in mesh.polygons:
         for loop_idx in poly.loop_indices:
@@ -92,7 +104,7 @@ def get_bsdf(mat):
     return bsdf
 
 
-def make_mat(name, color, roughness=0.56, metallic=0.0, emission=None, emission_strength=0.0, coat=0.0):
+def make_mat(name, color, roughness=0.50, metallic=0.0, emission=None, emission_strength=0.0, coat=0.0):
     if name in bpy.data.materials:
         return bpy.data.materials[name]
     mat = bpy.data.materials.new(name)
@@ -112,6 +124,32 @@ def make_mat(name, color, roughness=0.56, metallic=0.0, emission=None, emission_
         elif inp.identifier == "Emission Strength" and emission is not None:
             inp.default_value = emission_strength
     return mat
+
+
+def studio_palette():
+    """Unified neutral architectural studio PBR materials shared across hardware & CC0 props."""
+    return {
+        "alabaster": make_mat("StudioCeramic", (0.945, 0.958, 0.975), roughness=0.46, coat=0.18),
+        "porcelain": make_mat("StudioPorcelain", (0.97, 0.98, 0.99), roughness=0.30, coat=0.35),
+        "cool_stone": make_mat("StudioStone", (0.85, 0.88, 0.92), roughness=0.52, coat=0.10),
+        "pale_ash": make_mat("StudioPaleAsh", (0.83, 0.85, 0.88), roughness=0.52),
+        "dove_slate": make_mat("StudioDoveSlate", (0.50, 0.56, 0.64), roughness=0.50, metallic=0.08),
+        "slate_metal": make_mat("StudioSlateMetal", (0.40, 0.46, 0.54), roughness=0.34, metallic=0.58),
+        "graphite": make_mat("StudioGraphite", (0.19, 0.23, 0.29), roughness=0.46, metallic=0.18),
+        "obsidian": make_mat("StudioObsidian", (0.12, 0.15, 0.20), roughness=0.42, metallic=0.15),
+        "tire": make_mat("StudioTire", (0.14, 0.16, 0.20), roughness=0.76),
+        "smoked_glass": make_mat("StudioSmokedGlass", (0.13, 0.18, 0.25), roughness=0.12, coat=0.82),
+        "frosted_glass": make_mat("StudioFrostedGlass", (0.78, 0.84, 0.90), roughness=0.16, coat=0.75),
+        "titanium": make_mat("StudioTitanium", (0.79, 0.83, 0.88), roughness=0.23, metallic=0.80),
+        "rotor": make_mat("RotorMetal", (0.84, 0.87, 0.91), roughness=0.24, metallic=0.72),
+        "upholstery": make_mat("StudioUpholstery", (0.31, 0.37, 0.45), roughness=0.74),
+        "pillow_teal": make_mat("StudioPillowTeal", (0.32, 0.52, 0.49), roughness=0.72),
+        "bark": make_mat("StudioSilverBark", (0.35, 0.34, 0.33), roughness=0.78),
+        "soil": make_mat("StudioSoil", (0.20, 0.22, 0.25), roughness=0.88),
+        "foliage_deep": make_mat("LeafDeep", (0.21, 0.40, 0.33), roughness=0.70),
+        "foliage_mid": make_mat("LeafMid", (0.28, 0.50, 0.40), roughness=0.68),
+        "foliage_light": make_mat("LeafLight", (0.37, 0.58, 0.47), roughness=0.66),
+    }
 
 
 def assign_mat(obj, mat):
@@ -205,7 +243,7 @@ def add_torus(name, major_r, minor_r, loc=(0, 0, 0), rot=(0, 0, 0), major_segs=2
 
 
 def join_objects(objs, name):
-    objs = [o for o in objs if o is not None]
+    objs = [o for o in objs if o is not None and o.type == "MESH"]
     if not objs:
         return None
     bpy.ops.object.select_all(action="DESELECT")
@@ -243,7 +281,17 @@ def parent_keep_transform(child, parent):
     bpy.ops.object.parent_set(type="OBJECT", keep_transform=True)
 
 
+def purge_images_and_unused_materials():
+    """Ensure exported GLBs use pure PBR materials + vertex AO with zero embedded texture bloat."""
+    for img in list(bpy.data.images):
+        bpy.data.images.remove(img)
+    for mat in list(bpy.data.materials):
+        if mat.users == 0:
+            bpy.data.materials.remove(mat)
+
+
 def export_glb(filename):
+    purge_images_and_unused_materials()
     path = os.path.join(OUT_DIR, filename)
     bpy.ops.export_scene.gltf(
         filepath=path,
@@ -258,6 +306,142 @@ def export_glb(filename):
     )
     size_kb = os.path.getsize(path) / 1024
     print(f"EXPORTED {filename}: {size_kb:.1f} KB")
+
+
+def import_cc0_meshes(rel_path):
+    """Import a CC0 `.glb` from `compute-3d/assets-src/cc0/` and bake world transforms onto its meshes."""
+    before_objs = set(bpy.data.objects)
+    before_imgs = set(bpy.data.images)
+    full_path = os.path.join(CC0_DIR, rel_path)
+    bpy.ops.import_scene.gltf(filepath=full_path)
+    bpy.context.view_layer.update()
+
+    new_objs = [o for o in bpy.data.objects if o not in before_objs]
+    new_imgs = [im for im in bpy.data.images if im not in before_imgs and im.size[0] > 0]
+    atlas_img = new_imgs[0] if new_imgs else None
+
+    meshes = []
+    empties = []
+    for o in new_objs:
+        if o.type == "MESH":
+            mw = o.matrix_world.copy()
+            o.parent = None
+            o.matrix_world = mw
+            meshes.append(o)
+        else:
+            empties.append(o)
+
+    for e in empties:
+        bpy.data.objects.remove(e, do_unlink=True)
+
+    if meshes:
+        bpy.ops.object.select_all(action="DESELECT")
+        for m in meshes:
+            m.select_set(True)
+        bpy.context.view_layer.objects.active = meshes[0]
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+    return meshes, atlas_img
+
+
+def transform_meshes(meshes, scale=(1.0, 1.0, 1.0), rot=(0.0, 0.0, 0.0), loc=(0.0, 0.0, 0.0), center_xy=False, ground_z=False):
+    """Deterministically center/ground, scale, rotate, and place imported CC0 mesh groups."""
+    if not meshes:
+        return
+    if isinstance(scale, (int, float)):
+        scale = (float(scale), float(scale), float(scale))
+
+    pts = [m.matrix_world @ Vector(c) for m in meshes for c in m.bound_box]
+    min_x = min(p.x for p in pts)
+    max_x = max(p.x for p in pts)
+    min_y = min(p.y for p in pts)
+    max_y = max(p.y for p in pts)
+    min_z = min(p.z for p in pts)
+
+    dx = -0.5 * (min_x + max_x) if center_xy else 0.0
+    dy = -0.5 * (min_y + max_y) if center_xy else 0.0
+    dz = -min_z if ground_z else 0.0
+
+    mat_shift = Matrix.Translation(Vector((dx, dy, dz)))
+    mat_scale = Matrix.Diagonal((scale[0], scale[1], scale[2], 1.0))
+    mat_rot = Euler(rot, "XYZ").to_matrix().to_4x4()
+    mat_loc = Matrix.Translation(Vector(loc))
+    xform = mat_loc @ mat_rot @ mat_scale @ mat_shift
+
+    for m in meshes:
+        m.data.transform(xform)
+        m.data.update()
+
+
+def remap_kenney_materials(meshes, pal, custom_overrides=None):
+    """Replace Kenney's warm-orange wood & red carpet slots with our unified architectural studio palette."""
+    slot_map = {
+        "wood": pal["pale_ash"],
+        "woodDark": pal["dove_slate"],
+        "woodBark": pal["bark"],
+        "metal": pal["titanium"],
+        "metalLight": pal["alabaster"],
+        "metalMedium": pal["slate_metal"],
+        "metalDark": pal["graphite"],
+        "glass": pal["frosted_glass"],
+        "carpet": pal["upholstery"],
+        "carpetWhite": pal["porcelain"],
+        "plant": pal["foliage_mid"],
+        "leafsGreen": pal["foliage_mid"],
+    }
+    if custom_overrides:
+        slot_map.update(custom_overrides)
+
+    for m in meshes:
+        for i, mat in enumerate(m.data.materials):
+            if mat is None:
+                m.data.materials[i] = pal["alabaster"]
+                continue
+            base_name = mat.name.split(".")[0]
+            m.data.materials[i] = slot_map.get(base_name, pal["alabaster"])
+
+
+def remap_kaykit_uv_to_pbr(meshes, atlas_img, classifier_fn):
+    """
+    Sample each polygon's UV centroid from the KayKit palette atlas, assign exact PBR materials
+    via `classifier_fn(obj, poly, r, g, b, h, s, v)`, and strip UVs so zero PNG textures remain.
+    """
+    px = list(atlas_img.pixels) if atlas_img is not None else None
+    w = atlas_img.size[0] if atlas_img is not None else 0
+    h_px = atlas_img.size[1] if atlas_img is not None else 0
+
+    for obj in meshes:
+        mesh = obj.data
+        uv_layer = mesh.uv_layers.active
+        chosen_mats = []
+        mat_to_slot = {}
+        poly_slot_indices = []
+
+        for poly in mesh.polygons:
+            r, g, b = 0.75, 0.78, 0.82
+            if px is not None and uv_layer is not None and len(poly.loop_indices) > 0:
+                u = sum(uv_layer.data[li].uv.x for li in poly.loop_indices) / len(poly.loop_indices)
+                v_uv = sum(uv_layer.data[li].uv.y for li in poly.loop_indices) / len(poly.loop_indices)
+                ix = max(0, min(w - 1, int((u % 1.0) * w)))
+                iy = max(0, min(h_px - 1, int((v_uv % 1.0) * h_px)))
+                idx = (iy * w + ix) * 4
+                r, g, b = px[idx], px[idx + 1], px[idx + 2]
+
+            hue, sat, val = colorsys.rgb_to_hsv(r, g, b)
+            target_mat = classifier_fn(obj, poly, r, g, b, hue, sat, val)
+            if target_mat.name not in mat_to_slot:
+                mat_to_slot[target_mat.name] = len(chosen_mats)
+                chosen_mats.append(target_mat)
+            poly_slot_indices.append(mat_to_slot[target_mat.name])
+
+        mesh.materials.clear()
+        for cm in chosen_mats:
+            mesh.materials.append(cm)
+        for poly, slot_idx in zip(mesh.polygons, poly_slot_indices):
+            poly.material_index = slot_idx
+
+        while len(mesh.uv_layers) > 0:
+            mesh.uv_layers.remove(mesh.uv_layers[0])
 
 
 def _make_fan_rotor(name, cx, cy, cz, radius, m_hub, m_blade, blade_count=6):
@@ -283,26 +467,30 @@ def _make_fan_rotor(name, cx, cy, cz, radius, m_hub, m_blade, blade_count=6):
     return rotor
 
 
+# ==============================================================================
+# 1. CHARACTERS & MASCOTS (Crisp Cleanroom Lab Coats + Titanium Hardware)
+# ==============================================================================
+
 def build_researcher():
     """
-    Two Point × POP MART Soft-Touch Matte Vinyl 2.1-head chibi researcher figurine.
+    Soft-Touch Matte Vinyl 2.1-head chibi researcher figurine in clean architectural lab coat & titanium specs.
     Dyeable materials: `ResearcherShirt`, `ResearcherAccent`, `IdBadge`.
     """
     reset_scene()
     m_shirt = make_mat("ResearcherShirt", (0.20, 0.58, 0.86), roughness=0.66, coat=0.06)
     m_accent = make_mat("ResearcherAccent", (0.20, 0.58, 0.86), roughness=0.62, coat=0.08)
-    m_coat = make_mat("LabCoat", (0.98, 0.96, 0.92), roughness=0.68, coat=0.05)
+    m_coat = make_mat("LabCoat", (0.955, 0.965, 0.98), roughness=0.66, coat=0.06)
     m_badge = make_mat("IdBadge", (0.26, 0.78, 0.96), roughness=0.26, emission=(0.22, 0.72, 0.95), emission_strength=0.45)
-    m_skin = make_mat("ResearcherSkin", (0.99, 0.85, 0.74), roughness=0.66, coat=0.06)
-    m_hair = make_mat("ResearcherHair", (0.27, 0.19, 0.15), roughness=0.72)
-    m_pants = make_mat("ResearcherPants", (0.25, 0.29, 0.36), roughness=0.72)
-    m_shoe = make_mat("ResearcherShoe", (0.96, 0.93, 0.88), roughness=0.56)
-    m_sole = make_mat("ResearcherSole", (0.76, 0.58, 0.40), roughness=0.68)
-    m_eye = make_mat("ResearcherEye", (0.10, 0.09, 0.11), roughness=0.08, coat=0.85)
+    m_skin = make_mat("ResearcherSkin", (0.97, 0.85, 0.77), roughness=0.66, coat=0.06)
+    m_hair = make_mat("ResearcherHair", (0.19, 0.21, 0.25), roughness=0.72)
+    m_pants = make_mat("ResearcherPants", (0.22, 0.26, 0.33), roughness=0.72)
+    m_shoe = make_mat("ResearcherShoe", (0.93, 0.95, 0.97), roughness=0.52)
+    m_sole = make_mat("ResearcherSole", (0.34, 0.39, 0.46), roughness=0.68)
+    m_eye = make_mat("ResearcherEye", (0.09, 0.10, 0.13), roughness=0.08, coat=0.85)
     m_spark = make_mat("EyeCatch", (1.0, 1.0, 1.0), roughness=0.05, emission=(1.0, 1.0, 1.0), emission_strength=0.65)
-    m_cheek = make_mat("ResearcherCheek", (0.97, 0.60, 0.56), roughness=0.74)
-    m_frame = make_mat("GlassesFrame", (0.82, 0.65, 0.36), roughness=0.24, metallic=0.84)
-    m_pocket = make_mat("CoatTrim", (0.89, 0.86, 0.80), roughness=0.64)
+    m_cheek = make_mat("ResearcherCheek", (0.93, 0.63, 0.63), roughness=0.74)
+    m_frame = make_mat("GlassesFrame", (0.78, 0.83, 0.88), roughness=0.22, metallic=0.84)
+    m_pocket = make_mat("CoatTrim", (0.83, 0.86, 0.90), roughness=0.62)
 
     left_leg = join_objects(
         [
@@ -337,7 +525,7 @@ def build_researcher():
     ]
     torso = join_objects(t_parts, "Torso")
     set_origin(torso, (0.0, 0.0, 0.20))
-    bake_vertex_ao(torso, strength=0.22, max_dist=0.28)
+    bake_vertex_ao(torso, strength=0.20, max_dist=0.28)
 
     h_parts = [
         add_sphere("HeadBall", 0.190, loc=(0.0, 0.0, 0.655), scale=(1.06, 1.0, 0.96), segs=26, rings=18, mat=m_skin),
@@ -375,7 +563,7 @@ def build_researcher():
         "Hair",
     )
     set_origin(hair, (0.0, 0.0, 0.655))
-    bake_vertex_ao(hair, strength=0.20, max_dist=0.25)
+    bake_vertex_ao(hair, strength=0.18, max_dist=0.25)
 
     glasses = join_objects(
         [
@@ -417,261 +605,17 @@ def build_researcher():
     export_glb("researcher.glb")
 
 
-def build_accel_pod_base():
-    """
-    Warm Museum Ivory & Natural Honey Oak GPU / PPU docking pod (`0.58 x 0.66`).
-    Center cylindrical glass well stays open for the dynamic glowing VRAM liquid cylinder.
-    """
-    reset_scene()
-    m_ceramic = make_mat("PodCeramic", (0.97, 0.945, 0.90), roughness=0.50, coat=0.18)
-    m_sage = make_mat("PodTrimSage", (0.45, 0.63, 0.56), roughness=0.52, metallic=0.08)
-    m_oak = make_mat("PodOak", (0.80, 0.62, 0.42), roughness=0.56)
-    m_brass = make_mat("PodBrass", (0.86, 0.68, 0.36), roughness=0.24, metallic=0.86)
-    m_blade = make_mat("RotorMetal", (0.90, 0.88, 0.84), roughness=0.24, metallic=0.65)
-
-    parts = [
-        add_box("PodPlinth", (0.58, 0.66, 0.12), loc=(0, 0.02, 0.06), mat=m_ceramic, bevel=0.036, segs=3),
-        add_box("PlinthBand", (0.54, 0.62, 0.030), loc=(0, 0.02, 0.126), mat=m_oak, bevel=0.010),
-        add_cyl("WellBase", 0.220, 0.046, loc=(0, 0.04, 0.155), verts=28, mat=m_sage, bevel=0.008),
-        add_torus("WellCollar", 0.210, 0.021, loc=(0, 0.04, 0.175), major_segs=28, minor_segs=10, mat=m_brass),
-        add_cyl("PostFL", 0.019, 0.67, loc=(-0.19, -0.14, 0.505), verts=14, mat=m_ceramic),
-        add_cyl("PostFR", 0.019, 0.67, loc=(0.19, -0.14, 0.505), verts=14, mat=m_ceramic),
-        add_cyl("PostBL", 0.022, 0.67, loc=(-0.19, 0.22, 0.505), verts=14, mat=m_sage),
-        add_cyl("PostBR", 0.022, 0.67, loc=(0.19, 0.22, 0.505), verts=14, mat=m_sage),
-        add_box("RearSpine", (0.34, 0.078, 0.62), loc=(0, 0.25, 0.49), mat=m_ceramic, bevel=0.018),
-        add_cyl("TopCapRim", 0.232, 0.055, loc=(0, 0.04, 0.855), verts=28, mat=m_ceramic, bevel=0.016),
-        add_torus("TopShroud", 0.205, 0.022, loc=(0, 0.04, 0.888), major_segs=28, minor_segs=10, mat=m_sage),
-        add_box("ConsolePedestal", (0.28, 0.09, 0.22), loc=(0, -0.245, 0.17), mat=m_sage, bevel=0.014),
-        add_box("ConsoleDesk", (0.43, 0.175, 0.038), loc=(0, -0.26, 0.295), rot=(0.24, 0, 0), mat=m_oak, bevel=0.012),
-    ]
-    for fi in range(5):
-        parts.append(
-            add_box(f"RearFin{fi}", (0.28, 0.034, 0.024), loc=(0, 0.295, 0.28 + fi * 0.10), mat=m_brass, bevel=0.004)
-        )
-
-    pod_body = join_objects(parts, "PodBody")
-    bake_vertex_ao(pod_body, strength=0.32, max_dist=0.45)
-    rotor = _make_fan_rotor("PodRotor", 0.0, 0.04, 0.892, 0.172, m_brass, m_blade, blade_count=6)
-    ring = add_torus("PodRotorRing", 0.168, 0.010, loc=(0, 0.04, 0.898), major_segs=24, minor_segs=6, mat=m_brass)
-    rotor_all = join_objects([rotor, ring], "PodRotor")
-    set_origin(rotor_all, (0.0, 0.04, 0.892))
-    export_glb("accel_pod_base.glb")
-
-
-def build_llm_reactor_dome():
-    """
-    Two Point Museum Hero Rotunda Exhibit Pedestal for public LLM inference service.
-    Warm travertine stone, honey-oak circular parquet deck, satin brass buttresses & dual gimbal rings.
-    """
-    reset_scene()
-    m_stone = make_mat("ObsStone", (0.965, 0.94, 0.89), roughness=0.52, coat=0.14)
-    m_sage = make_mat("ObsSage", (0.43, 0.62, 0.55), roughness=0.50, metallic=0.10)
-    m_oak = make_mat("ObsOak", (0.79, 0.61, 0.41), roughness=0.55)
-    m_brass = make_mat("ObsBrass", (0.86, 0.68, 0.36), roughness=0.22, metallic=0.88)
-    m_cobalt = make_mat(
-        "ReactorCobalt",
-        (0.14, 0.64, 0.94),
-        roughness=0.18,
-        emission=(0.14, 0.66, 0.98),
-        emission_strength=1.55,
-    )
-
-    parts = [
-        add_cyl("OctaPlinth", 1.38, 0.14, loc=(0, 0, 0.07), verts=24, mat=m_stone, bevel=0.030),
-        add_torus("PlinthBrassTrim", 1.37, 0.018, loc=(0, 0, 0.135), major_segs=36, minor_segs=8, mat=m_brass),
-        add_cyl("OakDeck", 1.24, 0.06, loc=(0, 0, 0.165), verts=28, mat=m_oak, bevel=0.014),
-        add_cyl("InnerStage", 1.08, 0.09, loc=(0, 0, 0.23), verts=28, mat=m_stone, bevel=0.018),
-        add_torus("DomeFlange", 1.04, 0.045, loc=(0, 0, 0.275), major_segs=36, minor_segs=10, mat=m_brass),
-        add_cyl("CorePedestal", 0.34, 0.28, loc=(0, 0, 0.38), verts=20, mat=m_sage, bevel=0.020),
-    ]
-    for i in range(6):
-        ang = i * (math.pi / 3.0)
-        rx = math.cos(ang) * 0.72
-        ry = math.sin(ang) * 0.72
-        parts.append(
-            add_box(f"TensorUnit_{i}", (0.38, 0.16, 0.22), loc=(rx, ry, 0.37), rot=(0, 0, ang), mat=m_stone, bevel=0.018)
-        )
-        parts.append(
-            add_box(f"TensorBus_{i}", (0.34, 0.05, 0.042), loc=(rx * 0.88, ry * 0.88, 0.49), rot=(0, 0, ang), mat=m_cobalt, bevel=0.006)
-        )
-        bx = math.cos(ang + math.pi / 6.0) * 1.02
-        by = math.sin(ang + math.pi / 6.0) * 1.02
-        parts.append(
-            add_box(
-                f"Buttress_{i}",
-                (0.065, 0.085, 0.32),
-                loc=(bx, by, 0.40),
-                rot=(0.0, 0.0, ang + math.pi / 6.0),
-                mat=m_brass,
-                bevel=0.010,
-            )
-        )
-
-    reactor_base = join_objects(parts, "ReactorBase")
-    bake_vertex_ao(reactor_base, strength=0.30, max_dist=0.58)
-
-    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.26, location=(0, 0, 1.00))
-    core = bpy.context.active_object
-    core.name = "ReactorCore"
-    assign_mat(core, m_cobalt)
-    set_origin(core, (0, 0, 1.00))
-
-    ring_outer = add_torus(
-        "FluxRingOuter", 0.50, 0.025, loc=(0, 0, 1.00), rot=(0.45, 0.2, 0), major_segs=32, minor_segs=10, mat=m_brass
-    )
-    set_origin(ring_outer, (0, 0, 1.00))
-
-    ring_inner = add_torus(
-        "FluxRingInner", 0.37, 0.020, loc=(0, 0, 1.00), rot=(-0.4, 0.5, 0), major_segs=28, minor_segs=8, mat=m_sage
-    )
-    set_origin(ring_inner, (0, 0, 1.00))
-
-    export_glb("llm_reactor_dome.glb")
-
-
-def build_bigmem_tower():
-    """Warm Museum Ivory & Honey Oak BigMem showcase pavilion (`1.12 x 0.90 x 1.66`)."""
-    reset_scene()
-    m_ceramic = make_mat("BigMemCeramic", (0.97, 0.945, 0.90), roughness=0.50, coat=0.16)
-    m_oak = make_mat("BigMemOak", (0.80, 0.62, 0.42), roughness=0.56)
-    m_sage = make_mat("BigMemSage", (0.45, 0.63, 0.56), roughness=0.52, metallic=0.08)
-    m_dark = make_mat("BigMemInset", (0.18, 0.21, 0.28), roughness=0.56)
-    m_brass = make_mat("BigMemBrass", (0.86, 0.68, 0.36), roughness=0.24, metallic=0.86)
-    m_blade = make_mat("BigMemBlade", (0.90, 0.88, 0.84), roughness=0.24, metallic=0.68)
-
-    parts = [
-        add_box("BasePlinth", (1.14, 0.92, 0.12), loc=(0, 0, 0.06), mat=m_oak, bevel=0.026, segs=3),
-        add_box("RearCore", (1.02, 0.42, 1.46), loc=(0, 0.20, 0.85), mat=m_ceramic, bevel=0.032, segs=3),
-        add_box("SideFinL", (0.11, 0.82, 1.46), loc=(-0.47, 0.01, 0.85), mat=m_ceramic, bevel=0.024, segs=3),
-        add_box("SideFinR", (0.11, 0.82, 1.46), loc=(0.47, 0.01, 0.85), mat=m_ceramic, bevel=0.024, segs=3),
-        add_box("RoofCap", (1.10, 0.88, 0.12), loc=(0, 0.01, 1.56), mat=m_ceramic, bevel=0.028, segs=3),
-        add_box("RoofTrim", (1.12, 0.90, 0.034), loc=(0, 0.01, 1.62), mat=m_oak, bevel=0.010),
-        add_box("BayFloor", (0.84, 0.40, 0.06), loc=(0, -0.17, 0.14), mat=m_dark, bevel=0.008),
-        add_box("BayBack", (0.84, 0.04, 1.32), loc=(0, 0.01, 0.84), mat=m_dark, bevel=0.006),
-        add_cyl("PipeL", 0.022, 1.36, loc=(-0.39, -0.34, 0.84), verts=14, mat=m_brass),
-        add_cyl("PipeR", 0.022, 1.36, loc=(0.39, -0.34, 0.84), verts=14, mat=m_brass),
-        add_torus("ShroudL", 0.19, 0.024, loc=(-0.25, 0.04, 1.645), major_segs=24, minor_segs=8, mat=m_sage),
-        add_torus("ShroudR", 0.19, 0.024, loc=(0.25, 0.04, 1.645), major_segs=24, minor_segs=8, mat=m_sage),
-    ]
-    bm_body = join_objects(parts, "BigMemBody")
-    bake_vertex_ao(bm_body, strength=0.34, max_dist=0.56)
-    _make_fan_rotor("FanL", -0.25, 0.04, 1.645, 0.16, m_brass, m_blade, blade_count=6)
-    _make_fan_rotor("FanR", 0.25, 0.04, 1.645, 0.16, m_brass, m_blade, blade_count=6)
-    export_glb("bigmem_tower.glb")
-
-
-def build_cpu_blade_rack():
-    """Warm Ivory & Honey Oak campus compute blade cabinet (`0.84 x 0.78 x 1.38`)."""
-    reset_scene()
-    m_ceramic = make_mat("RackCeramic", (0.97, 0.945, 0.90), roughness=0.50, coat=0.16)
-    m_oak = make_mat("RackOak", (0.80, 0.62, 0.42), roughness=0.56)
-    m_inset = make_mat("RackInset", (0.20, 0.24, 0.31), roughness=0.54)
-    m_brass = make_mat("RackBrass", (0.86, 0.68, 0.36), roughness=0.25, metallic=0.85)
-    m_sage = make_mat("RackSage", (0.45, 0.63, 0.56), roughness=0.50, metallic=0.08)
-    m_blade = make_mat("RackFanMetal", (0.90, 0.88, 0.84), roughness=0.24, metallic=0.68)
-
-    parts = [
-        add_box("RackPlinth", (0.86, 0.80, 0.10), loc=(0, 0, 0.05), mat=m_oak, bevel=0.022),
-        add_box("RackShell", (0.80, 0.74, 1.24), loc=(0, 0.02, 0.72), mat=m_ceramic, bevel=0.032, segs=3),
-        add_box("RackRecess", (0.68, 0.08, 1.12), loc=(0, -0.325, 0.72), mat=m_inset, bevel=0.010),
-        add_box("RackCrown", (0.84, 0.78, 0.055), loc=(0, 0.02, 1.35), mat=m_sage, bevel=0.014),
-        add_torus("TopShroud", 0.20, 0.024, loc=(0, 0.02, 1.385), major_segs=24, minor_segs=8, mat=m_oak),
-    ]
-    for bi in range(8):
-        bz = 0.22 + bi * 0.132
-        parts.append(add_box(f"Handle_{bi}", (0.068, 0.028, 0.048), loc=(-0.28, -0.37, bz), mat=m_brass, bevel=0.005))
-
-    rack_body = join_objects(parts, "CpuRackBody")
-    bake_vertex_ao(rack_body, strength=0.32, max_dist=0.48)
-    _make_fan_rotor("RackFan", 0.0, 0.02, 1.385, 0.17, m_brass, m_blade, blade_count=6)
-    export_glb("cpu_blade_rack.glb")
-
-
-def build_storage_silo():
-    """Warm Ivory, Sage Dome & Honey Oak transparent data silo (`r ~ 0.62, h ~ 1.72`)."""
-    reset_scene()
-    m_ceramic = make_mat("SiloCeramic", (0.97, 0.945, 0.90), roughness=0.48, coat=0.18)
-    m_oak = make_mat("SiloOak", (0.80, 0.62, 0.42), roughness=0.56)
-    m_sage = make_mat("SiloSage", (0.45, 0.63, 0.56), roughness=0.52)
-    m_brass = make_mat("SiloBrass", (0.86, 0.68, 0.36), roughness=0.24, metallic=0.88)
-
-    parts = [
-        add_cyl("SiloPlinth", 0.72, 0.12, loc=(0, 0, 0.06), verts=28, mat=m_oak, bevel=0.024),
-        add_cyl("SiloRingBase", 0.60, 0.12, loc=(0, 0, 0.17), verts=28, mat=m_ceramic, bevel=0.018),
-        add_cyl("CapTop", 0.60, 0.12, loc=(0, 0, 1.38), verts=28, mat=m_ceramic, bevel=0.020),
-        add_sphere("SiloDome", 0.58, loc=(0, 0, 1.44), scale=(1.0, 1.0, 0.40), segs=28, rings=12, mat=m_sage),
-        add_cyl("BeaconMast", 0.04, 0.22, loc=(0, 0, 1.72), verts=14, mat=m_brass),
-        add_torus("BandLow", 0.57, 0.022, loc=(0, 0, 0.24), major_segs=28, minor_segs=8, mat=m_brass),
-        add_torus("BandMid", 0.57, 0.018, loc=(0, 0, 0.78), major_segs=28, minor_segs=8, mat=m_oak),
-        add_torus("BandHigh", 0.57, 0.022, loc=(0, 0, 1.32), major_segs=28, minor_segs=8, mat=m_brass),
-    ]
-    for ci in range(4):
-        ang = ci * (math.pi / 2.0) + math.pi / 4.0
-        parts.append(
-            add_cyl(f"Strut_{ci}", 0.044, 1.16, loc=(math.cos(ang) * 0.55, math.sin(ang) * 0.55, 0.78), verts=14, mat=m_ceramic)
-        )
-    parts.append(add_cyl("ValvePipe", 0.036, 0.90, loc=(0.62, -0.05, 0.62), verts=14, mat=m_brass))
-    parts.append(
-        add_torus("ValveWheel", 0.09, 0.016, loc=(0.68, -0.10, 0.68), rot=(0, math.radians(90), 0), major_segs=18, minor_segs=6, mat=m_brass)
-    )
-    silo = join_objects(parts, "StorageSilo")
-    bake_vertex_ao(silo, strength=0.30, max_dist=0.55)
-    export_glb("storage_silo.glb")
-
-
-def build_cold_vault():
-    """Museum archive bank-vault cabinet with warm ivory body, oak plinth, slate roof & locked brass wheel."""
-    reset_scene()
-    m_ceramic = make_mat("VaultCeramic", (0.965, 0.94, 0.895), roughness=0.52, coat=0.14)
-    m_oak = make_mat("VaultOak", (0.80, 0.62, 0.42), roughness=0.56)
-    m_roof = make_mat("VaultRoof", (0.35, 0.50, 0.58), roughness=0.56)
-    m_ice = make_mat("VaultIcePanel", (0.64, 0.78, 0.86), roughness=0.32, coat=0.30)
-    m_brass = make_mat("VaultBrass", (0.86, 0.68, 0.36), roughness=0.24, metallic=0.88)
-
-    parts = [
-        add_box("VaultPlinth", (1.10, 0.80, 0.11), loc=(0, 0, 0.055), mat=m_oak, bevel=0.024),
-        add_box("VaultBody", (1.02, 0.72, 1.18), loc=(0, 0.02, 0.69), mat=m_ceramic, bevel=0.032, segs=3),
-        add_box("RoofL", (0.64, 0.82, 0.10), loc=(-0.27, 0.02, 1.38), rot=(0, 0.34, 0), mat=m_roof, bevel=0.016),
-        add_box("RoofR", (0.64, 0.82, 0.10), loc=(0.27, 0.02, 1.38), rot=(0, -0.34, 0), mat=m_roof, bevel=0.016),
-        add_box("RoofRidge", (0.14, 0.84, 0.11), loc=(0, 0.02, 1.48), mat=m_brass, bevel=0.018),
-        add_box("DoorL", (0.41, 0.05, 0.98), loc=(-0.225, -0.345, 0.67), mat=m_ice, bevel=0.016),
-        add_box("DoorR", (0.41, 0.05, 0.98), loc=(0.225, -0.345, 0.67), mat=m_ice, bevel=0.016),
-        add_cyl("HingeL1", 0.022, 0.12, loc=(-0.45, -0.36, 0.92), verts=12, mat=m_brass),
-        add_cyl("HingeL2", 0.022, 0.12, loc=(-0.45, -0.36, 0.42), verts=12, mat=m_brass),
-        add_cyl("HingeR1", 0.022, 0.12, loc=(0.45, -0.36, 0.92), verts=12, mat=m_brass),
-        add_cyl("HingeR2", 0.022, 0.12, loc=(0.45, -0.36, 0.42), verts=12, mat=m_brass),
-        add_cyl("PerchPostL", 0.018, 0.10, loc=(-0.22, -0.10, 1.54), verts=10, mat=m_brass),
-        add_cyl("PerchPostR", 0.018, 0.10, loc=(0.22, -0.10, 1.54), verts=10, mat=m_brass),
-        add_cyl("PerchBar", 0.022, 0.54, loc=(0, -0.10, 1.59), rot=(0, math.radians(90), 0), verts=12, mat=m_brass),
-    ]
-    vault_body = join_objects(parts, "ColdVaultBody")
-    bake_vertex_ao(vault_body, strength=0.32, max_dist=0.54)
-
-    wheel_parts = [
-        add_torus("WheelRim", 0.12, 0.020, loc=(0.12, -0.385, 0.68), rot=(math.radians(90), 0, 0), major_segs=22, minor_segs=8, mat=m_brass),
-        add_cyl("WheelHub", 0.038, 0.045, loc=(0.12, -0.38, 0.68), rot=(math.radians(90), 0, 0), verts=14, mat=m_brass),
-    ]
-    for si in range(3):
-        ang = si * (math.pi / 3.0)
-        wheel_parts.append(
-            add_box(f"WheelSpoke_{si}", (0.21, 0.018, 0.020), loc=(0.12, -0.385, 0.68), rot=(0, ang, 0), mat=m_brass, bevel=0.003)
-        )
-    wheel = join_objects(wheel_parts, "VaultWheel")
-    set_origin(wheel, (0.12, -0.385, 0.68))
-    export_glb("cold_vault.glb")
-
-
 def build_ledger_owl():
-    """Soft-touch vinyl Campus Ledger Owl mascot with brass spectacles and teal scarf."""
+    """Snowy-Slate Ledger Owl mascot with brushed titanium spectacles and cool teal scarf."""
     reset_scene()
-    m_plumage = make_mat("OwlPlumage", (0.48, 0.37, 0.29), roughness=0.72)
-    m_wing = make_mat("OwlWing", (0.37, 0.28, 0.22), roughness=0.70)
-    m_belly = make_mat("OwlBelly", (0.97, 0.93, 0.85), roughness=0.74)
-    m_scarf = make_mat("OwlScarf", (0.18, 0.56, 0.64), roughness=0.66)
-    m_gold = make_mat("OwlEyeGold", (0.98, 0.80, 0.26), roughness=0.14, emission=(0.98, 0.76, 0.20), emission_strength=0.45)
-    m_pupil = make_mat("OwlPupil", (0.10, 0.09, 0.11), roughness=0.08)
-    m_beak = make_mat("OwlBeak", (0.90, 0.66, 0.28), roughness=0.38, metallic=0.15)
-    m_brass = make_mat("OwlSpecs", (0.86, 0.68, 0.34), roughness=0.24, metallic=0.88)
+    m_plumage = make_mat("OwlPlumage", (0.42, 0.46, 0.52), roughness=0.72)
+    m_wing = make_mat("OwlWing", (0.29, 0.33, 0.39), roughness=0.70)
+    m_belly = make_mat("OwlBelly", (0.93, 0.95, 0.97), roughness=0.74)
+    m_scarf = make_mat("OwlScarf", (0.18, 0.54, 0.62), roughness=0.66)
+    m_gold = make_mat("OwlEyeGold", (0.96, 0.78, 0.28), roughness=0.14, emission=(0.96, 0.76, 0.22), emission_strength=0.42)
+    m_pupil = make_mat("OwlPupil", (0.09, 0.10, 0.12), roughness=0.08)
+    m_beak = make_mat("OwlBeak", (0.36, 0.40, 0.46), roughness=0.38, metallic=0.20)
+    m_titanium = make_mat("OwlSpecs", (0.80, 0.84, 0.89), roughness=0.22, metallic=0.84)
 
     talons = [
         add_sphere(f"Talon_{sx}", 0.036, loc=(sx, -0.025, 0.024), scale=(0.8, 1.35, 0.55), segs=12, rings=8, mat=m_beak)
@@ -706,8 +650,8 @@ def build_ledger_owl():
         add_cone("TuftL", 0.036, 0.006, 0.095, loc=(-0.100, -0.01, 0.492), rot=(0.12, -0.38, 0), verts=12, mat=m_wing),
         add_cone("TuftR", 0.036, 0.006, 0.095, loc=(0.100, -0.01, 0.492), rot=(0.12, 0.38, 0), verts=12, mat=m_wing),
         add_cone("Beak", 0.026, 0.004, 0.064, loc=(0.0, -0.138, 0.358), rot=(math.radians(102), 0, 0), verts=12, mat=m_beak),
-        add_torus("SpecL", 0.044, 0.005, loc=(-0.054, -0.122, 0.386), rot=(math.radians(90), 0, 0), major_segs=18, minor_segs=6, mat=m_brass),
-        add_torus("SpecR", 0.044, 0.005, loc=(0.054, -0.122, 0.386), rot=(math.radians(90), 0, 0), major_segs=18, minor_segs=6, mat=m_brass),
+        add_torus("SpecL", 0.044, 0.005, loc=(-0.054, -0.122, 0.386), rot=(math.radians(90), 0, 0), major_segs=18, minor_segs=6, mat=m_titanium),
+        add_torus("SpecR", 0.044, 0.005, loc=(0.054, -0.122, 0.386), rot=(math.radians(90), 0, 0), major_segs=18, minor_segs=6, mat=m_titanium),
     ]
     owl_head = join_objects(head_parts, "OwlHead")
     set_origin(owl_head, (0.0, 0.0, 0.290))
@@ -731,12 +675,12 @@ def build_ledger_owl():
 
 
 def build_xunxun_rabbit():
-    """Soft-touch matte vinyl Courier Rabbit mascot with sage-mint neckerchief."""
+    """Crisp Snow-Alabaster matte vinyl Courier Rabbit mascot with cool sage-teal neckerchief."""
     reset_scene()
-    m_fur = make_mat("BunnyFur", (0.985, 0.96, 0.915), roughness=0.72)
-    m_ear_in = make_mat("BunnyPink", (0.96, 0.68, 0.68), roughness=0.74)
-    m_scarf = make_mat("BunnyScarf", (0.20, 0.66, 0.56), roughness=0.66)
-    m_eye = make_mat("BunnyEye", (0.10, 0.09, 0.11), roughness=0.08, coat=0.8)
+    m_fur = make_mat("BunnyFur", (0.955, 0.965, 0.98), roughness=0.72)
+    m_ear_in = make_mat("BunnyPink", (0.92, 0.68, 0.72), roughness=0.74)
+    m_scarf = make_mat("BunnyScarf", (0.20, 0.60, 0.55), roughness=0.66)
+    m_eye = make_mat("BunnyEye", (0.09, 0.10, 0.12), roughness=0.08, coat=0.8)
 
     body = join_objects(
         [
@@ -809,194 +753,282 @@ def build_xunxun_rabbit():
     export_glb("xunxun_rabbit.glb")
 
 
-def build_campus_tree():
-    """Two Point Museum sculpted topiary tree in warm terracotta & honey-oak planter box."""
-    reset_scene()
-    m_oak = make_mat("PlanterOak", (0.79, 0.61, 0.40), roughness=0.56)
-    m_terra = make_mat("PlanterTerracotta", (0.81, 0.49, 0.36), roughness=0.66)
-    m_rim = make_mat("PlanterCeramic", (0.96, 0.935, 0.88), roughness=0.54, coat=0.12)
-    m_soil = make_mat("PlanterSoil", (0.36, 0.28, 0.22), roughness=0.88)
-    m_pebble = make_mat("PlanterPebble", (0.84, 0.81, 0.75), roughness=0.62)
-    m_trunk = make_mat("TreeTrunk", (0.49, 0.35, 0.24), roughness=0.76)
-    m_leaf_deep = make_mat("LeafDeep", (0.25, 0.54, 0.39), roughness=0.70)
-    m_leaf_mid = make_mat("LeafMid", (0.36, 0.67, 0.46), roughness=0.68)
-    m_leaf_light = make_mat("LeafLight", (0.50, 0.77, 0.51), roughness=0.66)
-    m_leaf_warm = make_mat("LeafWarm", (0.64, 0.83, 0.49), roughness=0.64)
+# ==============================================================================
+# 2. COMPUTE & STORAGE HARDWARE (Unified Cleanroom Alabaster + Slate + Titanium)
+# ==============================================================================
 
-    planter_parts = [
-        add_box("PlanterBase", (0.70, 0.70, 0.055), loc=(0, 0, 0.028), mat=m_oak, bevel=0.016, segs=2),
-        add_box("PlanterBody", (0.64, 0.64, 0.16), loc=(0, 0, 0.13), mat=m_terra, bevel=0.032, segs=3),
-        add_box("PlanterLip", (0.69, 0.69, 0.040), loc=(0, 0, 0.21), mat=m_rim, bevel=0.014, segs=2),
-        add_box("Soil", (0.54, 0.54, 0.036), loc=(0, 0, 0.216), mat=m_soil, bevel=0.008),
-        add_sphere("Pebble1", 0.044, loc=(-0.15, -0.14, 0.235), scale=(1.2, 0.9, 0.55), segs=10, rings=6, mat=m_pebble),
-        add_sphere("Pebble2", 0.038, loc=(0.16, -0.11, 0.235), scale=(1.1, 1.0, 0.52), segs=10, rings=6, mat=m_pebble),
-        add_sphere("Pebble3", 0.040, loc=(0.08, 0.16, 0.235), scale=(1.0, 1.2, 0.52), segs=10, rings=6, mat=m_pebble),
-    ]
-    planter = join_objects(planter_parts, "TreePlanter")
-    bake_vertex_ao(planter, strength=0.30, max_dist=0.38)
-
-    canopy_parts = [
-        add_cone("TrunkMain", 0.072, 0.042, 0.58, loc=(0, 0, 0.47), verts=14, mat=m_trunk),
-        add_cone("BranchL", 0.035, 0.018, 0.26, loc=(-0.09, -0.02, 0.66), rot=(0.08, -0.58, 0.0), verts=10, mat=m_trunk),
-        add_cone("BranchR", 0.033, 0.016, 0.24, loc=(0.09, 0.03, 0.70), rot=(-0.10, 0.52, 0.0), verts=10, mat=m_trunk),
-        add_sphere("CrownCore", 0.27, loc=(0.0, 0.0, 0.83), scale=(1.10, 1.04, 0.88), segs=18, rings=12, mat=m_leaf_deep),
-        add_sphere("CrownUpper", 0.24, loc=(-0.04, 0.03, 1.07), scale=(1.05, 0.98, 0.90), segs=18, rings=12, mat=m_leaf_light),
-        add_sphere("CrownApex", 0.17, loc=(0.03, -0.02, 1.25), scale=(1.06, 0.98, 0.86), segs=16, rings=10, mat=m_leaf_warm),
-        add_sphere("CrownEast", 0.20, loc=(0.22, -0.04, 0.90), scale=(1.06, 0.96, 0.88), segs=16, rings=10, mat=m_leaf_mid),
-        add_sphere("CrownWest", 0.19, loc=(-0.22, 0.04, 0.86), scale=(1.04, 0.98, 0.86), segs=16, rings=10, mat=m_leaf_mid),
-        add_sphere("CrownFront", 0.17, loc=(-0.11, -0.19, 0.79), scale=(1.05, 0.95, 0.86), segs=14, rings=10, mat=m_leaf_light),
-        add_sphere("CrownBack", 0.18, loc=(0.11, 0.18, 0.85), scale=(1.02, 0.96, 0.88), segs=14, rings=10, mat=m_leaf_deep),
-        add_sphere("CrownSunL", 0.15, loc=(-0.16, -0.08, 1.02), scale=(1.06, 0.96, 0.84), segs=14, rings=10, mat=m_leaf_warm),
-        add_sphere("CrownSunR", 0.14, loc=(0.17, 0.06, 1.04), scale=(1.04, 0.96, 0.84), segs=14, rings=10, mat=m_leaf_light),
-    ]
-    canopy = join_objects(canopy_parts, "TreeCanopy")
-    set_origin(canopy, (0.0, 0.0, 0.22))
-    bake_vertex_ao(canopy, strength=0.34, max_dist=0.46)
-    export_glb("campus_tree.glb")
-
-
-def build_data_shuttle():
-    """Tactile warm-ivory & brass miniature courier pod carrying faction-dyed `ShuttleAccent` data crate."""
-    reset_scene()
-    m_shell = make_mat("ShuttleShell", (0.97, 0.95, 0.90), roughness=0.44, coat=0.28)
-    m_dark = make_mat("ShuttleGlass", (0.18, 0.23, 0.30), roughness=0.14, coat=0.65)
-    m_accent = make_mat(
-        "ShuttleAccent",
-        (0.20, 0.62, 0.92),
-        roughness=0.24,
-        emission=(0.20, 0.62, 0.92),
-        emission_strength=0.95,
-    )
-    m_brass = make_mat("ShuttleBrass", (0.86, 0.68, 0.36), roughness=0.24, metallic=0.86)
-
-    parts = [
-        add_box("Skid", (0.25, 0.38, 0.04), loc=(0, 0, 0.03), mat=m_brass, bevel=0.014, segs=2),
-        add_box("Hull", (0.28, 0.44, 0.12), loc=(0, 0, 0.10), mat=m_shell, bevel=0.044, segs=3),
-        add_box("CabGlass", (0.22, 0.14, 0.07), loc=(0, -0.10, 0.17), mat=m_dark, bevel=0.022, segs=2),
-        add_box("DataStripe", (0.295, 0.22, 0.038), loc=(0, 0.06, 0.12), mat=m_accent, bevel=0.010, segs=2),
-        add_box("DataCrate", (0.19, 0.19, 0.13), loc=(0, 0.08, 0.21), mat=m_accent, bevel=0.026, segs=2),
-    ]
-    shuttle = join_objects(parts, "DataShuttle")
-    bake_vertex_ao(shuttle, strength=0.24, max_dist=0.30)
-    export_glb("data_shuttle.glb")
-
-
-def build_campus_lounge_props():
+def build_accel_pod_base():
     """
-    Two Point Campus Storytelling Lounge Ensemble (placed against West Cutaway Wall by Slurm Lounge):
-    1) Retro-modern Sage & Cream Espresso / Energy-Drink Vending Machine (`x = -0.62`)
-    2) Wall-mounted Honey-Oak Research Kanban Whiteboard with sticky notes (`x = +0.44, z = 0.72..1.42`)
-    3) Sculpted Terracotta & Cream Monstera Plant (`x = +1.18`)
-    Built facing -Y (front -> +Z in Three.js; rotate +90 deg around Y in Three.js to face +X into room!).
+    Satin Alabaster, Anodized Graphite & Brushed Titanium GPU / PPU docking pod (`0.58 x 0.66`).
+    Center cylindrical glass well stays open for the dynamic glowing VRAM liquid cylinder.
     """
     reset_scene()
-    m_cream = make_mat("LoungeCream", (0.97, 0.945, 0.89), roughness=0.56, coat=0.14)
-    m_sage = make_mat("LoungeSage", (0.43, 0.64, 0.56), roughness=0.54)
-    m_oak = make_mat("PlanterOak", (0.80, 0.62, 0.42), roughness=0.56)
-    m_terra = make_mat("LoungeTerracotta", (0.81, 0.48, 0.35), roughness=0.64)
-    m_brass = make_mat("LoungeBrass", (0.86, 0.68, 0.36), roughness=0.24, metallic=0.86)
-    m_dark = make_mat("LoungeInset", (0.16, 0.20, 0.26), roughness=0.46)
-    m_glow = make_mat("VendingGlow", (1.0, 0.95, 0.84), roughness=0.20, emission=(1.0, 0.92, 0.74), emission_strength=0.65)
-    m_board = make_mat("WhiteboardSurface", (0.99, 0.985, 0.97), roughness=0.32, coat=0.40)
-    m_note_amber = make_mat("NoteAmber", (0.98, 0.76, 0.28), roughness=0.66)
-    m_note_coral = make_mat("NoteCoral", (0.96, 0.46, 0.38), roughness=0.66)
-    m_note_mint = make_mat("NoteMint", (0.26, 0.78, 0.62), roughness=0.66)
-    m_note_sky = make_mat("NoteSky", (0.28, 0.64, 0.94), roughness=0.66)
-    m_leaf = make_mat("LeafMid", (0.32, 0.64, 0.44), roughness=0.64)
+    pal = studio_palette()
+    m_ceramic = pal["alabaster"]
+    m_slate = pal["dove_slate"]
+    m_graphite = pal["graphite"]
+    m_titanium = pal["titanium"]
+    m_blade = pal["rotor"]
 
     parts = [
-        # 1. Retro-Modern Vending & Espresso Kiosk at x = -0.62
-        add_box("VendPlinth", (0.64, 0.46, 0.08), loc=(-0.62, 0.0, 0.04), mat=m_oak, bevel=0.018),
-        add_box("VendBody", (0.62, 0.44, 1.12), loc=(-0.62, 0.01, 0.63), mat=m_sage, bevel=0.042, segs=3),
-        add_box("VendRoof", (0.65, 0.47, 0.06), loc=(-0.62, 0.01, 1.21), mat=m_cream, bevel=0.022),
-        add_box("VendWindowFrame", (0.40, 0.04, 0.56), loc=(-0.69, -0.205, 0.80), mat=m_cream, bevel=0.012),
-        add_box("VendWindowBack", (0.35, 0.02, 0.50), loc=(-0.69, -0.195, 0.80), mat=m_glow, bevel=0.006),
-        add_box("VendPayPanel", (0.11, 0.04, 0.42), loc=(-0.40, -0.205, 0.80), mat=m_cream, bevel=0.010),
-        add_box("VendCoinSlot", (0.06, 0.045, 0.09), loc=(-0.40, -0.215, 0.88), mat=m_brass, bevel=0.004),
-        add_box("VendPickup", (0.46, 0.06, 0.16), loc=(-0.62, -0.195, 0.28), mat=m_dark, bevel=0.014),
+        add_box("PodPlinth", (0.58, 0.66, 0.12), loc=(0, 0.02, 0.06), mat=m_ceramic, bevel=0.036, segs=3),
+        add_box("PlinthBand", (0.54, 0.62, 0.030), loc=(0, 0.02, 0.126), mat=m_graphite, bevel=0.010),
+        add_cyl("WellBase", 0.220, 0.046, loc=(0, 0.04, 0.155), verts=28, mat=m_slate, bevel=0.008),
+        add_torus("WellCollar", 0.210, 0.021, loc=(0, 0.04, 0.175), major_segs=28, minor_segs=10, mat=m_titanium),
+        add_cyl("PostFL", 0.019, 0.67, loc=(-0.19, -0.14, 0.505), verts=14, mat=m_titanium),
+        add_cyl("PostFR", 0.019, 0.67, loc=(0.19, -0.14, 0.505), verts=14, mat=m_titanium),
+        add_cyl("PostBL", 0.022, 0.67, loc=(-0.19, 0.22, 0.505), verts=14, mat=m_slate),
+        add_cyl("PostBR", 0.022, 0.67, loc=(0.19, 0.22, 0.505), verts=14, mat=m_slate),
+        add_box("RearSpine", (0.34, 0.078, 0.62), loc=(0, 0.25, 0.49), mat=m_ceramic, bevel=0.018),
+        add_cyl("TopCapRim", 0.232, 0.055, loc=(0, 0.04, 0.855), verts=28, mat=m_ceramic, bevel=0.016),
+        add_torus("TopShroud", 0.205, 0.022, loc=(0, 0.04, 0.888), major_segs=28, minor_segs=10, mat=m_slate),
+        add_box("ConsolePedestal", (0.28, 0.09, 0.22), loc=(0, -0.245, 0.17), mat=m_slate, bevel=0.014),
+        add_box("ConsoleDesk", (0.43, 0.175, 0.038), loc=(0, -0.26, 0.295), rot=(0.24, 0, 0), mat=m_graphite, bevel=0.012),
     ]
-    # Tiny colorful drink cans inside vending showcase
-    can_mats = [m_note_coral, m_note_sky, m_note_mint, m_note_amber]
-    for row_i, sz in enumerate((0.92, 0.69)):
-        for col_i in range(3):
-            parts.append(
-                add_cyl(
-                    f"VendCan_{row_i}_{col_i}",
-                    0.028,
-                    0.095,
-                    loc=(-0.79 + col_i * 0.10, -0.202, sz),
-                    verts=12,
-                    mat=can_mats[(row_i * 3 + col_i) % 4],
-                )
-            )
-
-    # 2. Wall-Mounted Kanban Research Whiteboard at x = +0.36, hanging against wall (y = +0.16)
-    wb_y = 0.16
-    parts.extend(
-        [
-            add_box("WbFrame", (1.06, 0.055, 0.66), loc=(0.36, wb_y, 0.96), mat=m_oak, bevel=0.014),
-            add_box("WbBoard", (0.98, 0.035, 0.58), loc=(0.36, wb_y - 0.016, 0.96), mat=m_board, bevel=0.006),
-            add_box("WbTray", (0.92, 0.085, 0.028), loc=(0.36, wb_y - 0.045, 0.64), mat=m_brass, bevel=0.006),
-            # Sticky notes & mini chart bars on the whiteboard
-            add_box("Sticky1", (0.11, 0.014, 0.11), loc=(0.02, wb_y - 0.034, 1.09), rot=(0, 0.08, 0), mat=m_note_amber, bevel=0.003),
-            add_box("Sticky2", (0.11, 0.014, 0.11), loc=(0.17, wb_y - 0.034, 1.08), rot=(0, -0.06, 0), mat=m_note_mint, bevel=0.003),
-            add_box("Sticky3", (0.11, 0.014, 0.11), loc=(0.04, wb_y - 0.034, 0.92), rot=(0, -0.05, 0), mat=m_note_coral, bevel=0.003),
-            add_box("Sticky4", (0.11, 0.014, 0.11), loc=(0.19, wb_y - 0.034, 0.93), rot=(0, 0.07, 0), mat=m_note_sky, bevel=0.003),
-            add_box("ChartBar1", (0.065, 0.014, 0.16), loc=(0.48, wb_y - 0.034, 0.88), mat=m_note_sky, bevel=0.003),
-            add_box("ChartBar2", (0.065, 0.014, 0.28), loc=(0.58, wb_y - 0.034, 0.94), mat=m_note_mint, bevel=0.003),
-            add_box("ChartBar3", (0.065, 0.014, 0.22), loc=(0.68, wb_y - 0.034, 0.91), mat=m_note_amber, bevel=0.003),
-        ]
-    )
-
-    # 3. Potted Monstera / Fiddle-Leaf Plant at x = +1.12
-    px = 1.12
-    parts.extend(
-        [
-            add_cyl("PotStand", 0.16, 0.06, loc=(px, -0.02, 0.03), verts=18, mat=m_oak, bevel=0.008),
-            add_cone("PotBody", 0.145, 0.185, 0.28, loc=(px, -0.02, 0.19), verts=20, mat=m_terra),
-            add_torus("PotRim", 0.182, 0.020, loc=(px, -0.02, 0.33), major_segs=22, minor_segs=8, mat=m_cream),
-        ]
-    )
-    for li in range(5):
-        ang = li * (2.0 * math.pi / 5.0) + 0.35
-        lx = px + math.cos(ang) * 0.12
-        ly = -0.02 + math.sin(ang) * 0.12
+    for fi in range(5):
         parts.append(
-            add_cyl(f"PlantStem_{li}", 0.012, 0.26, loc=(lx * 0.4 + px * 0.6, ly * 0.4 - 0.012, 0.43), rot=(math.sin(ang) * 0.32, -math.cos(ang) * 0.32, 0), verts=8, mat=m_sage)
+            add_box(f"RearFin{fi}", (0.28, 0.034, 0.024), loc=(0, 0.295, 0.28 + fi * 0.10), mat=m_titanium, bevel=0.004)
+        )
+
+    pod_body = join_objects(parts, "PodBody")
+    bake_vertex_ao(pod_body, strength=0.28, max_dist=0.45)
+    rotor = _make_fan_rotor("PodRotor", 0.0, 0.04, 0.892, 0.172, m_titanium, m_blade, blade_count=6)
+    ring = add_torus("PodRotorRing", 0.168, 0.010, loc=(0, 0.04, 0.898), major_segs=24, minor_segs=6, mat=m_titanium)
+    rotor_all = join_objects([rotor, ring], "PodRotor")
+    set_origin(rotor_all, (0.0, 0.04, 0.892))
+    export_glb("accel_pod_base.glb")
+
+
+def build_llm_reactor_dome():
+    """
+    Hero LLM Inference Observatory Pedestal built on KayKit CC0 `landingpad_large.glb`
+    (harmonized to Architectural Alabaster, Anodized Graphite & Brushed Titanium) + animated ReactorCore.
+    """
+    reset_scene()
+    pal = studio_palette()
+    m_stone = pal["alabaster"]
+    m_slate = pal["dove_slate"]
+    m_graphite = pal["graphite"]
+    m_titanium = pal["titanium"]
+    m_cobalt = make_mat(
+        "ReactorCobalt",
+        (0.10, 0.58, 0.92),
+        roughness=0.18,
+        emission=(0.10, 0.62, 0.96),
+        emission_strength=1.55,
+    )
+
+    # Import genuine KayKit CC0 octagonal sci-fi landing pad as the outer precision tech deck
+    pad_meshes, pad_img = import_cc0_meshes("kaykit/landingpad_large.glb")
+    remap_kaykit_uv_to_pbr(
+        pad_meshes,
+        pad_img,
+        lambda _obj, _poly, _r, _g, _b, _h, sat, val: (
+            m_titanium if sat > 0.25 else (m_graphite if val < 0.31 else pal["cool_stone"])
+        ),
+    )
+    # Original dims [2.5, 2.5, 0.5] -> scale XY by 1.10 (2.75m octagonal deck, r~1.38m) and Z by 0.42 (0.21m tall)
+    transform_meshes(pad_meshes, scale=(1.10, 1.10, 0.42), center_xy=True, ground_z=True)
+
+    parts = list(pad_meshes) + [
+        add_cyl("InnerStage", 1.08, 0.09, loc=(0, 0, 0.225), verts=32, mat=m_stone, bevel=0.018),
+        add_torus("DomeFlange", 1.045, 0.042, loc=(0, 0, 0.272), major_segs=36, minor_segs=10, mat=m_titanium),
+        add_cyl("CorePedestal", 0.34, 0.28, loc=(0, 0, 0.38), verts=24, mat=m_graphite, bevel=0.020),
+    ]
+    for i in range(6):
+        ang = i * (math.pi / 3.0)
+        rx = math.cos(ang) * 0.72
+        ry = math.sin(ang) * 0.72
+        parts.append(
+            add_box(f"TensorUnit_{i}", (0.38, 0.16, 0.22), loc=(rx, ry, 0.37), rot=(0, 0, ang), mat=m_stone, bevel=0.018)
         )
         parts.append(
-            add_sphere(
-                f"PlantLeaf_{li}",
-                0.115,
-                loc=(lx, ly, 0.56 + (li % 2) * 0.07),
-                scale=(1.18, 0.86, 0.22),
-                rot=(math.sin(ang) * 0.42, -math.cos(ang) * 0.42, ang),
-                segs=14,
-                rings=8,
-                mat=m_leaf,
+            add_box(f"TensorBus_{i}", (0.34, 0.05, 0.042), loc=(rx * 0.88, ry * 0.88, 0.49), rot=(0, 0, ang), mat=m_cobalt, bevel=0.006)
+        )
+        bx = math.cos(ang + math.pi / 6.0) * 1.02
+        by = math.sin(ang + math.pi / 6.0) * 1.02
+        parts.append(
+            add_box(
+                f"Buttress_{i}",
+                (0.065, 0.085, 0.32),
+                loc=(bx, by, 0.40),
+                rot=(0.0, 0.0, ang + math.pi / 6.0),
+                mat=m_titanium,
+                bevel=0.010,
             )
         )
 
-    lounge_all = join_objects(parts, "CampusLoungeProps")
-    bake_vertex_ao(lounge_all, strength=0.30, max_dist=0.46)
-    export_glb("campus_lounge_props.glb")
+    reactor_base = join_objects(parts, "ReactorBase")
+    bake_vertex_ao(reactor_base, strength=0.26, max_dist=0.58)
+
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.26, location=(0, 0, 1.00))
+    core = bpy.context.active_object
+    core.name = "ReactorCore"
+    assign_mat(core, m_cobalt)
+    set_origin(core, (0, 0, 1.00))
+
+    ring_outer = add_torus(
+        "FluxRingOuter", 0.50, 0.024, loc=(0, 0, 1.00), rot=(0.45, 0.2, 0), major_segs=32, minor_segs=10, mat=m_titanium
+    )
+    set_origin(ring_outer, (0, 0, 1.00))
+
+    ring_inner = add_torus(
+        "FluxRingInner", 0.37, 0.020, loc=(0, 0, 1.00), rot=(-0.4, 0.5, 0), major_segs=28, minor_segs=8, mat=m_slate
+    )
+    set_origin(ring_inner, (0, 0, 1.00))
+
+    export_glb("llm_reactor_dome.glb")
+
+
+def build_bigmem_tower():
+    """Satin Alabaster, Anodized Graphite & Brushed Titanium BigMem showcase pavilion (`1.12 x 0.90 x 1.66`)."""
+    reset_scene()
+    pal = studio_palette()
+    m_ceramic = pal["alabaster"]
+    m_graphite = pal["graphite"]
+    m_slate = pal["dove_slate"]
+    m_dark = pal["obsidian"]
+    m_titanium = pal["titanium"]
+    m_blade = pal["rotor"]
+
+    parts = [
+        add_box("BasePlinth", (1.14, 0.92, 0.12), loc=(0, 0, 0.06), mat=m_graphite, bevel=0.026, segs=3),
+        add_box("RearCore", (1.02, 0.42, 1.46), loc=(0, 0.20, 0.85), mat=m_ceramic, bevel=0.032, segs=3),
+        add_box("SideFinL", (0.11, 0.82, 1.46), loc=(-0.47, 0.01, 0.85), mat=m_ceramic, bevel=0.024, segs=3),
+        add_box("SideFinR", (0.11, 0.82, 1.46), loc=(0.47, 0.01, 0.85), mat=m_ceramic, bevel=0.024, segs=3),
+        add_box("RoofCap", (1.10, 0.88, 0.12), loc=(0, 0.01, 1.56), mat=m_ceramic, bevel=0.028, segs=3),
+        add_box("RoofTrim", (1.12, 0.90, 0.034), loc=(0, 0.01, 1.62), mat=m_slate, bevel=0.010),
+        add_box("BayFloor", (0.84, 0.40, 0.06), loc=(0, -0.17, 0.14), mat=m_dark, bevel=0.008),
+        add_box("BayBack", (0.84, 0.04, 1.32), loc=(0, 0.01, 0.84), mat=m_dark, bevel=0.006),
+        add_cyl("PipeL", 0.022, 1.36, loc=(-0.39, -0.34, 0.84), verts=14, mat=m_titanium),
+        add_cyl("PipeR", 0.022, 1.36, loc=(0.39, -0.34, 0.84), verts=14, mat=m_titanium),
+        add_torus("ShroudL", 0.19, 0.024, loc=(-0.25, 0.04, 1.645), major_segs=24, minor_segs=8, mat=m_slate),
+        add_torus("ShroudR", 0.19, 0.024, loc=(0.25, 0.04, 1.645), major_segs=24, minor_segs=8, mat=m_slate),
+    ]
+    bm_body = join_objects(parts, "BigMemBody")
+    bake_vertex_ao(bm_body, strength=0.30, max_dist=0.56)
+    _make_fan_rotor("FanL", -0.25, 0.04, 1.645, 0.16, m_titanium, m_blade, blade_count=6)
+    _make_fan_rotor("FanR", 0.25, 0.04, 1.645, 0.16, m_titanium, m_blade, blade_count=6)
+    export_glb("bigmem_tower.glb")
+
+
+def build_cpu_blade_rack():
+    """Satin Alabaster, Cool Slate & Brushed Titanium compute blade cabinet (`0.84 x 0.78 x 1.38`)."""
+    reset_scene()
+    pal = studio_palette()
+    m_ceramic = pal["alabaster"]
+    m_graphite = pal["graphite"]
+    m_inset = pal["obsidian"]
+    m_titanium = pal["titanium"]
+    m_slate = pal["dove_slate"]
+    m_blade = pal["rotor"]
+
+    parts = [
+        add_box("RackPlinth", (0.86, 0.80, 0.10), loc=(0, 0, 0.05), mat=m_graphite, bevel=0.022),
+        add_box("RackShell", (0.80, 0.74, 1.24), loc=(0, 0.02, 0.72), mat=m_ceramic, bevel=0.032, segs=3),
+        add_box("RackRecess", (0.68, 0.08, 1.12), loc=(0, -0.325, 0.72), mat=m_inset, bevel=0.010),
+        add_box("RackCrown", (0.84, 0.78, 0.055), loc=(0, 0.02, 1.35), mat=m_slate, bevel=0.014),
+        add_torus("TopShroud", 0.20, 0.024, loc=(0, 0.02, 1.385), major_segs=24, minor_segs=8, mat=m_titanium),
+    ]
+    for bi in range(8):
+        bz = 0.22 + bi * 0.132
+        parts.append(add_box(f"Handle_{bi}", (0.068, 0.028, 0.048), loc=(-0.28, -0.37, bz), mat=m_titanium, bevel=0.005))
+
+    rack_body = join_objects(parts, "CpuRackBody")
+    bake_vertex_ao(rack_body, strength=0.28, max_dist=0.48)
+    _make_fan_rotor("RackFan", 0.0, 0.02, 1.385, 0.17, m_titanium, m_blade, blade_count=6)
+    export_glb("cpu_blade_rack.glb")
+
+
+def build_storage_silo():
+    """Satin Alabaster, Cool Dove-Slate & Brushed Titanium transparent data silo (`r ~ 0.62, h ~ 1.72`)."""
+    reset_scene()
+    pal = studio_palette()
+    m_ceramic = pal["alabaster"]
+    m_graphite = pal["graphite"]
+    m_slate = pal["dove_slate"]
+    m_titanium = pal["titanium"]
+
+    parts = [
+        add_cyl("SiloPlinth", 0.72, 0.12, loc=(0, 0, 0.06), verts=28, mat=m_graphite, bevel=0.024),
+        add_cyl("SiloRingBase", 0.60, 0.12, loc=(0, 0, 0.17), verts=28, mat=m_ceramic, bevel=0.018),
+        add_cyl("CapTop", 0.60, 0.12, loc=(0, 0, 1.38), verts=28, mat=m_ceramic, bevel=0.020),
+        add_sphere("SiloDome", 0.58, loc=(0, 0, 1.44), scale=(1.0, 1.0, 0.40), segs=28, rings=12, mat=m_slate),
+        add_cyl("BeaconMast", 0.04, 0.22, loc=(0, 0, 1.72), verts=14, mat=m_titanium),
+        add_torus("BandLow", 0.57, 0.022, loc=(0, 0, 0.24), major_segs=28, minor_segs=8, mat=m_titanium),
+        add_torus("BandMid", 0.57, 0.018, loc=(0, 0, 0.78), major_segs=28, minor_segs=8, mat=m_slate),
+        add_torus("BandHigh", 0.57, 0.022, loc=(0, 0, 1.32), major_segs=28, minor_segs=8, mat=m_titanium),
+    ]
+    for ci in range(4):
+        ang = ci * (math.pi / 2.0) + math.pi / 4.0
+        parts.append(
+            add_cyl(f"Strut_{ci}", 0.044, 1.16, loc=(math.cos(ang) * 0.55, math.sin(ang) * 0.55, 0.78), verts=14, mat=m_ceramic)
+        )
+    parts.append(add_cyl("ValvePipe", 0.036, 0.90, loc=(0.62, -0.05, 0.62), verts=14, mat=m_titanium))
+    parts.append(
+        add_torus("ValveWheel", 0.09, 0.016, loc=(0.68, -0.10, 0.68), rot=(0, math.radians(90), 0), major_segs=18, minor_segs=6, mat=m_titanium)
+    )
+    silo = join_objects(parts, "StorageSilo")
+    bake_vertex_ao(silo, strength=0.28, max_dist=0.55)
+    export_glb("storage_silo.glb")
+
+
+def build_cold_vault():
+    """Architectural archive bank-vault cabinet in Satin Alabaster, Cool Slate & Brushed Titanium."""
+    reset_scene()
+    pal = studio_palette()
+    m_ceramic = pal["alabaster"]
+    m_graphite = pal["graphite"]
+    m_roof = pal["slate_metal"]
+    m_ice = make_mat("VaultIcePanel", (0.72, 0.79, 0.87), roughness=0.30, coat=0.28)
+    m_titanium = pal["titanium"]
+
+    parts = [
+        add_box("VaultPlinth", (1.10, 0.80, 0.11), loc=(0, 0, 0.055), mat=m_graphite, bevel=0.024),
+        add_box("VaultBody", (1.02, 0.72, 1.18), loc=(0, 0.02, 0.69), mat=m_ceramic, bevel=0.032, segs=3),
+        add_box("RoofL", (0.64, 0.82, 0.10), loc=(-0.27, 0.02, 1.38), rot=(0, 0.34, 0), mat=m_roof, bevel=0.016),
+        add_box("RoofR", (0.64, 0.82, 0.10), loc=(0.27, 0.02, 1.38), rot=(0, -0.34, 0), mat=m_roof, bevel=0.016),
+        add_box("RoofRidge", (0.14, 0.84, 0.11), loc=(0, 0.02, 1.48), mat=m_titanium, bevel=0.018),
+        add_box("DoorL", (0.41, 0.05, 0.98), loc=(-0.225, -0.345, 0.67), mat=m_ice, bevel=0.016),
+        add_box("DoorR", (0.41, 0.05, 0.98), loc=(0.225, -0.345, 0.67), mat=m_ice, bevel=0.016),
+        add_cyl("HingeL1", 0.022, 0.12, loc=(-0.45, -0.36, 0.92), verts=12, mat=m_titanium),
+        add_cyl("HingeL2", 0.022, 0.12, loc=(-0.45, -0.36, 0.42), verts=12, mat=m_titanium),
+        add_cyl("HingeR1", 0.022, 0.12, loc=(0.45, -0.36, 0.92), verts=12, mat=m_titanium),
+        add_cyl("HingeR2", 0.022, 0.12, loc=(0.45, -0.36, 0.42), verts=12, mat=m_titanium),
+        add_cyl("PerchPostL", 0.018, 0.10, loc=(-0.22, -0.10, 1.54), verts=10, mat=m_titanium),
+        add_cyl("PerchPostR", 0.018, 0.10, loc=(0.22, -0.10, 1.54), verts=10, mat=m_titanium),
+        add_cyl("PerchBar", 0.022, 0.54, loc=(0, -0.10, 1.59), rot=(0, math.radians(90), 0), verts=12, mat=m_titanium),
+    ]
+    vault_body = join_objects(parts, "ColdVaultBody")
+    bake_vertex_ao(vault_body, strength=0.28, max_dist=0.54)
+
+    wheel_parts = [
+        add_torus("WheelRim", 0.12, 0.020, loc=(0.12, -0.385, 0.68), rot=(math.radians(90), 0, 0), major_segs=22, minor_segs=8, mat=m_titanium),
+        add_cyl("WheelHub", 0.038, 0.045, loc=(0.12, -0.38, 0.68), rot=(math.radians(90), 0, 0), verts=14, mat=m_titanium),
+    ]
+    for si in range(3):
+        ang = si * (math.pi / 3.0)
+        wheel_parts.append(
+            add_box(f"WheelSpoke_{si}", (0.21, 0.018, 0.020), loc=(0.12, -0.385, 0.68), rot=(0, ang, 0), mat=m_titanium, bevel=0.003)
+        )
+    wheel = join_objects(wheel_parts, "VaultWheel")
+    set_origin(wheel, (0.12, -0.385, 0.68))
+    export_glb("cold_vault.glb")
 
 
 def build_museum_stanchion_ring():
     """
-    Two Point Museum Ceremonial Brass Stanchions, Draped Burgundy Velvet Ropes & Brass Exhibit Lectern
-    encircling the DeepSeek LLM Crystal Observatory Dome (`r = 1.62m`, open front entrance facing -Y -> +Z).
+    Architectural Gallery Brushed Titanium Stanchions, Deep Slate-Navy Ropes & Graphite Exhibit Lectern
+    encircling the DeepSeek LLM Crystal Observatory Dome (`r = 1.60m`, open front entrance facing -Y -> +Z).
     """
     reset_scene()
-    m_brass = make_mat("MuseumBrass", (0.87, 0.69, 0.37), roughness=0.22, metallic=0.88)
-    m_velvet = make_mat("MuseumVelvet", (0.58, 0.16, 0.24), roughness=0.76, coat=0.06)
-    m_walnut = make_mat("MuseumWalnut", (0.42, 0.28, 0.19), roughness=0.52)
-    m_ivory = make_mat("MuseumPlaqueIvory", (0.97, 0.94, 0.88), roughness=0.42)
+    pal = studio_palette()
+    m_titanium = pal["titanium"]
+    m_cord = make_mat("GalleryCord", (0.22, 0.28, 0.38), roughness=0.72, coat=0.06)
+    m_graphite = pal["graphite"]
+    m_plate = pal["alabaster"]
 
     radius = 1.60
-    # 8 posts spanning 132 deg -> 408 deg (open front entrance centered at -Y = 270 deg = -90 deg!)
-    # Wait: in Blender XY plane, -Y is angle -90 deg (270 deg).
-    # So to leave the front gap centered at -Y (270 deg), start at -38 deg (322 deg) going CCW around +Y (90 deg) to 218 deg!
     start_deg = -36.0
     end_deg = 216.0
     n_posts = 8
@@ -1013,15 +1045,14 @@ def build_museum_stanchion_ring():
         post_tops.append((px, py))
         parts.extend(
             [
-                add_cyl(f"StanchionBase_{idx}", 0.088, 0.026, loc=(px, py, 0.013), verts=18, mat=m_brass, bevel=0.006),
-                add_cone(f"StanchionBell_{idx}", 0.072, 0.022, 0.036, loc=(px, py, 0.042), verts=16, mat=m_brass),
-                add_cyl(f"StanchionShaft_{idx}", 0.018, 0.44, loc=(px, py, 0.27), verts=12, mat=m_brass),
-                add_torus(f"StanchionCollar_{idx}", 0.026, 0.007, loc=(px, py, 0.44), major_segs=16, minor_segs=6, mat=m_brass),
-                add_sphere(f"StanchionFinial_{idx}", 0.032, loc=(px, py, 0.505), segs=14, rings=10, mat=m_brass),
+                add_cyl(f"StanchionBase_{idx}", 0.088, 0.026, loc=(px, py, 0.013), verts=18, mat=m_titanium, bevel=0.006),
+                add_cone(f"StanchionBell_{idx}", 0.072, 0.022, 0.036, loc=(px, py, 0.042), verts=16, mat=m_titanium),
+                add_cyl(f"StanchionShaft_{idx}", 0.018, 0.44, loc=(px, py, 0.27), verts=12, mat=m_titanium),
+                add_torus(f"StanchionCollar_{idx}", 0.026, 0.007, loc=(px, py, 0.44), major_segs=16, minor_segs=6, mat=m_titanium),
+                add_sphere(f"StanchionFinial_{idx}", 0.032, loc=(px, py, 0.505), segs=14, rings=10, mat=m_titanium),
             ]
         )
 
-    # Catenary-draped velvet rope segments between consecutive stanchions
     rope_segs = 7
     for idx in range(n_posts - 1):
         x0, y0 = post_tops[idx]
@@ -1029,7 +1060,6 @@ def build_museum_stanchion_ring():
         for s in range(rope_segs):
             t0 = s / rope_segs
             t1 = (s + 1) / rope_segs
-            tm = 0.5 * (t0 + t1)
             sag0 = math.sin(t0 * math.pi) * 0.11
             sag1 = math.sin(t1 * math.pi) * 0.11
             p0 = Vector((x0 + (x1 - x0) * t0, y0 + (y1 - y0) * t0, 0.44 - sag0))
@@ -1037,13 +1067,12 @@ def build_museum_stanchion_ring():
             diff = p1 - p0
             seg_len = diff.length
             mid = (p0 + p1) * 0.5
-            rot_quat = Vector((0, 0, 1)).rotation_difference(diff.normalized())
-            rot_euler = rot_quat.to_euler()
-            mat_seg = m_brass if (s == 0 or s == rope_segs - 1) else m_velvet
+            rot_euler = Vector((0, 0, 1)).rotation_difference(diff.normalized()).to_euler()
+            mat_seg = m_titanium if (s == 0 or s == rope_segs - 1) else m_cord
             r_seg = 0.017 if (s == 0 or s == rope_segs - 1) else 0.015
             parts.append(
                 add_cyl(
-                    f"VelvetRope_{idx}_{s}",
+                    f"GalleryRope_{idx}_{s}",
                     r_seg,
                     seg_len * 1.08,
                     loc=(mid.x, mid.y, mid.z),
@@ -1053,73 +1082,286 @@ def build_museum_stanchion_ring():
                 )
             )
 
-    # Miniature Angled Walnut & Brass Museum Lectern beside left front entrance (-1.12, -1.16)
     lx, ly = -1.16, -1.08
     parts.extend(
         [
-            add_box("LecternBase", (0.24, 0.20, 0.032), loc=(lx, ly, 0.016), rot=(0, 0, -0.35), mat=m_brass, bevel=0.008),
-            add_cyl("LecternPedestal", 0.022, 0.46, loc=(lx, ly, 0.25), verts=12, mat=m_brass),
-            add_box("LecternBoard", (0.32, 0.22, 0.028), loc=(lx, ly, 0.49), rot=(0.55, 0.0, -0.35), mat=m_walnut, bevel=0.008),
-            add_box("LecternPlate", (0.26, 0.16, 0.012), loc=(lx - 0.004, ly - 0.008, 0.504), rot=(0.55, 0.0, -0.35), mat=m_ivory, bevel=0.003),
+            add_box("LecternBase", (0.24, 0.20, 0.032), loc=(lx, ly, 0.016), rot=(0, 0, -0.35), mat=m_titanium, bevel=0.008),
+            add_cyl("LecternPedestal", 0.022, 0.46, loc=(lx, ly, 0.25), verts=12, mat=m_titanium),
+            add_box("LecternBoard", (0.32, 0.22, 0.028), loc=(lx, ly, 0.49), rot=(0.55, 0.0, -0.35), mat=m_graphite, bevel=0.008),
+            add_box("LecternPlate", (0.26, 0.16, 0.012), loc=(lx - 0.004, ly - 0.008, 0.504), rot=(0.55, 0.0, -0.35), mat=m_plate, bevel=0.003),
         ]
     )
 
     ring_all = join_objects(parts, "MuseumStanchionRing")
-    bake_vertex_ao(ring_all, strength=0.24, max_dist=0.36)
+    bake_vertex_ao(ring_all, strength=0.22, max_dist=0.36)
     export_glb("museum_stanchion_ring.glb")
+
+
+# ==============================================================================
+# 3. CC0 1.0 OPEN-SOURCE ASSET ENSEMBLES (KayKit + Kenney Palette-Harmonized)
+# ==============================================================================
+
+def build_data_shuttle():
+    """
+    CC0 KayKit `spacetruck.glb` 4-wheeled sci-fi flatbed courier rover + KayKit `containers_A.glb`
+    data module dyed dynamically via `ShuttleAccent` to each researcher's faction color.
+    """
+    reset_scene()
+    pal = studio_palette()
+    m_accent = make_mat(
+        "ShuttleAccent",
+        (0.16, 0.58, 0.92),
+        roughness=0.24,
+        emission=(0.16, 0.58, 0.92),
+        emission_strength=0.95,
+    )
+
+    truck_meshes, truck_img = import_cc0_meshes("kaykit/spacetruck.glb")
+
+    def classify_truck(obj, poly, r, _g, b, _h, sat, val):
+        is_wheel = "wheel" in obj.name.lower()
+        if is_wheel:
+            return pal["titanium"] if val > 0.36 else pal["tire"]
+        if val < 0.24 or (poly.center.y < -0.02 and poly.center.z > 0.22 and poly.normal.y < -0.35):
+            return pal["smoked_glass"]
+        if sat > 0.22 or (r - b) > 0.07:
+            return m_accent
+        if val > 0.50:
+            return pal["alabaster"]
+        return pal["graphite"]
+
+    remap_kaykit_uv_to_pbr(truck_meshes, truck_img, classify_truck)
+    transform_meshes(truck_meshes, scale=0.55, center_xy=True, ground_z=True)
+
+    pod_meshes, pod_img = import_cc0_meshes("kaykit/containers_A.glb")
+    remap_kaykit_uv_to_pbr(
+        pod_meshes,
+        pod_img,
+        lambda _o, _p, _r, _g, _b, _h, sat, _v: m_accent if sat > 0.20 else pal["titanium"],
+    )
+    transform_meshes(pod_meshes, scale=(0.35, 0.38, 0.56), loc=(0.0, 0.105, 0.145), center_xy=True, ground_z=True)
+
+    shuttle = join_objects(truck_meshes + pod_meshes, "DataShuttle")
+    bake_vertex_ao(shuttle, strength=0.22, max_dist=0.32)
+    export_glb("data_shuttle.glb")
+
+
+def build_campus_tree():
+    """
+    Dual-stem CC0 Kenney `tree_small.glb` botanical cluster + 3 KayKit `bush.glb` shrubs seated inside
+    a cohesive Architectural Light-Stone & Anodized Graphite planter box (zero terracotta).
+    """
+    reset_scene()
+    pal = studio_palette()
+
+    planter_parts = [
+        add_box("PlanterBase", (0.70, 0.70, 0.055), loc=(0, 0, 0.028), mat=pal["graphite"], bevel=0.016, segs=2),
+        add_box("PlanterBody", (0.64, 0.64, 0.155), loc=(0, 0, 0.128), mat=pal["cool_stone"], bevel=0.028, segs=3),
+        add_box("PlanterLip", (0.68, 0.68, 0.036), loc=(0, 0, 0.208), mat=pal["alabaster"], bevel=0.012, segs=2),
+        add_box("PlanterSoil", (0.54, 0.54, 0.032), loc=(0, 0, 0.214), mat=pal["soil"], bevel=0.008),
+    ]
+
+    t1_meshes, _ = import_cc0_meshes("kenney/tree_small.glb")
+    remap_kenney_materials(t1_meshes, pal, {"leafsGreen": pal["foliage_mid"], "woodBark": pal["bark"]})
+    transform_meshes(t1_meshes, scale=(1.44, 1.44, 1.06), rot=(0, -0.04, 0.2), loc=(-0.06, -0.03, 0.21), center_xy=True, ground_z=True)
+
+    t2_meshes, _ = import_cc0_meshes("kenney/tree_small.glb")
+    remap_kenney_materials(t2_meshes, pal, {"leafsGreen": pal["foliage_light"], "woodBark": pal["bark"]})
+    transform_meshes(t2_meshes, scale=(1.02, 1.02, 0.80), rot=(0.05, 0.06, 1.9), loc=(0.13, 0.09, 0.21), center_xy=True, ground_z=True)
+
+    for bx, by, bscale, rot_z in ((-0.17, 0.14, 0.66, 0.3), (0.16, -0.15, 0.60, 1.4), (-0.15, -0.16, 0.52, 2.5)):
+        bush_meshes, bush_img = import_cc0_meshes("kaykit/bush.glb")
+        remap_kaykit_uv_to_pbr(
+            bush_meshes,
+            bush_img,
+            lambda _o, _p, r, g, _b, _h, _s, _v: pal["foliage_deep"] if g >= r else pal["soil"],
+        )
+        transform_meshes(bush_meshes, scale=bscale, rot=(0, 0, rot_z), loc=(bx, by, 0.215), center_xy=True, ground_z=True)
+        planter_parts.extend(bush_meshes)
+
+    tree_all = join_objects(planter_parts + t1_meshes + t2_meshes, "CampusTree")
+    bake_vertex_ao(tree_all, strength=0.28, max_dist=0.45)
+    export_glb("campus_tree.glb")
 
 
 def build_wall_lab_console():
     """
-    Two Point Campus Science Lab Wall Diagnostic Console & Patch Panel (`1.34 x 0.42 x 1.24`).
-    Placed against the inside face of the West Cutaway Wall behind BigMem/CPU racks.
+    CC0 Kenney Ops & Lab Workstation Ensemble placed along the West Cutaway Wall:
+    - Kenney `desk.glb` + dual angled Kenney `computerScreen.glb` widescreen Studio Displays
+    - Kenney `chairDesk.glb` ergonomic swivel chair (facing the dual monitors)
+    - Kenney `bookcaseClosedWide.glb` storage credenza + KayKit `containers_A.glb` instrument case + Kenney `plantSmall1.glb`
     """
     reset_scene()
-    m_ivory = make_mat("ConsoleIvory", (0.97, 0.945, 0.895), roughness=0.52, coat=0.14)
-    m_oak = make_mat("PlanterOak", (0.80, 0.62, 0.42), roughness=0.56)
-    m_sage = make_mat("ConsoleSage", (0.44, 0.63, 0.55), roughness=0.52)
-    m_brass = make_mat("ConsoleBrass", (0.86, 0.68, 0.36), roughness=0.24, metallic=0.86)
-    m_dark = make_mat("ConsoleScreenBg", (0.12, 0.17, 0.23), roughness=0.22, coat=0.55)
-    m_trace_mint = make_mat("TraceMint", (0.20, 0.86, 0.64), roughness=0.18, emission=(0.18, 0.85, 0.62), emission_strength=0.95)
-    m_trace_amber = make_mat("TraceAmber", (0.98, 0.74, 0.24), roughness=0.18, emission=(0.98, 0.72, 0.20), emission_strength=0.85)
+    pal = studio_palette()
+    m_trace_mint = make_mat("TraceMint", (0.16, 0.80, 0.62), roughness=0.20, emission=(0.14, 0.78, 0.60), emission_strength=1.05)
+    m_trace_sky = make_mat("TraceSky", (0.18, 0.64, 0.96), roughness=0.20, emission=(0.16, 0.62, 0.94), emission_strength=1.05)
 
-    parts = [
-        # Lower Credenza Cabinet + Honey-Oak Worktop
-        add_box("CredenzaPlinth", (1.30, 0.38, 0.07), loc=(0, 0.02, 0.035), mat=m_oak, bevel=0.014),
-        add_box("CredenzaBody", (1.26, 0.35, 0.52), loc=(0, 0.03, 0.32), mat=m_ivory, bevel=0.024, segs=3),
-        add_box("DoorLeft", (0.56, 0.03, 0.42), loc=(-0.31, -0.15, 0.32), mat=m_sage, bevel=0.010),
-        add_box("DoorRight", (0.56, 0.03, 0.42), loc=(0.31, -0.15, 0.32), mat=m_sage, bevel=0.010),
-        add_box("HandleL", (0.025, 0.03, 0.10), loc=(-0.08, -0.17, 0.34), mat=m_brass, bevel=0.004),
-        add_box("HandleR", (0.025, 0.03, 0.10), loc=(0.08, -0.17, 0.34), mat=m_brass, bevel=0.004),
-        add_box("OakCounter", (1.34, 0.42, 0.046), loc=(0, 0.01, 0.60), mat=m_oak, bevel=0.014),
-        # Dual Retro-Modern Oscilloscope / Telemetry Monitors sitting on the Oak Worktop
-        add_box("ScopeHousingL", (0.38, 0.24, 0.27), loc=(-0.34, 0.01, 0.76), rot=(0, 0, -0.12), mat=m_ivory, bevel=0.022),
-        add_box("ScopeScreenL", (0.28, 0.03, 0.18), loc=(-0.35, -0.105, 0.77), rot=(0, 0, -0.12), mat=m_dark, bevel=0.008),
-        add_box("ScopeWaveL", (0.22, 0.034, 0.024), loc=(-0.35, -0.11, 0.77), rot=(0, 0.18, -0.12), mat=m_trace_mint, bevel=0.003),
-        add_box("ScopeHousingR", (0.34, 0.22, 0.24), loc=(0.24, 0.02, 0.74), rot=(0, 0, 0.10), mat=m_ivory, bevel=0.020),
-        add_box("ScopeScreenR", (0.24, 0.03, 0.15), loc=(0.25, -0.085, 0.75), rot=(0, 0, 0.10), mat=m_dark, bevel=0.008),
-        add_box("ScopeWaveR", (0.18, 0.034, 0.022), loc=(0.25, -0.09, 0.75), rot=(0, -0.14, 0.10), mat=m_trace_amber, bevel=0.003),
-        # Wall-Mounted Fiber Patch Panel & Brass Conduit Risers at rear (+Y)
-        add_box("PatchPanelFrame", (0.94, 0.06, 0.22), loc=(-0.05, 0.17, 1.05), mat=m_dark, bevel=0.010),
-        add_box("PatchPanelTrim", (0.98, 0.04, 0.25), loc=(-0.05, 0.185, 1.05), mat=m_brass, bevel=0.008),
-        add_cyl("ConduitRiser1", 0.018, 0.64, loc=(0.52, 0.17, 0.92), verts=12, mat=m_brass),
-        add_cyl("ConduitRiser2", 0.018, 0.64, loc=(0.59, 0.17, 0.92), verts=12, mat=m_brass),
-    ]
-    for pi in range(6):
-        parts.append(
-            add_sphere(
-                f"PatchLed_{pi}",
-                0.016,
-                loc=(-0.38 + pi * 0.13, 0.135, 1.05),
-                segs=10,
-                rings=8,
-                mat=m_trace_mint if pi != 4 else m_trace_amber,
-            )
+    all_parts = []
+
+    # 1. Kenney Desk at x = -0.34, backed near +Y wall
+    desk_m, _ = import_cc0_meshes("kenney/desk.glb")
+    remap_kenney_materials(desk_m, pal)
+    transform_meshes(desk_m, scale=(1.42, 1.36, 1.44), loc=(-0.34, 0.0, 0.0), center_xy=True, ground_z=True)
+    all_parts.extend(desk_m)
+
+    # 2. Dual Kenney Widescreen Studio Monitors on desk top (z = 0.553; Kenney `metal` slot = LCD screen face!)
+    for sx, rx, trace_mat in ((-0.57, -0.16, m_trace_mint), (-0.11, 0.16, m_trace_sky)):
+        scr_m, _ = import_cc0_meshes("kenney/computerScreen.glb")
+        remap_kenney_materials(scr_m, pal, {"metal": pal["smoked_glass"], "metalDark": pal["titanium"]})
+        transform_meshes(scr_m, scale=1.08, rot=(0, 0, rx), loc=(sx, 0.08, 0.553), center_xy=True, ground_z=True)
+        all_parts.extend(scr_m)
+        all_parts.append(
+            add_box(f"MonitorTraceA_{sx}", (0.24, 0.012, 0.024), loc=(sx, 0.018, 0.76), rot=(0, 0, rx), mat=trace_mat, bevel=0.002)
+        )
+        all_parts.append(
+            add_box(f"MonitorTraceB_{sx}", (0.16, 0.012, 0.018), loc=(sx - 0.03, 0.018, 0.71), rot=(0, 0, rx), mat=trace_mat, bevel=0.002)
         )
 
-    console_all = join_objects(parts, "WallLabConsole")
-    bake_vertex_ao(console_all, strength=0.30, max_dist=0.45)
+    # 3. Kenney Ergonomic Desk Chair rotated 180 deg around Z to face the desk (+Y)
+    chair_m, _ = import_cc0_meshes("kenney/chairDesk.glb")
+    remap_kenney_materials(chair_m, pal)
+    transform_meshes(chair_m, scale=1.16, rot=(0, 0, math.pi), loc=(-0.34, -0.35, 0.0), center_xy=True, ground_z=True)
+    all_parts.extend(chair_m)
+
+    # 4. Kenney Wide Lab Cabinet at x = +0.58 backed flush with desk (+Y)
+    cab_m, _ = import_cc0_meshes("kenney/bookcaseClosedWide.glb")
+    remap_kenney_materials(cab_m, pal, {"wood": pal["alabaster"]})
+    transform_meshes(cab_m, scale=(0.82, 1.32, 1.24), loc=(0.58, 0.08, 0.0), center_xy=True, ground_z=True)
+    all_parts.extend(cab_m)
+
+    # 5. KayKit Sci-Fi Instrument Case & Kenney Small Plant on top of the lab cabinet (z = 0.98)
+    case_m, case_img = import_cc0_meshes("kaykit/containers_A.glb")
+    remap_kaykit_uv_to_pbr(
+        case_m,
+        case_img,
+        lambda _o, _p, _r, _g, _b, _h, sat, _v: pal["dove_slate"] if sat > 0.20 else pal["titanium"],
+    )
+    transform_meshes(case_m, scale=0.44, loc=(0.47, 0.07, 0.98), center_xy=True, ground_z=True)
+    all_parts.extend(case_m)
+
+    plant_m, _ = import_cc0_meshes("kenney/plantSmall1.glb")
+    remap_kenney_materials(plant_m, pal, {"wood": pal["cool_stone"]})
+    transform_meshes(plant_m, scale=1.45, loc=(0.76, 0.07, 0.98), center_xy=True, ground_z=True)
+    all_parts.extend(plant_m)
+
+    console_all = join_objects(all_parts, "WallLabConsole")
+    bake_vertex_ao(console_all, strength=0.26, max_dist=0.45)
     export_glb("wall_lab_console.glb")
+
+
+def build_campus_lounge_props():
+    """
+    CC0 Lounge Pantry & Queue Display Ensemble along the West Cutaway Wall by Slurm Lounge:
+    - Kenney `kitchenFridgeSmall.glb` glass-door beverage fridge
+    - Kenney `bookcaseClosedDoors.glb` espresso counter + Kenney `kitchenCoffeeMachine.glb` (with porcelain mug)
+    - Wall-mounted Kenney `televisionModern.glb` obsidian-screen queue monitor
+    - KayKit `cactus_medium_A.glb` architectural plant in Satin Stone planter
+    """
+    reset_scene()
+    pal = studio_palette()
+    m_screen_glow = make_mat("QueueScreenBar", (0.16, 0.64, 0.96), roughness=0.20, emission=(0.16, 0.62, 0.94), emission_strength=1.05)
+    m_screen_mint = make_mat("QueueScreenMint", (0.16, 0.80, 0.62), roughness=0.20, emission=(0.16, 0.78, 0.60), emission_strength=1.05)
+
+    parts = []
+
+    # 1. Kenney Glass-Door Beverage Mini-Fridge (`x = -0.62`)
+    fridge_m, _ = import_cc0_meshes("kenney/kitchenFridgeSmall.glb")
+    remap_kenney_materials(fridge_m, pal)
+    transform_meshes(fridge_m, scale=1.45, loc=(-0.62, 0.04, 0.0), center_xy=True, ground_z=True)
+    parts.extend(fridge_m)
+
+    # 2. Kenney Pantry Counter (`bookcaseClosedDoors.glb`) + Kenney Espresso Machine (`x = +0.05`)
+    counter_m, _ = import_cc0_meshes("kenney/bookcaseClosedDoors.glb")
+    remap_kenney_materials(counter_m, pal)
+    transform_meshes(counter_m, scale=(1.42, 1.42, 0.80), loc=(0.05, 0.05, 0.0), center_xy=True, ground_z=True)
+    parts.extend(counter_m)
+
+    coffee_m, _ = import_cc0_meshes("kenney/kitchenCoffeeMachine.glb")
+    remap_kenney_materials(coffee_m, pal)
+    transform_meshes(coffee_m, scale=1.62, loc=(0.04, 0.04, 0.68), center_xy=True, ground_z=True)
+    parts.extend(coffee_m)
+
+    # 3. Wall-mounted Kenney `televisionModern.glb` Queue Monitor above pantry (`metal` = LCD screen face!)
+    tv_m, _ = import_cc0_meshes("kenney/televisionModern.glb")
+    remap_kenney_materials(tv_m, pal, {"metal": pal["smoked_glass"], "metalDark": pal["titanium"]})
+    transform_meshes(tv_m, scale=1.08, loc=(0.05, 0.17, 0.84), center_xy=True, ground_z=True)
+    parts.extend(tv_m)
+    parts.append(add_box("TvStatus1", (0.34, 0.014, 0.032), loc=(-0.03, 0.142, 1.16), mat=m_screen_glow, bevel=0.002))
+    parts.append(add_box("TvStatus2", (0.24, 0.014, 0.032), loc=(-0.08, 0.142, 1.08), mat=m_screen_mint, bevel=0.002))
+
+    # 4. KayKit Sculpted Architectural Succulent / Plant (`x = +0.68`)
+    cactus_m, cactus_img = import_cc0_meshes("kaykit/cactus_medium_A.glb")
+    remap_kaykit_uv_to_pbr(
+        cactus_m,
+        cactus_img,
+        lambda _o, _p, r, g, _b, _h, _s, val: (
+            pal["foliage_mid"]
+            if g >= r * 0.95
+            else (pal["soil"] if val < 0.45 else pal["cool_stone"])
+        ),
+    )
+    transform_meshes(cactus_m, scale=0.72, loc=(0.68, 0.02, 0.0), center_xy=True, ground_z=True)
+    parts.extend(cactus_m)
+
+    lounge_all = join_objects(parts, "CampusLoungeProps")
+    bake_vertex_ao(lounge_all, strength=0.26, max_dist=0.46)
+    export_glb("campus_lounge_props.glb")
+
+
+def build_lounge_sofa():
+    """
+    CC0 KayKit `couch_pillows.glb` modern architectural lounge sofa with throw pillows,
+    harmonized from bright orange into Cool Dove-Slate upholstery, Pale-Ash frame & Slate-Teal pillows.
+    """
+    reset_scene()
+    pal = studio_palette()
+
+    couch_m, couch_img = import_cc0_meshes("kaykit/couch_pillows.glb")
+
+    def classify_couch(_o, _p, r, g, _b, _h, _s, val):
+        if val < 0.45:
+            return pal["graphite"]
+        ratio = g / max(r, 1e-4)
+        if ratio < 0.67:
+            return pal["pillow_teal"]
+        return pal["upholstery"]
+
+    remap_kaykit_uv_to_pbr(couch_m, couch_img, classify_couch)
+    transform_meshes(couch_m, scale=(0.54, 0.36, 0.44), center_xy=True, ground_z=True)
+    sofa = join_objects(couch_m, "LoungeSofa")
+    bake_vertex_ao(sofa, strength=0.26, max_dist=0.42)
+    export_glb("lounge_sofa.glb")
+
+
+def build_courtyard_lamp():
+    """
+    CC0 KayKit `streetlight.glb` cantilevered architectural gallery lamp in Anodized Graphite & Titanium.
+    """
+    reset_scene()
+    pal = studio_palette()
+    m_bulb = make_mat(
+        "LampBulb",
+        (0.96, 0.98, 1.0),
+        roughness=0.12,
+        emission=(0.94, 0.97, 1.0),
+        emission_strength=1.45,
+    )
+
+    lamp_m, lamp_img = import_cc0_meshes("kaykit/streetlight.glb")
+    remap_kaykit_uv_to_pbr(
+        lamp_m,
+        lamp_img,
+        lambda _o, _p, _r, _g, _b, _h, _s, val: pal["titanium"] if val > 0.50 else pal["graphite"],
+    )
+    # Rotate -90 deg around Z so cantilevered lamp head (-X -> +Y/-Y) faces cleanly forward (-Y -> +Z in Three.js)
+    transform_meshes(lamp_m, scale=1.05, rot=(0, 0, math.pi / 2), loc=(0.0, 0.10, 0.0), center_xy=True, ground_z=True)
+
+    # Flush architectural LED diffuser lens under the cantilevered head
+    lens = add_box("LampDiffuser", (0.065, 0.14, 0.022), loc=(0.0, -0.02, 0.95), mat=m_bulb, bevel=0.006)
+
+    lamp_all = join_objects(lamp_m + [lens], "CourtyardLamp")
+    bake_vertex_ao(lamp_all, strength=0.22, max_dist=0.35)
+    export_glb("courtyard_lamp.glb")
 
 
 if __name__ == "__main__":
@@ -1137,4 +1379,6 @@ if __name__ == "__main__":
     build_campus_lounge_props()
     build_museum_stanchion_ring()
     build_wall_lab_console()
-    print("ALL_14_MUSEUM_DIORAMA_GLB_READY")
+    build_lounge_sofa()
+    build_courtyard_lamp()
+    print("ALL_16_COHESIVE_CC0_DIORAMA_GLB_READY")

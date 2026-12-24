@@ -1,28 +1,28 @@
-import { renderUnifiedAcceleratorStage } from "./compute/accel-stage.js?v=20261224v14";
-import { renderCpuPartitionsSection } from "./compute/cpu-partitions.js?v=20261224v14";
+import { renderUnifiedAcceleratorStage } from "./compute/accel-stage.js?v=20261224v15";
+import { renderCpuPartitionsSection } from "./compute/cpu-partitions.js?v=20261224v15";
 import {
   renderCollapsibleFoundationStrip,
   renderHeaderBar,
   renderPersonalSpotlight,
   renderTopMetricRail,
-} from "./compute/services-strip.js?v=20261224v14";
+} from "./compute/services-strip.js?v=20261224v15";
 import {
   analyzeCluster,
   computePayloadSig,
   dedupeVolumes,
   normalizeUserKey,
-} from "./compute/state.js?v=20261224v14";
-import { renderStorageGuidanceSection } from "./compute/storage-panel.js?v=20261224v14";
+} from "./compute/state.js?v=20261224v15";
+import { renderStorageGuidanceSection } from "./compute/storage-panel.js?v=20261224v15";
 import {
   installComputeViewRegistryGlobal,
   listComputeViewPlugins,
   persistComputeViewId,
   resolveComputeViewPlugin,
   resolveInitialComputeViewId,
-} from "./compute/view-registry.js?v=20261224v14";
-import { el } from "./cost/format.js?v=20261224v14";
-import { formatDurationSince } from "./format.js?v=20261224v14";
-import { effectiveTheme, onThemeChange } from "./theme.js?v=20261224v14";
+} from "./compute/view-registry.js?v=20261224v15";
+import { el } from "./cost/format.js?v=20261224v15";
+import { formatDurationSince } from "./format.js?v=20261224v15";
+import { effectiveTheme, onThemeChange } from "./theme.js?v=20261224v15";
 
 const COMPUTE_VIEW_PROTOCOL = "opl-compute-view/v1";
 

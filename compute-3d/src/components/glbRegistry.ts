@@ -21,20 +21,13 @@ export const GLB_PATHS = {
   campusLoungeProps: './models/campus_lounge_props.glb',
   museumStanchionRing: './models/museum_stanchion_ring.glb',
   wallLabConsole: './models/wall_lab_console.glb',
+  loungeSofa: './models/lounge_sofa.glb',
+  courtyardLamp: './models/courtyard_lamp.glb',
 } as const;
 
-const OAK_TRIM_NAMES = new Set([
-  'PodOak',
-  'ObsOak',
-  'BigMemOak',
-  'RackOak',
-  'SiloOak',
-  'VaultOak',
-  'PlanterOak',
-  'MuseumWalnut',
-]);
+const ASH_WOOD_NAMES = new Set(['StudioPaleAsh']);
 
-const CERAMIC_MAT_HINTS = ['Ceramic', 'Stone', 'Cream', 'Ivory', 'ShuttleShell', 'Planter'];
+const CERAMIC_MAT_HINTS = ['Ceramic', 'Stone', 'Porcelain', 'Graphite', 'DoveSlate'];
 
 export function preloadAllCommonsGlbs(): void {
   Object.values(GLB_PATHS).forEach((p) => {
@@ -65,14 +58,13 @@ export function cloneSceneWithShadows(
             cm.vertexColors = true;
           }
 
-          // Preserve warm natural Honey-Oak & Walnut timber trims with tactile wood-grain micro-maps!
-          if (OAK_TRIM_NAMES.has(cm.name)) {
-            cm.roughness = cm.name === 'MuseumWalnut' ? 0.48 : 0.54;
+          if (ASH_WOOD_NAMES.has(cm.name)) {
+            cm.roughness = 0.52;
             cm.metalness = 0.04;
-            cm.envMapIntensity = 0.52;
+            cm.envMapIntensity = 0.48;
             cm.roughnessMap = woodMaps.roughnessMap;
             cm.normalMap = woodMaps.normalMap;
-            cm.normalScale = new THREE.Vector2(0.16, 0.16);
+            cm.normalScale = new THREE.Vector2(0.14, 0.14);
           }
 
           if (
@@ -93,9 +85,13 @@ export function cloneSceneWithShadows(
             cm.toneMapped = false;
           }
 
-          // Hero LLM reactor core & tensor bus emit linear HDR light through the crystal dome
           if (cm.name === 'ReactorCobalt') {
             cm.emissiveIntensity = 1.85;
+            cm.toneMapped = false;
+          }
+
+          if (cm.name === 'LampBulb') {
+            cm.emissiveIntensity = 1.55;
             cm.toneMapped = false;
           }
 
@@ -104,16 +100,15 @@ export function cloneSceneWithShadows(
             cm.opacity = opts.dimFactor;
           }
 
-          // Satin brass & brushed metal hardware vs tactile soft-matte vinyl / warm ceramic
           if (cm.metalness >= 0.45) {
             cm.roughness = Math.min(cm.roughness, 0.28);
-            cm.envMapIntensity = 1.32;
+            cm.envMapIntensity = 1.28;
             if (!cm.normalMap) {
               cm.roughnessMap = brushedMaps.roughnessMap;
               cm.normalMap = brushedMaps.normalMap;
               cm.normalScale = new THREE.Vector2(0.12, 0.12);
             }
-          } else if (!OAK_TRIM_NAMES.has(cm.name)) {
+          } else if (!ASH_WOOD_NAMES.has(cm.name)) {
             cm.envMapIntensity = 0.45;
             if (!cm.normalMap && CERAMIC_MAT_HINTS.some((hint) => cm.name.includes(hint))) {
               cm.roughnessMap = ceramicMaps.roughnessMap;

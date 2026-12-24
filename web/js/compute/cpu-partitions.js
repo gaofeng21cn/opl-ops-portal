@@ -1,11 +1,11 @@
-import { el, getUserDisplayParts } from "../cost/format.js?v=20261224v14";
+import { el, getUserDisplayParts } from "../cost/format.js?v=20261224v15";
 import {
   buildQuickLaunchRow,
   formatScopedCores,
   getUserScopeUsage,
   ROOT_VOLUME_LABEL,
   stateDotTone,
-} from "./state.js?v=20261224v14";
+} from "./state.js?v=20261224v15";
 
 function buildPartitionEntries(stats) {
   const cpuRows = stats.hostRows.filter((r) => r.discrete.length === 0);

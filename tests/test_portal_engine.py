@@ -2701,6 +2701,8 @@ class PortalEngineTests(unittest.TestCase):
                     "campus_lounge_props.glb",
                     "museum_stanchion_ring.glb",
                     "wall_lab_console.glb",
+                    "lounge_sofa.glb",
+                    "courtyard_lamp.glb",
                     "data_shuttle.glb",
                 ):
                     conn.request("GET", f"/ops-portal/web/compute-3d/models/{glb_name}?v=20261223v6")

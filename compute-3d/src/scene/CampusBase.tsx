@@ -107,47 +107,24 @@ function MuseumWallSconce({
 
 function CampusStreetLamp({
   position,
+  rotation = [0, 0, 0],
   theme,
 }: {
   position: [number, number, number];
+  rotation?: [number, number, number];
   theme: CampusThemePalette;
 }) {
   const isDark = theme.mode === 'dark';
-  const bulbGlow = useMemo(
-    () => new THREE.Color(theme.lampEmissive).multiplyScalar(isDark ? 1.85 : 1.18),
-    [theme.lampEmissive, isDark],
-  );
+  const gltf = useGLTF(GLB_PATHS.courtyardLamp);
+  const obj = useMemo(() => cloneSceneWithShadows(gltf.scene), [gltf.scene]);
   return (
-    <group position={position}>
-      <mesh position={[0, 0.03, 0]}>
-        <cylinderGeometry args={[0.065, 0.075, 0.06, 14]} />
-        <meshStandardMaterial color={theme.brassAccent} roughness={0.24} metalness={0.84} />
-      </mesh>
-      <mesh position={[0, 0.46, 0]} castShadow>
-        <cylinderGeometry args={[0.022, 0.032, 0.84, 12]} />
-        <meshStandardMaterial color={theme.windowFrame} roughness={0.32} metalness={0.62} />
-      </mesh>
-      <mesh position={[0, 0.90, 0]}>
-        <sphereGeometry args={[0.056, 14, 12]} />
-        <meshBasicMaterial color={bulbGlow} toneMapped={false} />
-      </mesh>
-      <mesh position={[0, 0.90, 0]} renderOrder={3}>
-        <sphereGeometry args={[0.098, 16, 14]} />
-        <meshPhysicalMaterial
-          color="#fffaf0"
-          transparent
-          opacity={0.30}
-          roughness={0.08}
-          clearcoat={1}
-          envMapIntensity={2.0}
-          depthWrite={false}
-        />
-      </mesh>
+    <group position={position} rotation={rotation}>
+      <primitive object={obj} />
       {isDark && (
         <pointLight
-          position={[0, 0.86, 0]}
+          position={[0, 0.88, 0.06]}
           color={theme.lampEmissive}
-          intensity={theme.lampPointIntensity * 0.62}
+          intensity={theme.lampPointIntensity * 0.58}
           distance={5.2}
           decay={1.8}
         />
@@ -297,26 +274,24 @@ export function CampusBase({
       >
         <meshStandardMaterial
           color={theme.plinthChassis}
-          roughness={0.48}
-          metalness={0.06}
-          roughnessMap={woodMaps.roughnessMap}
-          normalMap={woodMaps.normalMap}
-          normalScale={woodNormalScale}
+          roughness={0.44}
+          metalness={0.22}
+          roughnessMap={brushedMaps.roughnessMap}
         />
       </RoundedBox>
 
-      {/* Recessed Satin-Brass Inlay Reveal Seam */}
+      {/* Recessed Brushed Titanium-Silver Inlay Reveal Seam */}
       <mesh position={[0, -0.068, 0]}>
         <boxGeometry args={[CAMPUS_WIDTH + 0.80, 0.024, CAMPUS_DEPTH + 0.80]} />
         <meshStandardMaterial
           color={theme.brassAccent}
           roughness={0.22}
-          metalness={0.88}
+          metalness={0.84}
           roughnessMap={brushedMaps.roughnessMap}
         />
       </mesh>
 
-      {/* Chamfered Natural Honey-Oak Upper Diorama Tray Frame */}
+      {/* Chamfered Architectural Cool-Stone Upper Diorama Tray Frame */}
       <RoundedBox
         args={[CAMPUS_WIDTH + 0.68, 0.115, CAMPUS_DEPTH + 0.68]}
         radius={0.05}
@@ -326,11 +301,9 @@ export function CampusBase({
       >
         <meshStandardMaterial
           color={theme.oakRim}
-          roughness={0.52}
-          metalness={0.04}
-          roughnessMap={woodMaps.roughnessMap}
-          normalMap={woodMaps.normalMap}
-          normalScale={woodNormalScale}
+          roughness={0.50}
+          metalness={0.08}
+          roughnessMap={plasterMaps.roughnessMap}
         />
       </RoundedBox>
 
@@ -421,14 +394,14 @@ export function CampusBase({
           <boxGeometry args={[0.055, 0.028, 2.28]} />
           <meshStandardMaterial color={theme.wallCap} roughness={0.52} />
         </mesh>
-        {/* Cozy Woven Circular Sage-Mint Rug under Xunxun Rabbit */}
+        {/* Woven Circular Slate-Teal Rug under Xunxun Rabbit */}
         <mesh position={[2.46, 0.005, 0.02]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
           <circleGeometry args={[0.56, 28]} />
-          <meshStandardMaterial color={isDark ? '#27594b' : '#7eb89a'} roughness={0.88} />
+          <meshStandardMaterial color={isDark ? '#254a46' : '#5e8880'} roughness={0.88} />
         </mesh>
         <mesh position={[2.46, 0.006, 0.02]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.48, 0.54, 28]} />
-          <meshStandardMaterial color={isDark ? '#d6c3a3' : '#f4ece0'} roughness={0.86} />
+          <meshStandardMaterial color={isDark ? '#64748b' : '#e2e8f0'} roughness={0.86} />
         </mesh>
       </group>
 
@@ -712,27 +685,27 @@ export function CampusBase({
       {/* ===================================================================== */}
       {/* 4. TWO-POINT CAMPUS & LAB STORYTELLING WALL PROPS                     */}
       {/* ===================================================================== */}
-      {/* West Wall Science Lab Diagnostic Consoles & Fiber Patch Panels */}
-      <WallLabConsoleProp position={[-9.58, 0.02, -0.78]} rotation={[0, Math.PI / 2, 0]} />
-      <WallLabConsoleProp position={[-9.58, 0.02, 1.85]} rotation={[0, Math.PI / 2, 0]} />
+      {/* West Wall CC0 Kenney Ops Workstations (Desk, Dual Monitors, Ergonomic Chair & Lab Credenza) */}
+      <WallLabConsoleProp position={[-9.64, 0.02, -0.78]} rotation={[0, Math.PI / 2, 0]} />
+      <WallLabConsoleProp position={[-9.64, 0.02, 1.85]} rotation={[0, Math.PI / 2, 0]} />
 
-      {/* West Wall Slurm Lounge Espresso Vending Kiosk, Sticky-Note Kanban Whiteboard & Monstera */}
+      {/* West Wall CC0 Slurm Lounge Pantry (Mini-Fridge, Espresso Machine, Queue TV & Succulent) */}
       <CampusLoungePropsSet position={[-9.62, 0.024, 4.92]} rotation={[0, Math.PI / 2, 0]} />
 
-      {/* Diagonal Sunlit / Warm Evening Clerestory Beams */}
+      {/* Neutral Daylight Clerestory Beams */}
       {theme.shaftOpacity > 0.01 && <WindowLightShafts theme={theme} />}
 
-      {/* Sculpted Terracotta-Planter Campus Trees centered cleanly inside Boxwood Parterre Beds */}
-      <CampusTreeProp position={[8.62, 0.085, 5.26]} scale={1.06} />
+      {/* CC0 Kenney Botanical Campus Trees in Architectural Stone Planters */}
+      <CampusTreeProp position={[8.62, 0.085, 5.26]} scale={1.04} />
       <CampusTreeProp position={[7.10, 0.085, 5.26]} scale={0.84} />
       <CampusTreeProp position={[9.12, 0.085, -2.28]} scale={0.94} />
       <CampusTreeProp position={[-9.15, 0.02, -2.95]} scale={0.86} />
 
-      {/* Warm Brass & Frosted-Globe Courtyard Lamps */}
-      <CampusStreetLamp position={[-3.45, 0.02, 5.25]} theme={theme} />
-      <CampusStreetLamp position={[5.15, 0.02, 5.05]} theme={theme} />
-      <CampusStreetLamp position={[-3.15, 0.02, -2.95]} theme={theme} />
-      <CampusStreetLamp position={[5.25, 0.02, -2.95]} theme={theme} />
+      {/* CC0 KayKit Architectural Cantilevered Gallery Lamps */}
+      <CampusStreetLamp position={[-3.45, 0.02, 5.25]} rotation={[0, Math.PI, 0]} theme={theme} />
+      <CampusStreetLamp position={[5.15, 0.02, 5.05]} rotation={[0, Math.PI, 0]} theme={theme} />
+      <CampusStreetLamp position={[-3.15, 0.02, -2.95]} rotation={[0, 0, 0]} theme={theme} />
+      <CampusStreetLamp position={[5.25, 0.02, -2.95]} rotation={[0, 0, 0]} theme={theme} />
     </group>
   );
 }
