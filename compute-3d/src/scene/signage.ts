@@ -25,14 +25,14 @@ export function createNodePlaqueTexture(
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Translucent warm museum ivory / obsidian frosted acrylic pill
+    // Translucent architectural frosted acrylic pill
     const grad = ctx.createLinearGradient(0, 6, 0, 118);
     if (theme.mode === 'dark') {
-      grad.addColorStop(0, 'rgba(24, 30, 46, 0.88)');
-      grad.addColorStop(1, 'rgba(15, 20, 32, 0.80)');
+      grad.addColorStop(0, 'rgba(20, 26, 38, 0.88)');
+      grad.addColorStop(1, 'rgba(13, 18, 28, 0.82)');
     } else {
-      grad.addColorStop(0, 'rgba(255, 253, 248, 0.93)');
-      grad.addColorStop(1, 'rgba(246, 240, 230, 0.86)');
+      grad.addColorStop(0, 'rgba(250, 252, 255, 0.94)');
+      grad.addColorStop(1, 'rgba(238, 242, 248, 0.88)');
     }
     ctx.fillStyle = grad;
     ctx.strokeStyle = theme.plaqueBorder;

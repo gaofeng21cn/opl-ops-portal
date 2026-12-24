@@ -1,4 +1,4 @@
-import { effectiveTheme } from "./theme.js?v=20261224v14";
+import { effectiveTheme } from "./theme.js?v=20261224v15";
 
 function interpolateUrl(template, theme) {
   if (!template) return "#";

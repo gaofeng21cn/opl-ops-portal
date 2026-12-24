@@ -278,7 +278,7 @@ export function getPlasterMicroMaps(): ProceduralMicroMapSet {
 }
 
 /**
- * Two Point Campus Warm Honey-Oak Herringbone Parquet Wood Floor texture for the Slurm Lounge zone.
+ * Desaturated Pale Nordic White-Ash Herringbone Parquet Wood Floor texture for the Slurm Lounge zone.
  */
 export function createHerringboneOakTexture(isDark: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -287,13 +287,13 @@ export function createHerringboneOakTexture(isDark: boolean): THREE.CanvasTextur
   const ctx = canvas.getContext('2d')!;
   const rand = mulberry32(0x1234abcd);
 
-  ctx.fillStyle = isDark ? '#35261a' : '#d5ad7e';
+  ctx.fillStyle = isDark ? '#1e2430' : '#dde1e8';
   ctx.fillRect(0, 0, 512, 512);
 
   const plankW = 64;
   const plankH = 22;
-  const lightTones = ['#dec398', '#d4ab7a', '#cfa26e', '#e2c294', '#c99b68'];
-  const darkTones = ['#423021', '#38271a', '#4a3524', '#312217', '#3d2b1d'];
+  const lightTones = ['#e5e8ee', '#dfe3ea', '#d8dde5', '#e9ecf1', '#d4dae3'];
+  const darkTones = ['#232a38', '#1d2330', '#272f3e', '#1a202c', '#212836'];
   const palette = isDark ? darkTones : lightTones;
 
   for (let row = -2; row < 26; row += 1) {
@@ -308,15 +308,14 @@ export function createHerringboneOakTexture(isDark: boolean): THREE.CanvasTextur
       ctx.fillStyle = tone;
       ctx.fillRect(0, 0, plankW - 2, plankH - 2);
 
-      // Subtle wood grain streak
-      ctx.strokeStyle = isDark ? 'rgba(20, 12, 6, 0.30)' : 'rgba(130, 88, 46, 0.16)';
+      ctx.strokeStyle = isDark ? 'rgba(10, 14, 22, 0.34)' : 'rgba(100, 116, 139, 0.15)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(4, plankH * 0.45);
       ctx.lineTo(plankW - 6, plankH * 0.52);
       ctx.stroke();
 
-      ctx.strokeStyle = isDark ? 'rgba(12, 8, 4, 0.55)' : 'rgba(122, 84, 46, 0.28)';
+      ctx.strokeStyle = isDark ? 'rgba(8, 12, 18, 0.55)' : 'rgba(100, 116, 139, 0.24)';
       ctx.lineWidth = 1.5;
       ctx.strokeRect(0, 0, plankW - 2, plankH - 2);
       ctx.restore();
@@ -334,7 +333,7 @@ export function createHerringboneOakTexture(isDark: boolean): THREE.CanvasTextur
 }
 
 /**
- * Two Point Science Lab Anti-Static Precision Raised-Floor Tiles for the Left-Wing BigMem & CPU Studio.
+ * Cleanroom Anti-Static Precision Raised-Floor Tiles for the Left-Wing BigMem & CPU Studio.
  */
 export function createCleanroomTileTexture(isDark: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -342,7 +341,7 @@ export function createCleanroomTileTexture(isDark: boolean): THREE.CanvasTexture
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = isDark ? '#1a2232' : '#e7e0d3';
+  ctx.fillStyle = isDark ? '#18202e' : '#e4e9f0';
   ctx.fillRect(0, 0, 512, 512);
 
   const step = 128;
@@ -353,20 +352,18 @@ export function createCleanroomTileTexture(isDark: boolean): THREE.CanvasTexture
       const alt = (tx + ty) % 2 === 0;
       ctx.fillStyle = isDark
         ? alt
-          ? '#1c2536'
-          : '#182030'
+          ? '#1b2434'
+          : '#161e2c'
         : alt
-          ? '#ebe4d8'
-          : '#e4dccd';
+          ? '#e9eef4'
+          : '#e1e7ef';
       ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
 
-      // Subtle inner cleanroom bevel & micro-perforation dots
-      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(120, 104, 84, 0.18)';
+      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(100, 116, 139, 0.18)';
       ctx.lineWidth = 2;
       ctx.strokeRect(x + 2, y + 2, step - 4, step - 4);
 
-      // Tiny brass corner leveling pins
-      ctx.fillStyle = isDark ? 'rgba(223, 180, 98, 0.42)' : 'rgba(180, 136, 62, 0.48)';
+      ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.42)' : 'rgba(100, 116, 139, 0.44)';
       for (const [ox, oy] of [
         [10, 10],
         [step - 10, 10],
@@ -391,7 +388,7 @@ export function createCleanroomTileTexture(isDark: boolean): THREE.CanvasTexture
 }
 
 /**
- * Two Point Museum Grand Rotunda Inlaid Travertine & Brass Astrolabe Medallion Texture
+ * Monochrome Architectural Alabaster & Brushed Titanium-Slate Rotunda Medallion Texture
  * placed beneath the hero `DeepSeek-V4.1-Flash` Crystal Observatory Dome.
  */
 export function createMuseumRotundaMedallionTexture(isDark: boolean): THREE.CanvasTexture {
@@ -404,32 +401,30 @@ export function createMuseumRotundaMedallionTexture(isDark: boolean): THREE.Canv
 
   ctx.clearRect(0, 0, 1024, 1024);
 
-  // Outer stone disc
   const grad = ctx.createRadialGradient(cx, cy, 40, cx, cy, 500);
   if (isDark) {
-    grad.addColorStop(0, '#242f45');
-    grad.addColorStop(0.72, '#1b2436');
-    grad.addColorStop(1, '#151c2b');
+    grad.addColorStop(0, '#232c3d');
+    grad.addColorStop(0.72, '#1a2231');
+    grad.addColorStop(1, '#141a27');
   } else {
-    grad.addColorStop(0, '#fcf9f2');
-    grad.addColorStop(0.72, '#f2eadc');
-    grad.addColorStop(1, '#e4d9c6');
+    grad.addColorStop(0, '#f9fbfd');
+    grad.addColorStop(0.72, '#edf1f7');
+    grad.addColorStop(1, '#dfe6ef');
   }
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(cx, cy, 496, 0, Math.PI * 2);
   ctx.fill();
 
-  // Concentric inlaid satin-brass museum astrolabe rings
-  const brassStroke = isDark ? 'rgba(223, 180, 98, 0.62)' : 'rgba(188, 140, 58, 0.68)';
-  const softTileStroke = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(138, 118, 92, 0.22)';
+  const titaniumStroke = isDark ? 'rgba(148, 163, 184, 0.50)' : 'rgba(100, 116, 139, 0.52)';
+  const softTileStroke = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(100, 116, 139, 0.20)';
 
   for (const [r, lw, col] of [
-    [488, 10, brassStroke],
+    [488, 10, titaniumStroke],
     [462, 3, softTileStroke],
-    [392, 6, brassStroke],
+    [392, 6, titaniumStroke],
     [310, 4, softTileStroke],
-    [228, 5, brassStroke],
+    [228, 5, titaniumStroke],
   ] as Array<[number, number, string]>) {
     ctx.strokeStyle = col;
     ctx.lineWidth = lw;
@@ -438,10 +433,9 @@ export function createMuseumRotundaMedallionTexture(isDark: boolean): THREE.Canv
     ctx.stroke();
   }
 
-  // 12 radial museum compass rays
   for (let i = 0; i < 12; i += 1) {
     const ang = (i * Math.PI) / 6;
-    ctx.strokeStyle = i % 3 === 0 ? brassStroke : softTileStroke;
+    ctx.strokeStyle = i % 3 === 0 ? titaniumStroke : softTileStroke;
     ctx.lineWidth = i % 3 === 0 ? 4.5 : 2.5;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(ang) * 228, cy + Math.sin(ang) * 228);
@@ -449,8 +443,7 @@ export function createMuseumRotundaMedallionTexture(isDark: boolean): THREE.Canv
     ctx.stroke();
   }
 
-  // Subtle degree ticks along outer ring
-  ctx.strokeStyle = brassStroke;
+  ctx.strokeStyle = titaniumStroke;
   ctx.lineWidth = 2;
   for (let i = 0; i < 72; i += 1) {
     const ang = (i * Math.PI) / 36;
@@ -469,7 +462,7 @@ export function createMuseumRotundaMedallionTexture(isDark: boolean): THREE.Canv
 }
 
 /**
- * Engraved Satin-Brass Museum Scale-Model Nameplate mounted on the front Walnut Diorama Base.
+ * Engraved Brushed Titanium-Silver Architectural Scale-Model Nameplate on the front Graphite Base.
  */
 export function createDioramaNameplateTexture(isDark: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -479,41 +472,40 @@ export function createDioramaNameplateTexture(isDark: boolean): THREE.CanvasText
 
   const grad = ctx.createLinearGradient(0, 0, 768, 96);
   if (isDark) {
-    grad.addColorStop(0, '#a67c37');
-    grad.addColorStop(0.5, '#dfb668');
-    grad.addColorStop(1, '#9a712f');
+    grad.addColorStop(0, '#2a3342');
+    grad.addColorStop(0.5, '#3b475c');
+    grad.addColorStop(1, '#262e3d');
   } else {
-    grad.addColorStop(0, '#c39546');
-    grad.addColorStop(0.5, '#ebd08e');
-    grad.addColorStop(1, '#b8893c');
+    grad.addColorStop(0, '#cfd8e3');
+    grad.addColorStop(0.5, '#eef2f7');
+    grad.addColorStop(1, '#c7d1de');
   }
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.roundRect(4, 4, 760, 88, 14);
   ctx.fill();
 
-  ctx.strokeStyle = '#3b2614';
+  ctx.strokeStyle = '#64748b';
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.roundRect(10, 10, 748, 76, 10);
   ctx.stroke();
 
-  // Brass corner rivets
-  ctx.fillStyle = '#4a3018';
+  ctx.fillStyle = isDark ? '#94a3b8' : '#475569';
   for (const [rx, ry] of [
     [26, 48],
     [742, 48],
   ]) {
     ctx.beginPath();
-    ctx.arc(rx!, ry!, 6, 0, Math.PI * 2);
+    ctx.arc(rx!, ry!, 5.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.fillStyle = '#291a0c';
-  ctx.font = '700 30px "PingFang SC", "Hiragino Sans GB", -apple-system, system-ui, sans-serif';
+  ctx.fillStyle = isDark ? '#f1f5f9' : '#1e293b';
+  ctx.font = '700 29px "PingFang SC", "Hiragino Sans GB", -apple-system, system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('FENG GAO LAB · 超算与存储微缩博物沙盘', 384, 50);
+  ctx.fillText('COMPUTE COMMONS · 超算与存储实时微缩沙盘', 384, 50);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

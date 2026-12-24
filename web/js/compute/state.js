@@ -1,4 +1,4 @@
-import { el, getUserDisplayParts, parseStorageVolumeDisplay } from "../cost/format.js?v=20261224v14";
+import { el, getUserDisplayParts, parseStorageVolumeDisplay } from "../cost/format.js?v=20261224v15";
 
 export const MASKED_IP_LABEL = "已隐藏";
 export const ROOT_VOLUME_LABEL = "系统根盘";

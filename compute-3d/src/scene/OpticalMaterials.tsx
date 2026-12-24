@@ -125,12 +125,12 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
       frames={1}
       environmentIntensity={theme.envIntensity}
     >
-      <color attach="background" args={[isDark ? '#080c15' : '#e6ecf2']} />
+      <color attach="background" args={[isDark ? '#090d14' : '#e6ebf2']} />
 
       <Lightformer
         form="rect"
         intensity={isDark ? 2.2 : 2.6}
-        color={isDark ? '#fff5e6' : '#fffdf8'}
+        color="#ffffff"
         scale={[15, 5.5, 1]}
         position={[0, 14, 2]}
         rotation={[Math.PI / 2, 0, 0]}
@@ -138,8 +138,8 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 
       <Lightformer
         form="rect"
-        intensity={isDark ? 4.4 : 4.6}
-        color="#fffcf5"
+        intensity={isDark ? 4.3 : 4.5}
+        color="#ffffff"
         scale={[2.2, 15, 1]}
         position={[-13, 7, -10]}
         target={[0, 0.8, 0]}
@@ -147,8 +147,8 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 
       <Lightformer
         form="rect"
-        intensity={isDark ? 3.8 : 4.0}
-        color={isDark ? '#bae6fd' : '#f0f9ff'}
+        intensity={isDark ? 3.6 : 3.9}
+        color={isDark ? '#e2e8f0' : '#f8fafc'}
         scale={[1.9, 13, 1]}
         position={[14, 6.5, 9]}
         target={[0, 0.8, 0]}
@@ -156,8 +156,8 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 
       <Lightformer
         form="ring"
-        intensity={isDark ? 3.0 : 2.4}
-        color={isDark ? '#38bdf8' : '#e0f2fe'}
+        intensity={isDark ? 2.6 : 2.2}
+        color={isDark ? '#cbd5e1' : '#f1f5f9'}
         scale={11}
         position={[-1.5, 5.5, -15]}
         target={[0, 0.6, 0]}
@@ -165,8 +165,8 @@ export function StudioLightformerRig({ theme }: { theme: CampusThemePalette }) {
 
       <Lightformer
         form="rect"
-        intensity={isDark ? 2.4 : 1.9}
-        color="#fde68a"
+        intensity={isDark ? 2.1 : 1.8}
+        color="#e2e8f0"
         scale={[6.5, 2.6, 1]}
         position={[11, 4.2, -11]}
         target={[0, 0.6, 0]}
@@ -395,8 +395,8 @@ const QUARTZ_RIM_FRAG = /* glsl */ `
     float specSecond = pow(max(dot(n, counterHalf), 1e-3), 28.0) * 0.45;
     float capCatch = smoothstep(0.92, 1.0, vUv.y) * 0.45 + (1.0 - smoothstep(0.0, 0.08, vUv.y)) * 0.28;
 
-    vec3 rimEdge = mix(uRimColor, vec3(0.14, 0.42, 0.68), uIsLight * 0.72);
-    vec3 col = mix(uTint, rimEdge, clamp(fresnel * 0.90, 0.0, 1.0));
+    vec3 rimEdge = mix(uRimColor, vec3(0.38, 0.44, 0.53), uIsLight * 0.55);
+    vec3 col = mix(uTint, rimEdge, clamp(fresnel * 0.88, 0.0, 1.0));
     col = mix(col, vec3(1.0), clamp(specRibbon + specSecond * 0.8 + capCatch * 0.5, 0.0, 1.0));
 
     float baseFilm = mix(0.04, 0.08, uIsLight);
@@ -474,9 +474,9 @@ export function QuartzGlassCylinder({
       <mesh position={[0, height * 0.5 - 0.006, 0]} rotation={[Math.PI / 2, 0, 0]} renderOrder={4}>
         <torusGeometry args={[radius, 0.0065, 8, segments]} />
         <meshBasicMaterial
-          color={theme.mode === 'dark' ? theme.glassRimColor : '#38bdf8'}
+          color={theme.glassRimColor}
           transparent
-          opacity={isDimmed ? 0.12 : theme.mode === 'dark' ? 0.55 : 0.58}
+          opacity={isDimmed ? 0.12 : theme.mode === 'dark' ? 0.50 : 0.48}
           depthWrite={false}
         />
       </mesh>
@@ -524,9 +524,9 @@ export function QuartzGlassPane({
         <mesh key={idx} position={[px!, py!, 0.002]} renderOrder={4}>
           <planeGeometry args={[bw!, bh!]} />
           <meshBasicMaterial
-            color={theme.mode === 'dark' ? theme.glassRimColor : '#0284c7'}
+            color={theme.glassRimColor}
             transparent
-            opacity={isDimmed ? 0.12 : theme.mode === 'dark' ? 0.45 : 0.42}
+            opacity={isDimmed ? 0.12 : theme.mode === 'dark' ? 0.42 : 0.38}
             depthWrite={false}
           />
         </mesh>
