@@ -1,6 +1,6 @@
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v22";
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v22";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v22";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v23";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v23";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v23";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
@@ -37,6 +37,7 @@ const USER_SORT_MODES = [
   { id: "reqs1h", label: "近1h请求" },
   { id: "reqs24h", label: "近24h请求" },
   { id: "tokens24h", label: "近24h Token" },
+  { id: "speedAsc", label: "单流最慢" },
 ];
 
 const USER_CHANNEL_LABELS = {
@@ -83,6 +84,22 @@ function fmtCompactBytes(val) {
   if (num >= 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(1)} MiB`;
   if (num >= 1024) return `${(num / 1024).toFixed(1)} KiB`;
   return `${Math.round(num)} B`;
+}
+
+function classifyStreamSpeedLevel(tps) {
+  const num = Number(tps);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  if (num >= 45) return "ok";
+  if (num >= 20) return "accent";
+  if (num >= 12) return "warn";
+  return "danger";
+}
+
+function fmtTtftCompact(ms) {
+  const num = Number(ms);
+  if (!Number.isFinite(num) || num <= 0) return "--";
+  if (num < 1000) return `${Math.round(num)} ms`;
+  return `${(num / 1000).toFixed(1)}s`;
 }
 
 async function copyTextToClipboard(text) {
@@ -331,6 +348,17 @@ export function createLlmStatusView({
       el("span", "obs-badge", `生成 ${fmtNum(tp.decodeTokPerSec ?? 0, 1)} tok/s`),
       el("span", "obs-badge", `预填 ${fmtNum(tp.prefillTokPerSec ?? 0, 1)} tok/s`),
     );
+    if (Number.isFinite(tp.perStreamDecodeTokPerSec) && tp.perStreamDecodeTokPerSec > 0) {
+      const spdLvl = classifyStreamSpeedLevel(tp.perStreamDecodeTokPerSec);
+      const spdBadge = el(
+        "span",
+        `obs-badge${spdLvl ? ` obs-badge--${spdLvl}` : ""}`,
+        `单流 ${fmtNum(tp.perStreamDecodeTokPerSec, 1)} tok/s`,
+      );
+      const tpotInfo = Number.isFinite(tp.tpotAvgMs) && tp.tpotAvgMs > 0 ? `（TPOT ${fmtNum(tp.tpotAvgMs, 1, " ms/tok")}）` : "";
+      spdBadge.title = `本地引擎单流解码速度${tpotInfo} · 来源：${tp.perStreamSource || "auto"}`;
+      c1Split.appendChild(spdBadge);
+    }
     c1Mid.append(c1Val, c1Split);
     const c1Foot = el("div", "llm-kpi-card__foot");
     const peakTxt = Number.isFinite(tp.peak24hTokPerSec)
@@ -515,6 +543,9 @@ export function createLlmStatusView({
           el("span", "", `预填 ${fmtNum(rep.prefillTokPerSec, 1)} tok/s`),
           el("span", "", `运行 ${rep.runningRequests} / 排队 ${rep.waitingRequests}`),
         );
+        if (Number.isFinite(rep.perStreamDecodeTokPerSec) && rep.perStreamDecodeTokPerSec > 0) {
+          rStats.appendChild(el("span", "", `单流 ${fmtNum(rep.perStreamDecodeTokPerSec, 1)} tok/s`));
+        }
 
         const rKv = el("div", "llm-replica-card__kv");
         const kvLine = el("div", "llm-replica-card__kv-meta");
@@ -1052,6 +1083,85 @@ export function createLlmStatusView({
         gwCard.appendChild(hopChain);
       }
 
+      const ss = gw.streamSpeed || null;
+      const locSpd = ss?.localDeepseek || null;
+      const cldSpd = ss?.cloudModels || null;
+      if ((locSpd && locSpd.samples > 0) || (cldSpd && cldSpd.samples > 0)) {
+        const cmp = el("div", "llm-gw-speed-compare");
+        cmp.setAttribute("aria-label", "外部网关单流体验对比");
+        const cmpHead = el("div", "llm-gw-speed-compare__head");
+        cmpHead.append(
+          el("span", "llm-gw-speed-compare__title", "外部网关单流体验对比"),
+          el("span", "obs-card__meta", "本地计纯解码 · 云端含思考等待用有效速率"),
+        );
+        const cmpGrid = el("div", "llm-gw-speed-compare__grid");
+
+        if (locSpd && locSpd.samples > 0) {
+          const box = el("div", "llm-gw-speed-box");
+          const top = el("div", "llm-gw-speed-box__top");
+          top.append(
+            el("span", "llm-gw-speed-box__name", "网关 → 本地 DeepSeek"),
+            el("span", "obs-badge", `近 ${locSpd.window || "24h"}`),
+          );
+          const primaryVal = locSpd.decodeTpsP50 ?? locSpd.effectiveTpsP50;
+          const lvl = classifyStreamSpeedLevel(primaryVal);
+          const main = el("div", "llm-gw-speed-box__main");
+          main.appendChild(
+            el(
+              "strong",
+              `llm-gw-speed-box__val${lvl ? ` is-${lvl}` : ""}`,
+              Number.isFinite(primaryVal) ? `纯解码 ${fmtNum(primaryVal, 1)} tok/s` : "--",
+            ),
+          );
+          if (Number.isFinite(locSpd.decodeTpsP10)) {
+            const p10Lvl = classifyStreamSpeedLevel(locSpd.decodeTpsP10);
+            main.appendChild(
+              el("span", `obs-badge${p10Lvl === "warn" || p10Lvl === "danger" ? ` obs-badge--${p10Lvl}` : ""}`, `P10 ${fmtNum(locSpd.decodeTpsP10, 1)}`),
+            );
+          }
+          const subParts = [];
+          if (Number.isFinite(locSpd.effectiveTpsP50)) subParts.push(`含首字 ${fmtNum(locSpd.effectiveTpsP50, 1)} tok/s`);
+          if (Number.isFinite(locSpd.ttftP50Ms)) subParts.push(`首字 ${fmtTtftCompact(locSpd.ttftP50Ms)}`);
+          subParts.push(`${locSpd.samples} 笔流式`);
+          box.append(top, main, el("span", "llm-gw-speed-box__sub", subParts.join(" · ")));
+          cmpGrid.appendChild(box);
+        }
+
+        if (cldSpd && cldSpd.samples > 0) {
+          const box = el("div", "llm-gw-speed-box");
+          const top = el("div", "llm-gw-speed-box__top");
+          top.append(
+            el("span", "llm-gw-speed-box__name", "网关 → 外部云端模型"),
+            el("span", "obs-badge", `近 ${cldSpd.window || "24h"}`),
+          );
+          const primaryVal = cldSpd.effectiveTpsP50;
+          const lvl = classifyStreamSpeedLevel(primaryVal);
+          const main = el("div", "llm-gw-speed-box__main");
+          main.appendChild(
+            el(
+              "strong",
+              `llm-gw-speed-box__val${lvl ? ` is-${lvl}` : ""}`,
+              Number.isFinite(primaryVal) ? `有效 ${fmtNum(primaryVal, 1)} tok/s` : "--",
+            ),
+          );
+          if (Number.isFinite(cldSpd.effectiveTpsP10)) {
+            const p10Lvl = classifyStreamSpeedLevel(cldSpd.effectiveTpsP10);
+            main.appendChild(
+              el("span", `obs-badge${p10Lvl === "warn" || p10Lvl === "danger" ? ` obs-badge--${p10Lvl}` : ""}`, `P10 ${fmtNum(cldSpd.effectiveTpsP10, 1)}`),
+            );
+          }
+          const subParts = [];
+          if (Number.isFinite(cldSpd.ttftP50Ms)) subParts.push(`首字等待 ${fmtTtftCompact(cldSpd.ttftP50Ms)}`);
+          subParts.push("含思考等待");
+          subParts.push(`${cldSpd.samples} 笔流式`);
+          box.append(top, main, el("span", "llm-gw-speed-box__sub", subParts.join(" · ")));
+          cmpGrid.appendChild(box);
+        }
+
+        cmp.append(cmpHead, cmpGrid);
+        gwCard.appendChild(cmp);
+      }
+
       const gwGrid = el("div", "llm-gw-metrics-grid");
       const addTile = (label, valueText, subText = "", level = "") => {
         const t = el("div", "llm-gw-tile");
@@ -1227,6 +1337,12 @@ export function createLlmStatusView({
       if (userSort === "tokens24h") {
         return (b.gatewayTokens24h || 0) - (a.gatewayTokens24h || 0) || (b.liveConnections || 0) - (a.liveConnections || 0);
       }
+      if (userSort === "speedAsc") {
+        const va = Number.isFinite(a.effectiveTpsP50) && a.effectiveTpsP50 > 0 ? a.effectiveTpsP50 : Infinity;
+        const vb = Number.isFinite(b.effectiveTpsP50) && b.effectiveTpsP50 > 0 ? b.effectiveTpsP50 : Infinity;
+        if (va !== vb) return va - vb;
+        return (b.gatewayReqs24h || 0) - (a.gatewayReqs24h || 0);
+      }
       return (
         Number(Boolean(b.isLive)) - Number(Boolean(a.isLive)) ||
         (b.liveConnections || 0) - (a.liveConnections || 0) ||
@@ -1249,7 +1365,7 @@ export function createLlmStatusView({
     if (rows.length === 0) {
       const tr = document.createElement("tr");
       const td = el("td", "llm-table-empty", rawUsers.length === 0 ? "近 24 小时暂无用户调用记录" : "无匹配当前筛选条件的用户");
-      td.colSpan = 5;
+      td.colSpan = 6;
       tr.appendChild(td);
       userTableBodyEl.appendChild(tr);
       return;
@@ -1315,7 +1431,43 @@ export function createLlmStatusView({
       taskWrap.appendChild(chipsWrap);
       tdTask.appendChild(taskWrap);
 
-      // Col 4: 1h requests
+      // Col 4: Single-stream speed (real streaming rate for gateway users; shared engine hint for internal)
+      const tdSpd = document.createElement("td");
+      tdSpd.dataset.colLabel = "单流速度";
+      const spdCell = el("div", "llm-speed-cell");
+      const engTps = statusPayload?.snapshot?.throughput?.perStreamDecodeTokPerSec;
+      const isPureLocalGw =
+        Number.isFinite(u.localDecodeTpsP50) &&
+        u.localDecodeTpsP50 > 0 &&
+        (u.gatewayReqs24h || 0) > 0 &&
+        (u.gatewayLocalReqs24h || 0) >= (u.gatewayReqs24h || 0);
+      if (isPureLocalGw) {
+        const lvl = classifyStreamSpeedLevel(u.localDecodeTpsP50);
+        spdCell.appendChild(
+          el("span", `llm-speed-val obs-num${lvl ? ` is-${lvl}` : ""}`, `纯解码 ${fmtNum(u.localDecodeTpsP50, 1)} tok/s`),
+        );
+        const subParts = [];
+        if (Number.isFinite(u.effectiveTpsP50)) subParts.push(`含首字 ${fmtNum(u.effectiveTpsP50, 1)}`);
+        if (Number.isFinite(u.ttftP50Ms)) subParts.push(`首字 ${fmtTtftCompact(u.ttftP50Ms)}`);
+        spdCell.appendChild(el("span", "llm-src-cell__ip", subParts.join(" · ") || `近 ${u.streamSpeedWindow || "24h"}`));
+      } else if (Number.isFinite(u.effectiveTpsP50) && u.effectiveTpsP50 > 0) {
+        const lvl = classifyStreamSpeedLevel(u.effectiveTpsP50);
+        spdCell.appendChild(
+          el("span", `llm-speed-val obs-num${lvl ? ` is-${lvl}` : ""}`, `${fmtNum(u.effectiveTpsP50, 1)} tok/s`),
+        );
+        const subParts = [];
+        if (Number.isFinite(u.ttftP50Ms)) subParts.push(`首字 ${fmtTtftCompact(u.ttftP50Ms)}`);
+        if (u.streamSpeedWindow) subParts.push(`近 ${u.streamSpeedWindow}`);
+        spdCell.appendChild(el("span", "llm-src-cell__ip", subParts.join(" · ") || `${u.streamSamples || 0} 笔流式`));
+      } else if (u.channel === "internal" && Number.isFinite(engTps) && engTps > 0) {
+        spdCell.appendChild(el("span", "llm-speed-val obs-num", `~${fmtNum(engTps, 1)} tok/s`));
+        spdCell.appendChild(el("span", "llm-src-cell__ip", "共享引擎"));
+      } else {
+        spdCell.appendChild(el("span", "llm-src-cell__ip", "--"));
+      }
+      tdSpd.appendChild(spdCell);
+
+      // Col 5: 1h requests
       const td1h = document.createElement("td");
       td1h.dataset.colLabel = "近 1h 请求";
       td1h.className = "obs-num";
@@ -1331,7 +1483,7 @@ export function createLlmStatusView({
       }
       td1h.textContent = r1hParts.length > 0 ? r1hParts.join(" · ") : "--";
 
-      // Col 5: 24h usage
+      // Col 6: 24h usage
       const td24h = document.createElement("td");
       td24h.dataset.colLabel = "近 24h 用量";
       const u24Wrap = el("div", "llm-usage-24h");
@@ -1345,7 +1497,7 @@ export function createLlmStatusView({
       }
       td24h.appendChild(u24Wrap);
 
-      tr.append(th, tdCh, tdTask, td1h, td24h);
+      tr.append(th, tdCh, tdTask, tdSpd, td1h, td24h);
       userTableBodyEl.appendChild(tr);
     }
   }
@@ -1425,6 +1577,7 @@ export function createLlmStatusView({
       ["用户", ""],
       ["访问通道", ""],
       ["实时状态与任务", ""],
+      ["单流速度", ""],
       ["近 1h 请求", "obs-num"],
       ["近 24h 用量", ""],
     ]) {

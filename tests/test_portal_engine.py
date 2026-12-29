@@ -3740,10 +3740,24 @@ class PortalEngineTests(unittest.TestCase):
                             "throughput": {
                                 "decodeTokPerSec": 182.4,
                                 "prefillTokPerSec": 640.0,
+                                "perStreamDecodeTokPerSec": 94.8,
+                                "tpotAvgMs": 10.5,
+                                "perStreamSource": "tpot_5m",
                                 "runningRequests": 6,
                                 "waitingRequests": 0,
                                 "goodputPct5m": 99.5,
                             },
+                            "replicas": [
+                                {
+                                    "id": "dsv41-n0",
+                                    "label": "NUMA 0",
+                                    "up": True,
+                                    "decodeTokPerSec": 91.2,
+                                    "prefillTokPerSec": 320.0,
+                                    "perStreamDecodeTokPerSec": 95.1,
+                                    "tpotAvgMs": 10.5,
+                                }
+                            ],
                             "latency": {
                                 "streamingTtftP50Ms": 156.2,
                                 "streamingTtftP95Ms": 284.5,
@@ -3821,6 +3835,12 @@ class PortalEngineTests(unittest.TestCase):
                                     "gatewayTokens1h": 24000,
                                     "gatewayTokens24h": 95000,
                                     "gatewayCostUsd24h": 1.25,
+                                    "streamSpeedWindow": "1h",
+                                    "streamSamples": 12,
+                                    "effectiveTpsP50": 65.4,
+                                    "effectiveTpsP10": 42.1,
+                                    "localDecodeTpsP50": 89.8,
+                                    "ttftP50Ms": 950,
                                     "models": ["deepseek-v4.1"],
                                     "attributionMode": "hybrid",
                                 },
@@ -3846,6 +3866,23 @@ class PortalEngineTests(unittest.TestCase):
                                 "deepseekLocalHitPct1h": 99.2,
                                 "openaiProActive": 2,
                                 "errorAccounts": 0,
+                                "streamSpeed": {
+                                    "localDeepseek": {
+                                        "window": "24h",
+                                        "samples": 900,
+                                        "decodeTpsP50": 89.8,
+                                        "decodeTpsP10": 43.1,
+                                        "effectiveTpsP50": 63.1,
+                                        "ttftP50Ms": 1041,
+                                    },
+                                    "cloudModels": {
+                                        "window": "1h",
+                                        "samples": 120,
+                                        "effectiveTpsP50": 26.1,
+                                        "effectiveTpsP10": 14.3,
+                                        "ttftP50Ms": 4282,
+                                    },
+                                },
                             },
                         }
                     ),
@@ -3928,6 +3965,13 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertEqual(adm_body["snapshot"]["service"]["internalEndpoint"], ep_val)
                     self.assertEqual(adm_body["snapshot"]["latency"]["streamingTtftTailRatio"], 1.82)
                     self.assertEqual(adm_body["snapshot"]["cacheAndMemory"]["prefixRequestHitPct"], 99.2)
+                    self.assertEqual(adm_body["snapshot"]["throughput"]["perStreamDecodeTokPerSec"], 94.8)
+                    self.assertEqual(adm_body["snapshot"]["throughput"]["tpotAvgMs"], 10.5)
+                    self.assertEqual(adm_body["snapshot"]["replicas"][0]["perStreamDecodeTokPerSec"], 95.1)
+                    self.assertEqual(adm_body["snapshot"]["gateway"]["streamSpeed"]["localDeepseek"]["decodeTpsP50"], 89.8)
+                    self.assertEqual(adm_body["snapshot"]["gateway"]["streamSpeed"]["cloudModels"]["effectiveTpsP50"], 26.1)
+                    self.assertEqual(adm_body["snapshot"]["users"][1]["effectiveTpsP50"], 65.4)
+                    self.assertEqual(adm_body["snapshot"]["users"][1]["localDecodeTpsP50"], 89.8)
                     self.assertEqual(len(adm_body["snapshot"]["sources"]), 1)
                     self.assertEqual(adm_body["snapshot"]["sources"][0]["activeUsers"][0]["userId"], "bob")
                     self.assertEqual(len(adm_body["snapshot"]["users"]), 3)

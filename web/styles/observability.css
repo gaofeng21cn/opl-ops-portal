@@ -1749,6 +1749,120 @@ dialog.obs-dialog::backdrop {
   color: var(--opl-ink-secondary);
 }
 
+.llm-gw-speed-compare {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-subtle);
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.llm-gw-speed-compare__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.llm-gw-speed-compare__title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--opl-ink-primary);
+}
+
+.llm-gw-speed-compare__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .llm-gw-speed-compare__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.llm-gw-speed-box {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-surface);
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.llm-gw-speed-box__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.llm-gw-speed-box__name {
+  font-size: 0.73rem;
+  font-weight: 660;
+  color: var(--opl-ink-secondary);
+}
+
+.llm-gw-speed-box__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+}
+
+.llm-gw-speed-box__val {
+  font-family: var(--opl-font-mono);
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--opl-ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.llm-gw-speed-box__val.is-ok,
+.llm-speed-val.is-ok {
+  color: var(--opl-ok-ink);
+}
+
+.llm-gw-speed-box__val.is-accent,
+.llm-speed-val.is-accent {
+  color: var(--opl-accent);
+}
+
+.llm-gw-speed-box__val.is-warn,
+.llm-speed-val.is-warn {
+  color: var(--opl-warn-ink);
+}
+
+.llm-gw-speed-box__val.is-danger,
+.llm-speed-val.is-danger {
+  color: var(--opl-danger-ink);
+}
+
+.llm-gw-speed-box__sub {
+  font-size: 0.69rem;
+  color: var(--opl-ink-muted);
+}
+
+.llm-speed-cell {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.llm-speed-val {
+  font-family: var(--opl-font-mono);
+  font-size: 0.78rem;
+  font-weight: 680;
+  color: var(--opl-ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
 .llm-ts-toolbar {
   border-inline-start: 3.5px solid var(--opl-accent);
 }

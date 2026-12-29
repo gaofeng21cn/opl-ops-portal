@@ -1,6 +1,6 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261229v22";
-import { formatDurationSince } from "./format.js?v=20261229v22";
-import { formatRelativeRemaining } from "./metrics/formatters.js?v=20261229v22";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261229v23";
+import { formatDurationSince } from "./format.js?v=20261229v23";
+import { formatRelativeRemaining } from "./metrics/formatters.js?v=20261229v23";
 
 const DURATION_PRESETS = [
   { label: "2 小时", sec: 7200 },
