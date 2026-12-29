@@ -1,4 +1,4 @@
-import { el, fmtStorageGib, getUserDisplayParts } from "../cost/format.js?v=20261229v19";
+import { el, fmtStorageGib, getUserDisplayParts } from "../cost/format.js?v=20261229v20";
 import {
   buildAcceleratorSpecSummary,
   buildQuickLaunchRow,
@@ -9,7 +9,7 @@ import {
   ROOT_VOLUME_LABEL,
   stateDotTone,
   stripRedundantHostPrefix,
-} from "./state.js?v=20261229v19";
+} from "./state.js?v=20261229v20";
 
 export function renderHostSystemMeters(h, row) {
   const sysGrid = el("div", "compute-sys-meters");

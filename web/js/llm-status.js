@@ -1,6 +1,6 @@
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v19";
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v19";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v19";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v20";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v20";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v20";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
