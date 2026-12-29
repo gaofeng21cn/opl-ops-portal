@@ -123,6 +123,9 @@ def normalize_llm_status_snapshot_v1(
         "decodeTokPerSec": decode_tps,
         "prefillTokPerSec": prefill_tps,
         "totalTokPerSec": total_tps,
+        "perStreamDecodeTokPerSec": _clean_opt_float(raw_tp.get("perStreamDecodeTokPerSec"), digits=1, low=0.0),
+        "tpotAvgMs": _clean_opt_float(raw_tp.get("tpotAvgMs"), digits=1, low=0.0),
+        "perStreamSource": str(raw_tp.get("perStreamSource") or "").strip(),
         "peak24hTokPerSec": _clean_opt_float(raw_tp.get("peak24hTokPerSec"), digits=1, low=0.0),
         "offPeak24hAvgUtilPct": _clean_opt_float(raw_tp.get("offPeak24hAvgUtilPct"), digits=1, low=0.0, high=100.0),
         "runningRequests": _clean_int(raw_tp.get("runningRequests"), 0),
@@ -249,6 +252,8 @@ def normalize_llm_status_snapshot_v1(
                 "hostCacheGib": _clean_opt_float(rr.get("hostCacheGib"), digits=1, low=0.0),
                 "decodeTokPerSec": _clean_float(rr.get("decodeTokPerSec"), 0.0, digits=1, low=0.0),
                 "prefillTokPerSec": _clean_float(rr.get("prefillTokPerSec"), 0.0, digits=1, low=0.0),
+                "perStreamDecodeTokPerSec": _clean_opt_float(rr.get("perStreamDecodeTokPerSec"), digits=1, low=0.0),
+                "tpotAvgMs": _clean_opt_float(rr.get("tpotAvgMs"), digits=1, low=0.0),
                 "routeCacheHits": _clean_int(rr.get("routeCacheHits"), 0),
                 "routeLeastLoad": _clean_int(rr.get("routeLeastLoad"), 0),
                 "routeSpillover": _clean_int(rr.get("routeSpillover"), 0),
@@ -404,6 +409,30 @@ def normalize_llm_status_snapshot_v1(
                     "latencyMs": _clean_opt_float(rh.get("latencyMs"), digits=1, low=0.0),
                 }
             )
+        raw_ss = raw_gw.get("streamSpeed") if isinstance(raw_gw.get("streamSpeed"), dict) else None
+        stream_speed_out: Optional[Dict[str, Any]] = None
+        if raw_ss is not None:
+            raw_loc = raw_ss.get("localDeepseek") if isinstance(raw_ss.get("localDeepseek"), dict) else {}
+            raw_cld = raw_ss.get("cloudModels") if isinstance(raw_ss.get("cloudModels"), dict) else {}
+            loc_win = str(raw_loc.get("window") or "").strip()
+            cld_win = str(raw_cld.get("window") or "").strip()
+            stream_speed_out = {
+                "localDeepseek": {
+                    "window": loc_win if loc_win in ("1h", "24h") else "",
+                    "samples": _clean_int(raw_loc.get("samples"), 0),
+                    "decodeTpsP50": _clean_opt_float(raw_loc.get("decodeTpsP50"), digits=1, low=0.0),
+                    "decodeTpsP10": _clean_opt_float(raw_loc.get("decodeTpsP10"), digits=1, low=0.0),
+                    "effectiveTpsP50": _clean_opt_float(raw_loc.get("effectiveTpsP50"), digits=1, low=0.0),
+                    "ttftP50Ms": _clean_opt_float(raw_loc.get("ttftP50Ms"), digits=0, low=0.0),
+                },
+                "cloudModels": {
+                    "window": cld_win if cld_win in ("1h", "24h") else "",
+                    "samples": _clean_int(raw_cld.get("samples"), 0),
+                    "effectiveTpsP50": _clean_opt_float(raw_cld.get("effectiveTpsP50"), digits=1, low=0.0),
+                    "effectiveTpsP10": _clean_opt_float(raw_cld.get("effectiveTpsP10"), digits=1, low=0.0),
+                    "ttftP50Ms": _clean_opt_float(raw_cld.get("ttftP50Ms"), digits=0, low=0.0),
+                },
+            }
         gateway_out = {
             "up": _clean_opt_bool(raw_gw.get("up")),
             "httpsProbeUp": _clean_opt_bool(raw_gw.get("httpsProbeUp")),
@@ -418,6 +447,7 @@ def normalize_llm_status_snapshot_v1(
             "errorAccounts": _clean_int(raw_gw.get("errorAccounts"), 0),
             "fallbackCostUsd1h": _clean_opt_float(raw_gw.get("fallbackCostUsd1h"), digits=2, low=0.0),
             "stickyEscapes1h": _clean_int(raw_gw.get("stickyEscapes1h"), 0),
+            "streamSpeed": stream_speed_out,
             "hops": hops_out,
         }
 
@@ -456,6 +486,16 @@ def normalize_llm_status_snapshot_v1(
                 "gatewayTokens1h": _clean_int(ru.get("gatewayTokens1h"), 0),
                 "gatewayTokens24h": _clean_int(ru.get("gatewayTokens24h"), 0),
                 "gatewayCostUsd24h": _clean_opt_float(ru.get("gatewayCostUsd24h"), digits=4, low=0.0),
+                "streamSpeedWindow": (
+                    str(ru.get("streamSpeedWindow") or "").strip()
+                    if str(ru.get("streamSpeedWindow") or "").strip() in ("1h", "24h")
+                    else ""
+                ),
+                "streamSamples": _clean_int(ru.get("streamSamples"), 0),
+                "effectiveTpsP50": _clean_opt_float(ru.get("effectiveTpsP50"), digits=1, low=0.0),
+                "effectiveTpsP10": _clean_opt_float(ru.get("effectiveTpsP10"), digits=1, low=0.0),
+                "localDecodeTpsP50": _clean_opt_float(ru.get("localDecodeTpsP50"), digits=1, low=0.0),
+                "ttftP50Ms": _clean_opt_float(ru.get("ttftP50Ms"), digits=0, low=0.0),
                 "models": [str(m).strip() for m in (ru.get("models") or []) if str(m).strip()][:4],
                 "lastActiveAt": str(ru.get("lastActiveAt") or "").strip(),
                 "attributionMode": attr_mode,

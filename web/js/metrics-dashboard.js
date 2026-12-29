@@ -1,5 +1,5 @@
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v22";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v22";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v23";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v23";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
