@@ -36,8 +36,8 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "agentStatusCacheTtlSec": 30.0,
     "computeStatusCacheTtlSec": 15.0,
     "costLedgerCacheTtlSec": 30.0,
-    "diskFleetCacheTtlSec": 30.0,
-    "opticalFleetCacheTtlSec": 30.0,
+    "diskFleetCacheTtlSec": 10.0,
+    "opticalFleetCacheTtlSec": 10.0,
     "metricsDashboardCacheTtlSec": 15.0,
 }
 
@@ -206,7 +206,7 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(wf_timeout, (int, float)) or isinstance(wf_timeout, bool) or not (0.2 <= float(wf_timeout) <= 30.0):
             raise ConfigValidationError(f"Provider '{weekly_name}.timeoutSec' must be a number between 0.2 and 30.")
         wf_prov["timeoutSec"] = float(wf_timeout)
-        wf_stale = wf_prov.setdefault("staleThresholdSec", 691200.0)
+        wf_stale = wf_prov.setdefault("staleThresholdSec", 1200.0)
         if not isinstance(wf_stale, (int, float)) or isinstance(wf_stale, bool) or not (60.0 <= float(wf_stale) <= 2592000.0):
             raise ConfigValidationError(f"Provider '{weekly_name}.staleThresholdSec' must be a number between 60 and 2592000.")
         wf_prov["staleThresholdSec"] = float(wf_stale)
@@ -473,11 +473,11 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(cl_ttl, (int, float)) or isinstance(cl_ttl, bool) or cl_ttl < 0 or cl_ttl > 900:
         raise ConfigValidationError("'costLedgerCacheTtlSec' must be a number between 0 and 900.")
     merged["costLedgerCacheTtlSec"] = float(cl_ttl)
-    df_ttl = merged.get("diskFleetCacheTtlSec", 30.0)
+    df_ttl = merged.get("diskFleetCacheTtlSec", 10.0)
     if not isinstance(df_ttl, (int, float)) or isinstance(df_ttl, bool) or df_ttl < 0 or df_ttl > 900:
         raise ConfigValidationError("'diskFleetCacheTtlSec' must be a number between 0 and 900.")
     merged["diskFleetCacheTtlSec"] = float(df_ttl)
-    of_ttl = merged.get("opticalFleetCacheTtlSec", 30.0)
+    of_ttl = merged.get("opticalFleetCacheTtlSec", 10.0)
     if not isinstance(of_ttl, (int, float)) or isinstance(of_ttl, bool) or of_ttl < 0 or of_ttl > 900:
         raise ConfigValidationError("'opticalFleetCacheTtlSec' must be a number between 0 and 900.")
     merged["opticalFleetCacheTtlSec"] = float(of_ttl)

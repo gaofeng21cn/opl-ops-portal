@@ -1,4 +1,4 @@
-import { formatDurationSince } from "../format.js?v=20261229v17";
+import { formatDurationSince } from "../format.js?v=20261229v18";
 
 export const VERDICT_META = {
   replace_now: {
@@ -490,6 +490,11 @@ export function computeDiskFleetSig(payload) {
     return `unavail:${payload?.error || ""}`;
   }
   const s = payload.snapshot.summary || {};
+  const qSig = Array.isArray(payload.snapshot.actionQueue)
+    ? payload.snapshot.actionQueue
+        .map((a) => `${a.driveId || ""}:${a.serial || ""}:${a.verdict || ""}:${a.acknowledged ? 1 : 0}`)
+        .join(",")
+    : "";
   return [
     payload.collected_at || payload.snapshot.collectedAt || "",
     payload.is_stale ? 1 : 0,
@@ -500,6 +505,8 @@ export function computeDiskFleetSig(payload) {
     s.watchCount ?? 0,
     s.healthyCount ?? 0,
     s.unacknowledgedActionCount ?? 0,
+    s.deltaCount ?? 0,
+    qSig,
   ].join("|");
 }
 
@@ -512,7 +519,7 @@ export function indexDiskFleet(payload) {
       isStale: false,
       error: payload?.error || "",
       collectedAt: null,
-      cadence: { interval: "weekly", scheduleLabel: "每周一定期巡检" },
+      cadence: { interval: "5m", scheduleLabel: "每 5 分钟自动巡检" },
       summary: {
         nodesTotal: 0,
         nodesScanned: 0,
@@ -557,7 +564,7 @@ export function indexDiskFleet(payload) {
     isStale: Boolean(payload.is_stale || snap.isStale),
     error: "",
     collectedAt: snap.collectedAt || payload.collected_at || null,
-    cadence: snap.cadence || { interval: "weekly", scheduleLabel: "每周一定期巡检" },
+    cadence: snap.cadence || { interval: "5m", scheduleLabel: "每 5 分钟自动巡检" },
     summary: snap.summary || {},
     tierTotals,
     actionQueue: Array.isArray(snap.actionQueue) ? snap.actionQueue : [],
@@ -600,7 +607,7 @@ export function renderDiskFleetOverviewCard(
       "span",
       "disk-overview-banner__meta",
       `${s.nodesScanned || 0}/${s.nodesTotal || 0} 台主机 · ${totalDrives} 块在位物理盘${mediaTxt} · ${
-        fleetIdx.cadence?.scheduleLabel || "每周一定期巡检"
+        fleetIdx.cadence?.scheduleLabel || "每 5 分钟自动巡检"
       } · 最近采集 ${formatCollectedTimestamp(fleetIdx.collectedAt)}`,
     ),
   );
@@ -787,7 +794,7 @@ function renderNodeChassisCard(nd, visibleDrives, { selectedNodeId, selectedDriv
       `${nd.rackId}${nd.uLabel ? ` · ${nd.uLabel}` : ""}`,
     );
     rackBtn.type = "button";
-    rackBtn.title = "点击在五机柜 42U 立面图中定位该机器";
+    rackBtn.title = "点击在机房 42U 机柜立面图中定位该机器";
     rackBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (typeof onSelectNodeRack === "function") onSelectNodeRack(nd.id);
@@ -898,7 +905,7 @@ export function renderDiskFleetStage(
         "alert-empty",
         fleetIdx?.error
           ? `物理硬盘巡检快照暂未就绪：${fleetIdx.error}`
-          : "正在等待控制面每周/按需硬盘全量巡检快照生成…",
+          : "正在等待控制面自动硬盘全量巡检快照生成…",
       ),
     );
     wrap.appendChild(emptyCard);
@@ -941,19 +948,19 @@ export function renderDiskFleetStage(
     },
     {
       id: "watch",
-      title: "重点观察 (历史静态缺陷 / 偏高温)",
+      title: "重点观察 (历史静态缺陷 / 重建中)",
       count: watchCnt,
       unit: "块物理盘",
       tone: watchCnt > 0 ? "accent" : "neutral",
-      desc: "存在少量早期静态重映射扇区（近期零新增）或接口 CRC 历史记录，纳入每周巡检差量比对",
+      desc: "存在早期静态重映射扇区（近期零新增）、RAID 在线重建中或接口 CRC 历史记录，纳入持续巡检差量比对",
     },
     {
       id: "healthy",
-      title: "健康在役 · 定期巡检状态",
+      title: "健康在役 · 实时巡检状态",
       count: healthyCnt,
       unit: `/ ${s.drivesTotal || 0} 块在位盘`,
       tone: "ok",
-      desc: `${fleetIdx.cadence?.scheduleLabel || "每周一 08:30 自动巡检"} · 最近采集 ${formatCollectedTimestamp(
+      desc: `${fleetIdx.cadence?.scheduleLabel || "每 5 分钟自动巡检"} · 最近采集 ${formatCollectedTimestamp(
         fleetIdx.collectedAt,
       )}${fleetIdx.isStale ? " · 快照已超期" : " · 异常自动告警"}`,
     },
@@ -1496,7 +1503,7 @@ export function renderDriveInspector(
   locSec.appendChild(idList);
 
   if (typeof onJumpNodeRack === "function") {
-    const jumpRackBtn = el("button", "btn btn-sm insp-jump-btn", "切换到五机柜立面定位该服务器 U 位 →");
+    const jumpRackBtn = el("button", "btn btn-sm insp-jump-btn", "切换到机柜立面定位该服务器 U 位 →");
     jumpRackBtn.type = "button";
     jumpRackBtn.addEventListener("click", () => onJumpNodeRack(node.id));
     locSec.appendChild(jumpRackBtn);

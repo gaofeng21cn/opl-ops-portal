@@ -90,9 +90,9 @@ def normalize_disk_fleet_snapshot_v1(
     collector_host = str(raw_payload.get("collectorHost") or "").strip()
     raw_cadence = raw_payload.get("cadence") if isinstance(raw_payload.get("cadence"), dict) else {}
     cadence = {
-        "interval": str(raw_cadence.get("interval") or "weekly"),
-        "scheduleLabel": str(raw_cadence.get("scheduleLabel") or "每周一定期巡检"),
-        "notifyMode": str(raw_cadence.get("notifyMode") or "on_action_or_delta"),
+        "interval": str(raw_cadence.get("interval") or "5m"),
+        "scheduleLabel": str(raw_cadence.get("scheduleLabel") or "每 5 分钟自动巡检"),
+        "notifyMode": str(raw_cadence.get("notifyMode") or "on_unacked_or_delta"),
     }
 
     raw_nodes = [n for n in (raw_payload.get("nodes") or []) if isinstance(n, dict)]

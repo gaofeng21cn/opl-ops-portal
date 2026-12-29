@@ -374,6 +374,22 @@ assert.equal(diskIdx.available, true);
 assert.equal(diskIdx.driveMap.size, 6);
 assert.deepEqual(diskIdx.tierTotals, { BOSS: 1, NVMe: 1, SSD: 1, HDD: 2 });
 assert.ok(computeDiskFleetSig({ available: true, snapshot: { summary: { drivesTotal: 5 } } }).includes("|5|"));
+assert.notEqual(
+  computeDiskFleetSig({
+    available: true,
+    snapshot: { summary: { drivesTotal: 5 }, actionQueue: [{ driveId: "n1:Slot 1", serial: "OLD_SN", verdict: "replace_now" }] },
+  }),
+  computeDiskFleetSig({
+    available: true,
+    snapshot: { summary: { drivesTotal: 5 }, actionQueue: [{ driveId: "n1:Slot 4", serial: "NEW_SN", verdict: "replace_now" }] },
+  }),
+  "computeDiskFleetSig must invalidate when actionQueue slot/serial updates even if summary counts stay equal",
+);
+assert.ok(
+  infraCss.includes("repeat(var(--rack-cols, 6), minmax(194px, 1fr))") &&
+    infraCss.includes(".infra-workspace.is-racks-mode"),
+  "infra.css must keep single-row non-wrapping 6-rack grid and bottom inspector racks-mode layout",
+);
 
 // Verify generic 3-domain / multi-family server cohort taxonomy & 4-tier intra-chassis lane partitioning
 assert.equal(classifyNodeDomain({ id: "stor-cold-06", group: "grp-cold" }), "storage");

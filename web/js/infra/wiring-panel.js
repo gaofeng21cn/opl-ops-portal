@@ -1,5 +1,5 @@
-import { formatDurationSince, formatMetric } from "../format.js?v=20261229v17";
-import { buildServerCohorts, DOMAIN_META } from "./disk-fleet-panel.js?v=20261229v17";
+import { formatDurationSince, formatMetric } from "../format.js?v=20261229v18";
+import { buildServerCohorts, DOMAIN_META } from "./disk-fleet-panel.js?v=20261229v18";
 
 const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
 
@@ -208,7 +208,7 @@ export function indexOpticalFleet(payload) {
       isStale: false,
       error: payload?.error || "",
       collectedAt: null,
-      cadence: { interval: "weekly", scheduleLabel: "每周一 08:35 自动巡检" },
+      cadence: { interval: "5m", scheduleLabel: "每 5 分钟自动巡检" },
       summary: {
         switchesTotal: 0,
         switchesDirectCount: 0,
@@ -272,7 +272,7 @@ export function indexOpticalFleet(payload) {
     isStale: Boolean(payload.is_stale || snap.isStale),
     error: "",
     collectedAt: snap.collectedAt || payload.collected_at || null,
-    cadence: snap.cadence || { interval: "weekly", scheduleLabel: "每周一 08:35 自动巡检" },
+    cadence: snap.cadence || { interval: "5m", scheduleLabel: "每 5 分钟自动巡检" },
     summary: snap.summary || {},
     actionQueue: Array.isArray(snap.actionQueue) ? snap.actionQueue : [],
     deltas: Array.isArray(snap.deltas) ? snap.deltas : [],
@@ -499,7 +499,7 @@ export function renderOpticalPatrolBanner(
       "span",
       "disk-overview-banner__meta",
       `${covParts.join(" + ") || "全网交换平面"} · ${s.linksTotal || 0} 条链路 (${mediaParts.join(" · ")}) · ${
-        opticalIdx.cadence?.scheduleLabel || "每周一 08:35 自动巡检"
+        opticalIdx.cadence?.scheduleLabel || "每 5 分钟自动巡检"
       } · 最近采集 ${formatOpticalTimestamp(opticalIdx.collectedAt)}${
         unackedCnt === 0 && nowCnt + cleanCnt > 0 ? " · 已知施工项已静默" : ""
       }`,

@@ -1,5 +1,5 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261229v17";
-import { formatMetric } from "./format.js?v=20261229v17";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261229v18";
+import { formatMetric } from "./format.js?v=20261229v18";
 import {
   classifyNodeDomain,
   computeDiskFleetSig,
@@ -9,7 +9,7 @@ import {
   renderDiskFleetStage,
   renderDriveInspector,
   renderNodeDiskSummarySection,
-} from "./infra/disk-fleet-panel.js?v=20261229v17";
+} from "./infra/disk-fleet-panel.js?v=20261229v18";
 import {
   classifySwitchChassisRole,
   computeOpticalFleetSig,
@@ -18,7 +18,7 @@ import {
   renderSwitchOpticalInspectorSection,
   renderWiringStage,
   SWITCH_ROLE_META,
-} from "./infra/wiring-panel.js?v=20261229v17";
+} from "./infra/wiring-panel.js?v=20261229v18";
 
 const RACK_ROLE_TAG = {
   switch: "SW",
@@ -519,10 +519,11 @@ export function createInfraMapView() {
     const modeGroup = el("div", "infra-seg-group");
     modeGroup.setAttribute("role", "tablist");
 
+    const rackColsCount = (cfg.racks || []).length || 6;
     const btnRacks = el(
       "button",
       `infra-seg-btn ${mode === "racks" ? "is-active" : ""}`,
-      labels.modeRacks || "机房物理空间 (五机柜 U 位)",
+      labels.modeRacks || `机房物理空间 (${rackColsCount} 机柜 U 位)`,
     );
     btnRacks.type = "button";
     btnRacks.addEventListener("click", () => {
@@ -677,7 +678,9 @@ export function createInfraMapView() {
 
   function renderRacksStage() {
     const wrap = el("div", "infra-racks-wrap");
+    const scrollWrap = el("div", "infra-racks-scroll");
     const grid = el("div", `infra-racks-grid is-${rackScale}`);
+    grid.style.setProperty("--rack-cols", String(Math.max(1, (cfg.racks || []).length)));
 
     for (const rack of cfg.racks || []) {
       const totalU = rack.totalU || 42;
@@ -933,7 +936,8 @@ export function createInfraMapView() {
       grid.appendChild(col);
     }
 
-    wrap.appendChild(grid);
+    scrollWrap.appendChild(grid);
+    wrap.appendChild(scrollWrap);
 
     // Dual-Axis Swiss Hardware Rack Legend Strip
     const legendBar = el("div", "disk-visual-legend rack-visual-legend");
@@ -1038,10 +1042,11 @@ export function createInfraMapView() {
     if (item.provisionalU) {
       locCard.appendChild(el("div", "insp-note is-warn", "提示：实机已在网运行，物理 U 位标签待进机房现场核贴。"));
     }
+    const rackColsCount = (cfg.racks || []).length || 6;
     const jumpBtn = el(
       "button",
       "btn btn-sm insp-jump-btn",
-      mode === "racks" ? "切换到接线拓扑定位交换机端口 →" : "切换到五机柜立面定位 U 位 →",
+      mode === "racks" ? "切换到接线拓扑定位交换机端口 →" : `切换到 ${rackColsCount} 机柜立面定位 U 位 →`,
     );
     jumpBtn.type = "button";
     jumpBtn.addEventListener("click", () => {
@@ -1260,7 +1265,7 @@ export function createInfraMapView() {
     if (!mapLoaded) {
       const loadingCard = el("section", "compute-card");
       loadingCard.appendChild(
-        el("div", "alert-empty", "正在按需加载五机柜物理立面与光纤接线拓扑…"),
+        el("div", "alert-empty", "正在按需加载机房物理立面与光纤接线拓扑…"),
       );
       container.appendChild(loadingCard);
       rootEl.replaceChildren(container);
@@ -1282,7 +1287,7 @@ export function createInfraMapView() {
       if (diskBanner) container.appendChild(diskBanner);
     }
 
-    const workspace = el("div", "infra-workspace");
+    const workspace = el("div", `infra-workspace ${mode === "racks" ? "is-racks-mode" : ""}`.trim());
     const stage = el("div", "infra-stage-main");
     if (mode === "racks") {
       stage.appendChild(renderRacksStage());

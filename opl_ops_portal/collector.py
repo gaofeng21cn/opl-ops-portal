@@ -85,11 +85,11 @@ class PortalCollector:
             max_entries=8,
         )
         self._disk_fleet_cache = SnapshotCache(
-            ttl_sec=float(capabilities.get("diskFleetCacheTtlSec", 30.0)),
+            ttl_sec=float(capabilities.get("diskFleetCacheTtlSec", 10.0)),
             max_entries=6,
         )
         self._optical_fleet_cache = SnapshotCache(
-            ttl_sec=float(capabilities.get("opticalFleetCacheTtlSec", 30.0)),
+            ttl_sec=float(capabilities.get("opticalFleetCacheTtlSec", 10.0)),
             max_entries=6,
         )
         self._metrics_cache = SnapshotCache(
@@ -774,7 +774,7 @@ class PortalCollector:
             self._fetch_provider_json_snapshot(
                 df_prov,
                 default_timeout=4.0,
-                default_stale=691200.0,
+                default_stale=1200.0,
                 label="disk fleet snapshot",
             )
         )
@@ -816,7 +816,7 @@ class PortalCollector:
             self._fetch_provider_json_snapshot(
                 of_prov,
                 default_timeout=4.0,
-                default_stale=691200.0,
+                default_stale=1200.0,
                 label="optical fleet snapshot",
             )
         )
