@@ -149,6 +149,7 @@ def _normalize_panel(raw_panel: Dict[str, Any], idx: int) -> Optional[Dict[str, 
         "span": span,
         "unit": unit,
         "thresholds": thresholds,
+        "adminOnly": bool(raw_panel.get("adminOnly", False)),
         "targets": targets,
     }
 
@@ -181,6 +182,7 @@ def parse_dashboard_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
                     {
                         "id": str(sec.get("id") or f"sec-{s_idx}"),
                         "title": str(sec.get("title") or "").strip(),
+                        "adminOnly": bool(sec.get("adminOnly", False)),
                         "panels": panels,
                     }
                 )
@@ -188,7 +190,7 @@ def parse_dashboard_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
         raw_panels = raw.get("panels") or []
         if not isinstance(raw_panels, list):
             raise ValueError("Dashboard 'panels' must be an array.")
-        cur_sec: Dict[str, Any] = {"id": "sec-0", "title": "", "panels": []}
+        cur_sec: Dict[str, Any] = {"id": "sec-0", "title": "", "adminOnly": False, "panels": []}
         sec_idx = 0
         for p_idx, rp in enumerate(raw_panels):
             if not isinstance(rp, dict):
@@ -201,6 +203,7 @@ def parse_dashboard_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
                 cur_sec = {
                     "id": str(rp.get("id") or f"sec-{sec_idx}"),
                     "title": str(rp.get("title") or "").strip(),
+                    "adminOnly": bool(rp.get("adminOnly", False)),
                     "panels": [],
                 }
                 nested = rp.get("panels")
@@ -316,6 +319,7 @@ def evaluate_metrics_dashboard(
                 "span": pan["span"],
                 "unit": pan["unit"],
                 "thresholds": pan.get("thresholds") or [],
+                "adminOnly": bool(pan.get("adminOnly", False)),
             }
 
             if ptype == "stat":
@@ -400,6 +404,7 @@ def evaluate_metrics_dashboard(
             {
                 "id": sec["id"],
                 "title": sec.get("title") or "",
+                "adminOnly": bool(sec.get("adminOnly", False)),
                 "panels": out_panels,
             }
         )
@@ -418,3 +423,43 @@ def evaluate_metrics_dashboard(
         "errorCount": error_count,
         "sections": out_sections,
     }
+
+
+def filter_dashboard_for_viewer(payload: Dict[str, Any], is_admin: bool = True) -> Dict[str, Any]:
+    """Strip adminOnly sections and panels from an evaluated dashboard payload when is_admin=False."""
+    if is_admin:
+        return payload
+    has_admin_item = any(
+        sec.get("adminOnly") or any(pan.get("adminOnly") for pan in (sec.get("panels") or []))
+        for sec in (payload.get("sections") or [])
+    )
+    if not has_admin_item:
+        return payload
+
+    filtered_sections: List[Dict[str, Any]] = []
+    panel_count = 0
+    error_count = 0
+    for sec in payload.get("sections") or []:
+        if sec.get("adminOnly"):
+            continue
+        vis_panels = [p for p in (sec.get("panels") or []) if not p.get("adminOnly")]
+        if not vis_panels:
+            continue
+        for p in vis_panels:
+            panel_count += 1
+            if p.get("error"):
+                error_count += 1
+        filtered_sections.append(
+            {
+                "id": sec["id"],
+                "title": sec.get("title") or "",
+                "adminOnly": False,
+                "panels": vis_panels,
+            }
+        )
+
+    out = dict(payload)
+    out["panelCount"] = panel_count
+    out["errorCount"] = error_count
+    out["sections"] = filtered_sections
+    return out

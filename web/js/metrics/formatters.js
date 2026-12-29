@@ -53,11 +53,29 @@ export function formatMetricValue(raw, unit = "none") {
     return `${num.toFixed(abs >= 100 ? 0 : 1)} ms`;
   }
 
-  if (u === "iops" || u === "ops" || u === "pps") {
-    const suffix = u === "iops" ? " IOPS" : u === "ops" ? " ops/s" : " pps";
+  if (u === "iops" || u === "ops" || u === "pps" || u === "tokps" || u === "reqps") {
+    const suffix =
+      u === "iops"
+        ? " IOPS"
+        : u === "ops"
+          ? " ops/s"
+          : u === "pps"
+            ? " pps"
+            : u === "tokps"
+              ? " tok/s"
+              : " req/s";
     if (abs >= 1e6) return `${(num / 1e6).toFixed(2)}M${suffix}`;
     if (abs >= 1e3) return `${(num / 1e3).toFixed(abs >= 1e4 ? 1 : 2)}k${suffix}`;
-    return `${num.toFixed(abs >= 10 ? 0 : 1)}${suffix}`;
+    return `${num.toFixed(abs >= 10 ? 1 : abs === 0 ? 0 : 2)}${suffix}`;
+  }
+
+  if (u === "currencyUSD" || u === "usd") {
+    return `$${num.toFixed(abs >= 10 ? 2 : abs === 0 ? 2 : 3)}`;
+  }
+
+  if (u === "watts" || u === "watt") {
+    if (abs >= 1000) return `${(num / 1000).toFixed(2)} kW`;
+    return `${num.toFixed(0)} W`;
   }
 
   if (Number.isInteger(num) || (Math.abs(num - Math.round(num)) < 1e-6 && abs < 1e7)) {

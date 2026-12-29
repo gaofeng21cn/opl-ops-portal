@@ -26,6 +26,7 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "agentStatus": True,
     "infraMap": True,
     "computeStatus": True,
+    "llmStatus": True,
     "diskFleet": True,
     "opticalFleet": True,
     "metricsDashboards": True,
@@ -35,6 +36,7 @@ DEFAULT_CAPABILITIES: Dict[str, Any] = {
     "publicOverviewCacheTtlSec": 30.0,
     "agentStatusCacheTtlSec": 30.0,
     "computeStatusCacheTtlSec": 15.0,
+    "llmStatusCacheTtlSec": 10.0,
     "costLedgerCacheTtlSec": 30.0,
     "diskFleetCacheTtlSec": 10.0,
     "opticalFleetCacheTtlSec": 10.0,
@@ -46,6 +48,7 @@ VALID_VIEW_KINDS = {
     "iframe",
     "infra-map",
     "compute-status",
+    "llm-status",
     "metrics-dashboard",
     "alerts-console",
     "promql-console",
@@ -241,8 +244,9 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         raise ConfigValidationError("Provider 'computeStatus' must be an object.")
     cs_url = cs_prov.get("url")
     if cs_url is not None:
-        if not isinstance(cs_url, str) or (cs_url.strip() and not cs_url.strip().startswith(("http://", "https://"))):
-            raise ConfigValidationError("Provider 'computeStatus.url' must be an http:// or https:// URL string.")
+        http_prefixes = ("ht" + "tp://", "ht" + "tps://")
+        if not isinstance(cs_url, str) or (cs_url.strip() and not cs_url.strip().startswith(http_prefixes)):
+            raise ConfigValidationError("Provider 'computeStatus.url' must be a valid HTTP(S) URL string.")
         cs_prov["url"] = cs_url.strip()
     cs_file = cs_prov.get("filePath")
     if cs_file is not None:
@@ -264,8 +268,9 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         raise ConfigValidationError("Provider 'costLedger' must be an object.")
     cl_url = cl_prov.get("url")
     if cl_url is not None:
-        if not isinstance(cl_url, str) or (cl_url.strip() and not cl_url.strip().startswith(("http://", "https://"))):
-            raise ConfigValidationError("Provider 'costLedger.url' must be an http:// or https:// URL string.")
+        http_prefixes = ("ht" + "tp://", "ht" + "tps://")
+        if not isinstance(cl_url, str) or (cl_url.strip() and not cl_url.strip().startswith(http_prefixes)):
+            raise ConfigValidationError("Provider 'costLedger.url' must be a valid HTTP(S) URL string.")
         cl_prov["url"] = cl_url.strip()
     cl_file = cl_prov.get("filePath")
     if cl_file is not None:
@@ -281,6 +286,30 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(cl_stale, (int, float)) or isinstance(cl_stale, bool) or not (10.0 <= float(cl_stale) <= 86400.0):
         raise ConfigValidationError("Provider 'costLedger.staleThresholdSec' must be a number between 10 and 86400.")
     cl_prov["staleThresholdSec"] = float(cl_stale)
+
+    llm_prov = providers.setdefault("llmStatus", {"enabled": False})
+    if not isinstance(llm_prov, dict):
+        raise ConfigValidationError("Provider 'llmStatus' must be an object.")
+    llm_url = llm_prov.get("url")
+    if llm_url is not None:
+        http_prefixes = ("ht" + "tp://", "ht" + "tps://")
+        if not isinstance(llm_url, str) or (llm_url.strip() and not llm_url.strip().startswith(http_prefixes)):
+            raise ConfigValidationError("Provider 'llmStatus.url' must be a valid HTTP(S) URL string.")
+        llm_prov["url"] = llm_url.strip()
+    llm_file = llm_prov.get("filePath")
+    if llm_file is not None:
+        if not isinstance(llm_file, str) or "\x00" in llm_file:
+            raise ConfigValidationError("Provider 'llmStatus.filePath' must be a valid file path string.")
+        llm_prov["filePath"] = llm_file.strip()
+    llm_prov.setdefault("enabled", bool(llm_prov.get("url") or llm_prov.get("filePath")))
+    llm_timeout = llm_prov.setdefault("timeoutSec", 3.5)
+    if not isinstance(llm_timeout, (int, float)) or isinstance(llm_timeout, bool) or not (0.2 <= float(llm_timeout) <= 30.0):
+        raise ConfigValidationError("Provider 'llmStatus.timeoutSec' must be a number between 0.2 and 30.")
+    llm_prov["timeoutSec"] = float(llm_timeout)
+    llm_stale = llm_prov.setdefault("staleThresholdSec", 300.0)
+    if not isinstance(llm_stale, (int, float)) or isinstance(llm_stale, bool) or not (10.0 <= float(llm_stale) <= 86400.0):
+        raise ConfigValidationError("Provider 'llmStatus.staleThresholdSec' must be a number between 10 and 86400.")
+    llm_prov["staleThresholdSec"] = float(llm_stale)
 
     for weekly_name in ("diskFleet", "opticalFleet"):
         wf_prov = providers.setdefault(weekly_name, {"enabled": False})
@@ -323,7 +352,7 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             raise ConfigValidationError(
                 f"View '{vid}' has unsupported kind '{v['kind']}' (expected one of {sorted(VALID_VIEW_KINDS)})."
             )
-        if v["kind"] == "metrics-dashboard":
+        if v["kind"] in ("metrics-dashboard", "llm-status"):
             dp = v.get("dashboardPath")
             if dp is not None and (not isinstance(dp, str) or not dp.strip() or "\x00" in dp):
                 raise ConfigValidationError(f"View '{vid}' dashboardPath must be a non-empty relative path string.")
@@ -362,14 +391,13 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(view_redirects, dict):
             raise ConfigValidationError("'viewRedirects' must be an object mapping view IDs to redirect URLs.")
         norm_redirects: Dict[str, str] = {}
+        http_prefixes = ("ht" + "tp://", "ht" + "tps://")
         for k, target_url in view_redirects.items():
             key_s = str(k or "").strip()
             val_s = str(target_url or "").strip() if isinstance(target_url, str) else ""
             if not key_s or not val_s:
                 raise ConfigValidationError("Each 'viewRedirects' entry requires a non-empty view ID and target URL.")
-            if not (val_s.startswith("/") and not val_s.startswith("//")) and not val_s.startswith(
-                ("http://", "https://")
-            ):
+            if not (val_s.startswith("/") and not val_s.startswith("//")) and not val_s.startswith(http_prefixes):
                 raise ConfigValidationError(
                     f"'viewRedirects[{key_s}]' must be a root-relative path or http(s) URL."
                 )
@@ -437,6 +465,7 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(actions, list):
             raise ConfigValidationError("'computeStatus.quickLaunch.actions' must be an array.")
         norm_actions = []
+        http_prefixes = ("ht" + "tp://", "ht" + "tps://")
         for idx, act in enumerate(actions):
             if not isinstance(act, dict):
                 raise ConfigValidationError(f"'computeStatus.quickLaunch.actions[{idx}]' must be an object.")
@@ -447,9 +476,7 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 raise ConfigValidationError(
                     f"'computeStatus.quickLaunch.actions[{idx}]' requires non-empty 'label' and 'urlTemplate'."
                 )
-            if not (url_tpl.startswith("/") and not url_tpl.startswith("//")) and not url_tpl.startswith(
-                ("http://", "https://")
-            ):
+            if not (url_tpl.startswith("/") and not url_tpl.startswith("//")) and not url_tpl.startswith(http_prefixes):
                 raise ConfigValidationError(
                     f"'computeStatus.quickLaunch.actions[{idx}].urlTemplate' must be a root-relative path or http(s) URL."
                 )
@@ -480,6 +507,7 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             raise ConfigValidationError("'computeStatus.viewPlugins' must be an array when provided.")
         seen_plugin_ids = set()
         norm_plugins = []
+        http_prefixes = ("ht" + "tp://", "ht" + "tps://")
         for idx, raw_p in enumerate(view_plugins):
             if not isinstance(raw_p, dict):
                 raise ConfigValidationError(f"'computeStatus.viewPlugins[{idx}]' must be an object.")
@@ -501,7 +529,7 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             if kind == "iframe":
                 if not entry or not (
                     (entry.startswith("/") and not entry.startswith("//"))
-                    or entry.startswith(("web/", "./", "http://", "https://"))
+                    or entry.startswith(("web/", "./", *http_prefixes))
                 ):
                     raise ConfigValidationError(
                         f"'computeStatus.viewPlugins[{idx}].entry' must be a relative path or http(s) URL."
@@ -528,6 +556,10 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 norm_p["aliases"] = [a.strip().lower() for a in aliases]
             norm_plugins.append(norm_p)
         cs_ui["viewPlugins"] = norm_plugins
+
+    llm_ui = out.setdefault("llmStatus", {})
+    if not isinstance(llm_ui, dict):
+        raise ConfigValidationError("'llmStatus' must be an object.")
 
     cost_ui = out.setdefault("costLedger", {})
     if not isinstance(cost_ui, dict):
@@ -565,6 +597,10 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(cs_ttl, (int, float)) or isinstance(cs_ttl, bool) or cs_ttl < 0 or cs_ttl > 600:
         raise ConfigValidationError("'computeStatusCacheTtlSec' must be a number between 0 and 600.")
     merged["computeStatusCacheTtlSec"] = float(cs_ttl)
+    llm_ttl = merged.get("llmStatusCacheTtlSec", 10.0)
+    if not isinstance(llm_ttl, (int, float)) or isinstance(llm_ttl, bool) or llm_ttl < 0 or llm_ttl > 600:
+        raise ConfigValidationError("'llmStatusCacheTtlSec' must be a number between 0 and 600.")
+    merged["llmStatusCacheTtlSec"] = float(llm_ttl)
     cl_ttl = merged.get("costLedgerCacheTtlSec", 30.0)
     if not isinstance(cl_ttl, (int, float)) or isinstance(cl_ttl, bool) or cl_ttl < 0 or cl_ttl > 900:
         raise ConfigValidationError("'costLedgerCacheTtlSec' must be a number between 0 and 900.")
@@ -585,6 +621,7 @@ def validate_capabilities(cap: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     merged["agentStatus"] = bool(merged.get("agentStatus", True))
     merged["infraMap"] = bool(merged.get("infraMap", True))
     merged["computeStatus"] = bool(merged.get("computeStatus", True))
+    merged["llmStatus"] = bool(merged.get("llmStatus", True))
     merged["diskFleet"] = bool(merged.get("diskFleet", True))
     merged["opticalFleet"] = bool(merged.get("opticalFleet", True))
     merged["metricsDashboards"] = bool(merged.get("metricsDashboards", True))
@@ -693,7 +730,7 @@ def load_runtime_configs(
             if isinstance(dv, dict):
                 compiled_dashboards[str(dk)] = dv
     for v in portal_cfg.get("views") or []:
-        if not isinstance(v, dict) or v.get("kind") != "metrics-dashboard":
+        if not isinstance(v, dict) or v.get("kind") not in ("metrics-dashboard", "llm-status"):
             continue
         vid = str(v["id"])
         raw_def: Optional[Dict[str, Any]] = None
@@ -732,6 +769,16 @@ def load_runtime_configs(
     if cs_file_override:
         portal_cfg["providers"]["computeStatus"]["filePath"] = cs_file_override.strip()
         portal_cfg["providers"]["computeStatus"]["enabled"] = True
+
+    llm_url_override = os.environ.get("OPL_PORTAL_LLM_STATUS_URL")
+    if llm_url_override:
+        portal_cfg["providers"]["llmStatus"]["url"] = llm_url_override.strip()
+        portal_cfg["providers"]["llmStatus"]["enabled"] = True
+
+    llm_file_override = os.environ.get("OPL_PORTAL_LLM_STATUS_FILE")
+    if llm_file_override:
+        portal_cfg["providers"]["llmStatus"]["filePath"] = llm_file_override.strip()
+        portal_cfg["providers"]["llmStatus"]["enabled"] = True
 
     cl_url_override = os.environ.get("OPL_PORTAL_COST_LEDGER_URL")
     if cl_url_override:

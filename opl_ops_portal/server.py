@@ -428,6 +428,13 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 extra_parts.append(
                     f"window.__OPL_COMPUTE_INITIAL__={safe_initial};window.__OPL_COMPUTE_ETAG__={safe_etag};"
                 )
+            if collector.llm_status_provider_configured:
+                llm_bundle = collector.get_llm_status_bundle(is_admin=viewer["isAdmin"])
+                safe_llm = llm_bundle["json_str"].replace("</", "<\\/")
+                safe_llm_etag = json.dumps(llm_bundle["etag"])
+                extra_parts.append(
+                    f"window.__OPL_LLM_INITIAL__={safe_llm};window.__OPL_LLM_ETAG__={safe_llm_etag};"
+                )
             self._serve_html_page(
                 "index.html",
                 send_body=send_body,
@@ -617,6 +624,14 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bundle(bundle, send_body=False)
                 return
 
+            if raw_path == "/api/llm-status" or raw_path.endswith("/api/llm-status"):
+                if not collector.llm_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n", send_body=False)
+                    return
+                viewer = self._resolve_viewer()
+                self._send_bundle(collector.get_llm_status_bundle(is_admin=viewer["isAdmin"]), send_body=False)
+                return
+
             if raw_path == "/api/metrics-dashboard" or raw_path.endswith("/api/metrics-dashboard"):
                 self._handle_metrics_dashboard(parsed.query, send_body=False)
                 return
@@ -779,6 +794,14 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
                 self._send_bundle(bundle)
                 return
 
+            if raw_path == "/api/llm-status" or raw_path.endswith("/api/llm-status"):
+                if not collector.llm_status_enabled:
+                    self._send_bytes(404, "text/plain; charset=utf-8", b"Not Found\n")
+                    return
+                viewer = self._resolve_viewer()
+                self._send_bundle(collector.get_llm_status_bundle(is_admin=viewer["isAdmin"]))
+                return
+
             if raw_path == "/api/metrics-dashboard" or raw_path.endswith("/api/metrics-dashboard"):
                 self._handle_metrics_dashboard(parsed.query, send_body=True)
                 return
@@ -939,7 +962,7 @@ def run_self_test(
             assert "immutable" in (r.headers.get("Cache-Control") or "")
             assert r.read(4) == b"glTF"
 
-        for sheet in ("portal.css", "compute.css", "infra.css", "cost.css"):
+        for sheet in ("portal.css", "compute.css", "infra.css", "cost.css", "observability.css"):
             with urllib.request.urlopen(f"{base}/web/styles/{sheet}?v=selftest", timeout=3) as r:
                 assert r.status == 200
                 assert "immutable" in (r.headers.get("Cache-Control") or "")
@@ -1002,6 +1025,12 @@ def run_self_test(
                 cost_html = r.read().decode("utf-8")
                 assert "view-cost" in cost_html and "cost-app.js" in cost_html
                 assert "cost.css" in cost_html and "__OPL_COST_INITIAL__" in cost_html
+
+        if collector.llm_status_enabled:
+            with urllib.request.urlopen(f"{base}/api/llm-status", timeout=5) as r:
+                assert r.status == 200
+                llm_st = json.loads(r.read().decode("utf-8"))
+                assert llm_st["ok"] is True
     finally:
         srv.shutdown()
         srv.server_close()

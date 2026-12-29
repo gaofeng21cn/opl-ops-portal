@@ -12,7 +12,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .cache import SnapshotCache
 from .http_pool import BoundedHttpJsonPool
-from .metrics_dashboard import evaluate_metrics_dashboard, parse_dashboard_definition, resolve_range_spec
+from .llm_projection import (
+    normalize_llm_status_snapshot_v1,
+    redact_llm_status_for_viewer,
+)
+from .metrics_dashboard import (
+    evaluate_metrics_dashboard,
+    filter_dashboard_for_viewer,
+    parse_dashboard_definition,
+    resolve_range_spec,
+)
 from .providers.alertmanager import AlertmanagerProvider, correlate_alerts
 from .providers.prometheus import PrometheusProvider
 from .providers.tcp_probe import probe_upstreams
@@ -24,6 +33,7 @@ _COST_STRIP_CONFIG_KEYS = (
     "serviceSection",
     "publicOverview",
     "agentStatus",
+    "llmStatus",
     "alerts",
     "banner",
     "upstreams",
@@ -80,6 +90,10 @@ class PortalCollector:
             ttl_sec=float(capabilities.get("computeStatusCacheTtlSec", 15.0)),
             max_entries=12,
         )
+        self._llm_status_cache = SnapshotCache(
+            ttl_sec=float(capabilities.get("llmStatusCacheTtlSec", 10.0)),
+            max_entries=6,
+        )
         self._cost_cache = SnapshotCache(
             ttl_sec=float(capabilities.get("costLedgerCacheTtlSec", 30.0)),
             max_entries=8,
@@ -102,9 +116,10 @@ class PortalCollector:
         self._cost_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._compute_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._compute_live_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
+        self._llm_status_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._disk_fleet_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
         self._optical_fleet_bundles: Dict[bool, Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
-        self._metrics_bundles: Dict[Tuple[str, str], Tuple[int, Dict[str, Any]]] = {}
+        self._metrics_bundles: Dict[Tuple[str, str, bool], Tuple[int, Dict[str, Any]]] = {}
         self._summary_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._alerts_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
         self._infra_telemetry_bundle: Optional[Tuple[int, Dict[str, Any]]] = None
@@ -121,7 +136,7 @@ class PortalCollector:
                 if isinstance(v, dict) and isinstance(v.get("sections"), list):
                     defs[str(k)] = v
         for v in raw_cfg.get("views") or []:
-            if not isinstance(v, dict) or v.get("kind") != "metrics-dashboard":
+            if not isinstance(v, dict) or v.get("kind") not in ("metrics-dashboard", "llm-status"):
                 continue
             vid = str(v["id"])
             if vid in defs:
@@ -152,7 +167,7 @@ class PortalCollector:
                         v_obj.pop("dashboardPath", None)
                         v_obj.pop("dashboard", None)
             if isinstance(full.get("providers"), dict):
-                for priv_prov in ("computeStatus", "costLedger", "diskFleet", "opticalFleet"):
+                for priv_prov in ("computeStatus", "costLedger", "diskFleet", "opticalFleet", "llmStatus"):
                     p_obj = full["providers"].get(priv_prov)
                     if isinstance(p_obj, dict):
                         p_obj.pop("filePath", None)
@@ -275,6 +290,29 @@ class PortalCollector:
             return True
         return any(
             isinstance(v, dict) and v.get("kind") == "compute-status"
+            for v in (self._config.get("views") or [])
+        )
+
+    @property
+    def llm_status_provider_configured(self) -> bool:
+        if not self._capabilities.get("llmStatus", True):
+            return False
+        provs = self._config.get("providers") or {}
+        llm_prov = provs.get("llmStatus") or {}
+        return bool(
+            isinstance(llm_prov, dict)
+            and llm_prov.get("enabled")
+            and (llm_prov.get("url") or llm_prov.get("filePath"))
+        )
+
+    @property
+    def llm_status_enabled(self) -> bool:
+        if not self._capabilities.get("llmStatus", True):
+            return False
+        if self.llm_status_provider_configured:
+            return True
+        return any(
+            isinstance(v, dict) and v.get("kind") == "llm-status"
             for v in (self._config.get("views") or [])
         )
 
@@ -534,6 +572,44 @@ class PortalCollector:
 
     def get_cost_ledger(self, is_admin: bool = True) -> Dict[str, Any]:
         return self.get_cost_ledger_bundle(is_admin=is_admin)["payload"]
+
+    def get_llm_status(self) -> Dict[str, Any]:
+        return self._llm_status_cache.get_or_compute("llm_status", self._collect_llm_status)
+
+    def get_llm_status_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
+        base_payload = self.get_llm_status()
+        admin_flag = bool(is_admin)
+        cache_sig = (
+            id(base_payload.get("snapshot")),
+            base_payload.get("available"),
+            base_payload.get("collected_at"),
+            base_payload.get("is_stale"),
+            base_payload.get("error"),
+        )
+        with self._bundle_lock:
+            cached = self._llm_status_bundles.get(admin_flag)
+            if cached is not None and cached[0] == cache_sig:
+                return cached[1]
+
+        if admin_flag or not base_payload.get("snapshot"):
+            target_payload = base_payload
+        else:
+            target_payload = dict(base_payload)
+            target_payload["collector_host"] = ""
+            target_payload["snapshot"] = redact_llm_status_for_viewer(base_payload["snapshot"])
+
+        etag_basis = {
+            "role": "a" if admin_flag else "v",
+            "available": target_payload.get("available"),
+            "collected_at": target_payload.get("collected_at"),
+            "is_stale": target_payload.get("is_stale"),
+            "error": target_payload.get("error"),
+            "snapshot": target_payload.get("snapshot"),
+        }
+        bundle = self._encode_http_bundle(target_payload, etag_basis)
+        with self._bundle_lock:
+            self._llm_status_bundles[admin_flag] = (cache_sig, bundle)
+        return bundle
 
     def get_disk_fleet(self) -> Dict[str, Any]:
         return self._disk_fleet_cache.get_or_compute("disk_fleet", self._collect_disk_fleet)
@@ -837,6 +913,48 @@ class PortalCollector:
             }
 
         norm_snap = normalize_optical_fleet_snapshot_v1(raw_payload, age_sec=age_sec, is_stale=is_stale)
+        return {
+            "ok": True,
+            "schemaVersion": 1,
+            "available": True,
+            "source": source_kind,
+            "updated_at": updated_at,
+            "collected_at": norm_snap.get("collectedAt"),
+            "collector_host": norm_snap.get("collectorHost", ""),
+            "age_sec": age_sec,
+            "stale_threshold_sec": stale_threshold_sec,
+            "is_stale": is_stale,
+            "snapshot": norm_snap,
+        }
+
+    def _collect_llm_status(self) -> Dict[str, Any]:
+        providers_cfg = self._config.get("providers") or {}
+        llm_prov = providers_cfg.get("llmStatus") or {}
+        raw_payload, source_kind, updated_at, last_error, age_sec, stale_threshold_sec, is_stale = (
+            self._fetch_provider_json_snapshot(
+                llm_prov,
+                default_timeout=4.0,
+                default_stale=300.0,
+                label="llm status snapshot",
+            )
+        )
+        if raw_payload is None:
+            return {
+                "ok": True,
+                "schemaVersion": 1,
+                "available": False,
+                "source": "none",
+                "updated_at": updated_at,
+                "collected_at": None,
+                "collector_host": "",
+                "age_sec": None,
+                "stale_threshold_sec": stale_threshold_sec,
+                "is_stale": False,
+                "error": last_error or "LLM status snapshot temporarily unavailable",
+                "snapshot": None,
+            }
+
+        norm_snap = normalize_llm_status_snapshot_v1(raw_payload, age_sec=age_sec, is_stale=is_stale)
         return {
             "ok": True,
             "schemaVersion": 1,
@@ -1934,12 +2052,16 @@ class PortalCollector:
         range_key: Optional[str] = None,
         is_admin: bool = True,
     ) -> Tuple[int, Optional[Dict[str, Any]], str]:
-        if not self._capabilities.get("metricsDashboards", True):
-            return 404, None, "metrics dashboards disabled"
         view = self._find_view(view_id)
-        if not view or view.get("kind") != "metrics-dashboard":
+        vkind = str(view.get("kind") or "") if isinstance(view, dict) else ""
+        if not view or vkind not in ("metrics-dashboard", "llm-status"):
             return 404, None, "dashboard not found"
-        if view.get("adminOnly") and not is_admin:
+        if vkind == "metrics-dashboard" and not self._capabilities.get("metricsDashboards", True):
+            return 404, None, "metrics dashboards disabled"
+        if vkind == "llm-status" and not self._capabilities.get("llmStatus", True):
+            return 404, None, "llm status disabled"
+        admin_flag = bool(is_admin)
+        if view.get("adminOnly") and not admin_flag:
             return 403, None, "admin required"
         defn = self._dashboard_defs.get(view_id)
         if defn is None:
@@ -1967,17 +2089,21 @@ class PortalCollector:
             )
             return payload
 
-        payload = self._metrics_cache.get_or_compute(cache_key, _compute)
-        obj_id = id(payload)
-        bkey = (view_id, resolved_range)
+        raw_payload = self._metrics_cache.get_or_compute(cache_key, _compute)
+        obj_id = id(raw_payload)
+        bkey = (view_id, resolved_range, admin_flag)
         with self._bundle_lock:
             cached = self._metrics_bundles.get(bkey)
             if cached is not None and cached[0] == obj_id:
                 return 200, cached[1], ""
-        etag_basis = {k: v for k, v in payload.items() if k not in ("updated_at", "start", "end")}
-        bundle = self._encode_http_bundle(payload, etag_basis)
+        projected = filter_dashboard_for_viewer(raw_payload, is_admin=admin_flag)
+        etag_basis = {
+            "role": "a" if admin_flag else "v",
+            **{k: v for k, v in projected.items() if k not in ("updated_at", "start", "end")},
+        }
+        bundle = self._encode_http_bundle(projected, etag_basis)
         with self._bundle_lock:
-            if len(self._metrics_bundles) >= 24:
+            if len(self._metrics_bundles) >= 36:
                 self._metrics_bundles.clear()
             self._metrics_bundles[bkey] = (obj_id, bundle)
         return 200, bundle, ""
