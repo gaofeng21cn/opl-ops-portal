@@ -349,13 +349,29 @@ export function InspectorDrawer({
   }
 
   const { unit } = selection;
+  const stateLabel =
+    unit.readOnly || unit.capacityState === 'readonly'
+      ? '只读挂载'
+      : unit.capacityState === 'critical'
+        ? '临界禁写'
+        : unit.capacityState === 'high_watermark'
+          ? '高水位限写'
+          : unit.capacityState === 'elevated'
+            ? '容量偏高'
+            : '正常可写';
+  const stateTone =
+    unit.readOnly || unit.capacityState === 'readonly'
+      ? 'is-service'
+      : unit.capacityState === 'critical' || unit.capacityState === 'high_watermark' || unit.capacityState === 'elevated'
+        ? 'is-hold'
+        : 'is-free';
   return (
     <aside className="c3d-inspector" aria-label="共享存储池详情面板">
       <div className="c3d-insp-head">
         <div>
           <div className="c3d-insp-eyebrow">
             {unit.readOnly ? <HardDrive size={13} /> : <Database size={13} />}
-            <span>{unit.readOnly ? '只读冷归档保险库 (猫头鹰值守)' : '高速并行共享存储罐'}</span>
+            <span>{unit.readOnly ? '只读冷归档保险库 (猫头鹰值守)' : unit.missionTag || '高速并行共享存储罐'}</span>
           </div>
           <h3 className="c3d-insp-title">{unit.shortTitle}</h3>
         </div>
@@ -365,9 +381,7 @@ export function InspectorDrawer({
       </div>
 
       <div className="c3d-insp-badges">
-        <span className={`c3d-pill ${unit.readOnly ? 'is-service' : unit.usedPct >= 83 ? 'is-hold' : 'is-free'}`}>
-          {unit.readOnly ? '只读挂载' : unit.archetype === 'silo_primary' ? '推荐新建项目写入' : '高水位活跃区'}
-        </span>
+        <span className={`c3d-pill ${stateTone}`}>{stateLabel}</span>
         {unit.mountPath && <span className="c3d-pill is-mono">{unit.mountPath}</span>}
       </div>
 
@@ -381,7 +395,7 @@ export function InspectorDrawer({
           </div>
           <div className="c3d-bar">
             <div
-              className={`c3d-bar-fill ${unit.readOnly ? 'is-service' : unit.usedPct >= 83 ? 'is-hold' : 'is-free'}`}
+              className={`c3d-bar-fill ${stateTone}`}
               style={{ width: `${Math.max(3, Math.round(unit.usedPct))}%` }}
             />
           </div>
@@ -394,6 +408,7 @@ export function InspectorDrawer({
           <strong>{unit.readOnly ? '只读保护归档' : unit.freeText}</strong>
         </div>
       </div>
+      {unit.guidance && <p className="c3d-insp-note">{unit.guidance}</p>}
     </aside>
   );
 }

@@ -703,6 +703,20 @@ export function buildCommonsSceneGraph(
 
   let writableFreeGibSum = 0;
   const storageUnits: StorageUnit3D[] = [];
+  const resolveCapState = (v: RawStorageVolume, isCold: boolean, pct: number) => {
+    if (isCold) return 'readonly' as const;
+    const raw = String(v.capacityState || '').trim();
+    if (raw === 'healthy' || raw === 'elevated' || raw === 'high_watermark' || raw === 'critical' || raw === 'readonly') {
+      return raw;
+    }
+    const tagL = String(v.healthTag || '').toLowerCase();
+    if (pct >= 92) return 'critical' as const;
+    if (pct >= 85 || (Number(v.nearFullOsds) || 0) > 0 || tagL.includes('nearfull') || tagL.includes('near_full')) {
+      return 'high_watermark' as const;
+    }
+    if (pct >= 75) return 'elevated' as const;
+    return 'healthy' as const;
+  };
 
   writableVols.forEach((v, idx) => {
     const totalGib = Number(v.totalGib) || 0;
@@ -717,6 +731,9 @@ export function buildCommonsSceneGraph(
       mountPath: String(v.mount || ''),
       archetype: v.poolRole === 'ai_primary' ? 'silo_primary' : 'silo_active',
       readOnly: false,
+      missionTag: String(v.missionTag || '').trim() || undefined,
+      capacityState: resolveCapState(v, false, usedPct),
+      guidance: String(v.guidance || '').trim() || undefined,
       position: [x, 0.24, -4.55],
       usedGib,
       totalGib,
@@ -741,6 +758,9 @@ export function buildCommonsSceneGraph(
       mountPath: String(v.mount || ''),
       archetype: 'cold_vault',
       readOnly: true,
+      missionTag: String(v.missionTag || '').trim() || undefined,
+      capacityState: 'readonly',
+      guidance: String(v.guidance || '').trim() || undefined,
       position: [x, 0.24, -4.55],
       usedGib,
       totalGib,

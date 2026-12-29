@@ -709,7 +709,9 @@ export class LivePixelCampusStage {
     const shown = units.slice(0, 4);
     shown.forEach((u, idx) => {
       const gx = slots[idx] ?? 2.4 + idx * 2.6;
-      const warn = !u.readOnly && (u.usedPct >= 82 || Boolean(u.healthTag));
+      const isAlert =
+        !u.readOnly &&
+        (u.capacityState === 'critical' || u.capacityState === 'high_watermark' || Boolean(u.healthTag));
       if (u.archetype === 'cold_vault') {
         const vaultTex = [this.trackTex(bakeColdVault(pal))];
         this.addProp(u.id, vaultTex, gx, 1.0, 1, {
@@ -732,16 +734,24 @@ export class LivePixelCampusStage {
         this.props.push({ id: `${u.id}-owl`, sprite: owlSp, frames: owlFrames, fps: 3, gx, gy: 1.0, phase: idx });
         this.addPlaque(clampLabel(u.shortTitle, 8), pal.sky, gx, 1.38, pal, 68);
       } else {
-        const siloFrames = [0, 1, 2, 3].map((f) => this.trackTex(bakeStorageSilo(pal, u.usedPct, warn, f)));
-        const accent = warn ? pal.amber : pal.mint;
+        const siloFrames = [0, 1, 2, 3].map((f) => this.trackTex(bakeStorageSilo(pal, u.usedPct, isAlert, f)));
+        const accent = isAlert ? pal.amber : u.capacityState === 'elevated' ? pal.amber : pal.mint;
+        const statusTxt =
+          u.capacityState === 'critical'
+            ? `临界禁写 ${u.usedPct}%`
+            : u.capacityState === 'high_watermark'
+              ? `高水位限写 ${u.usedPct}%`
+              : u.capacityState === 'elevated'
+                ? `容量偏高 ${u.usedPct}%`
+                : `正常可写 · ${u.usedPct}%`;
         this.addProp(u.id, siloFrames, gx, 1.0, 3, {
           id: u.id,
           kind: 'storage',
           title: u.shortTitle,
-          subtitle: u.mountPath || '共享工作存储池',
-          status: warn ? `高水位 ${u.usedPct}%` : `健康 · ${u.usedPct}%`,
+          subtitle: u.missionTag || u.mountPath || '共享工作存储池',
+          status: statusTxt,
           accent,
-          detail: `可用 ${u.freeText} / ${u.capacityText}${u.healthTag ? ` · ${u.healthTag}` : ''}。`,
+          detail: `可用 ${u.freeText} / ${u.capacityText}${u.healthTag ? ` · ${u.healthTag}` : ''}${u.guidance ? `。${u.guidance}` : '。'}`,
         });
         this.addPlaque(clampLabel(u.shortTitle, 8), accent, gx, 1.38, pal, 68);
       }

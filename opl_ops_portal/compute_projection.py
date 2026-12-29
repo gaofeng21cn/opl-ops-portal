@@ -10,6 +10,33 @@ GPU_FREE_VRAM_MAX_PCT = 15.0
 GPU_HOLD_UTIL_MAX_PCT = 5.0
 GPU_HOLD_VRAM_MIN_MIB = 2048.0
 
+STORAGE_ELEVATED_PCT = 75.0
+STORAGE_HIGH_WATERMARK_PCT = 85.0
+STORAGE_CRITICAL_PCT = 92.0
+VALID_STORAGE_CAPACITY_STATES = frozenset({"healthy", "elevated", "high_watermark", "critical", "readonly"})
+
+
+def classify_storage_capacity_state(
+    *,
+    used_pct: float,
+    read_only: bool = False,
+    pool_role: str = "",
+    near_full_osds: int = 0,
+    health_tag: str = "",
+) -> str:
+    """4-tier writable pool capacity state machine decoupled from poolRole mission identity."""
+    if read_only or pool_role == "cold_archive":
+        return "readonly"
+    pct = float(used_pct or 0.0)
+    if pct >= STORAGE_CRITICAL_PCT:
+        return "critical"
+    tag_l = str(health_tag or "").lower()
+    if pct >= STORAGE_HIGH_WATERMARK_PCT or int(near_full_osds or 0) > 0 or "nearfull" in tag_l or "near_full" in tag_l:
+        return "high_watermark"
+    if pct >= STORAGE_ELEVATED_PCT:
+        return "elevated"
+    return "healthy"
+
 _IPV4_PORT_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 _LIVE_EXCLUDED_USER_KEYS = frozenset({"billing", "storageBreakdown", "storageQuota", "storageQuotaGib", "storageQuotaPct"})
 
@@ -139,7 +166,33 @@ def normalize_storage_volume(vol: Dict[str, Any]) -> Dict[str, Any]:
     out["onlineNodes"] = int(online_nodes) if isinstance(online_nodes, (int, float)) else None
     out["totalNodes"] = int(total_nodes) if isinstance(total_nodes, (int, float)) else None
     out["poolRole"] = pool_role
-    out["readOnly"] = bool(out.get("readOnly", pool_role == "cold_archive"))
+    read_only = bool(out.get("readOnly", pool_role == "cold_archive"))
+    out["readOnly"] = read_only
+
+    mission_tag = str(out.get("missionTag") or "").strip()
+    mission_summary = str(out.get("missionSummary") or "").strip()
+    if mission_tag:
+        out["missionTag"] = mission_tag
+    if mission_summary:
+        out["missionSummary"] = mission_summary
+
+    near_full_raw = out.get("nearFullOsds")
+    near_full_osds = int(near_full_raw) if isinstance(near_full_raw, (int, float)) and not isinstance(near_full_raw, bool) and int(near_full_raw) >= 0 else 0
+    if near_full_raw is not None:
+        out["nearFullOsds"] = near_full_osds
+
+    incoming_state = str(out.get("capacityState") or "").strip()
+    if incoming_state in VALID_STORAGE_CAPACITY_STATES:
+        cap_state = incoming_state
+    else:
+        cap_state = classify_storage_capacity_state(
+            used_pct=out["usedPct"],
+            read_only=read_only,
+            pool_role=pool_role,
+            near_full_osds=near_full_osds,
+            health_tag=health_tag,
+        )
+    out["capacityState"] = cap_state
     return out
 
 

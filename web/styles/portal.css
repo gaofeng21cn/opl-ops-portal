@@ -1590,11 +1590,18 @@ a:focus-visible {
   gap: 7px;
   min-inline-size: 0;
 }
-.compute-pool-card.is-primary {
+.compute-pool-card.is-primary,
+.compute-pool-card.is-healthy {
   border-color: color-mix(in srgb, var(--opl-ok) 36%, var(--opl-border));
 }
+.compute-pool-card.is-elevated {
+  border-color: color-mix(in srgb, var(--opl-warn) 28%, var(--opl-border));
+}
 .compute-pool-card.is-restricted {
-  border-color: color-mix(in srgb, var(--opl-warn) 38%, var(--opl-border));
+  border-color: color-mix(in srgb, var(--opl-warn) 42%, var(--opl-border));
+}
+.compute-pool-card.is-critical {
+  border-color: color-mix(in srgb, var(--opl-danger) 46%, var(--opl-border));
 }
 .compute-pool-head {
   display: flex;
