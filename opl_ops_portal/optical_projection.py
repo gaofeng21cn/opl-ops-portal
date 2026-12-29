@@ -105,9 +105,9 @@ def normalize_optical_fleet_snapshot_v1(
     collector_host = str(raw_payload.get("collectorHost") or "").strip()
     raw_cadence = raw_payload.get("cadence") if isinstance(raw_payload.get("cadence"), dict) else {}
     cadence = {
-        "interval": str(raw_cadence.get("interval") or "weekly"),
-        "scheduleLabel": str(raw_cadence.get("scheduleLabel") or "每周一 08:35 自动巡检"),
-        "notifyMode": str(raw_cadence.get("notifyMode") or "on_action_or_delta"),
+        "interval": str(raw_cadence.get("interval") or "5m"),
+        "scheduleLabel": str(raw_cadence.get("scheduleLabel") or "每 5 分钟自动巡检"),
+        "notifyMode": str(raw_cadence.get("notifyMode") or "on_unacked_or_delta"),
     }
 
     raw_switches = [s for s in (raw_payload.get("switches") or []) if isinstance(s, dict)]
