@@ -1,4 +1,4 @@
-import { el, fmtStorageGib, getUserDisplayParts } from "../cost/format.js?v=20261229v16";
+import { el, fmtStorageGib, getUserDisplayParts } from "../cost/format.js?v=20261229v17";
 import {
   buildAcceleratorSpecSummary,
   buildQuickLaunchRow,
@@ -9,7 +9,7 @@ import {
   ROOT_VOLUME_LABEL,
   stateDotTone,
   stripRedundantHostPrefix,
-} from "./state.js?v=20261229v16";
+} from "./state.js?v=20261229v17";
 
 export function renderHostSystemMeters(h, row) {
   const sysGrid = el("div", "compute-sys-meters");
@@ -212,7 +212,11 @@ export function renderAcceleratorHostCard(row, { cfg, bindPersistentDetails, onL
     if (hasLoadedService) {
       tagTxt = rawFirst && !GENERIC_SERVICE_OWNERS.has(rawFirst) ? rawFirst : "公共服务";
     } else if (isReservedEmpty) {
-      tagTxt = "预留空闲";
+      tagTxt = row.isInferenceService
+        ? "服务预留"
+        : rawFirst
+          ? `${rawFirst} · 已分配`
+          : "已分配·未载入";
     } else if (isIdle) {
       tagTxt = "空闲";
     } else if (isHold) {
@@ -242,12 +246,18 @@ export function renderAcceleratorHostCard(row, { cfg, bindPersistentDetails, onL
     tile.title = [
       `${prefix} · ${g.name || "Accelerator"}`,
       `显存 ${vramCompact} (${vramPct}%) · 利用率 ${utilCompact}${tempTxt ? ` · ${tempTxt}` : ""}`,
-      !row.isInferenceService && ownersFull.length > 0 ? `占用: ${ownersFull.join(", ")}` : tagTxt,
+      !row.isInferenceService && isReservedEmpty
+        ? ownersFull.length > 0
+          ? `Slurm 已分配 (暂未载入显存): ${ownersFull.join(", ")}`
+          : "Slurm 已分配 · 暂未载入显存"
+        : !row.isInferenceService && ownersFull.length > 0
+          ? `占用: ${ownersFull.join(", ")}`
+          : tagTxt,
     ].join(" | ");
 
     const sTop = el("div", "compute-slot-top");
     const sIdWrap = el("span", "compute-slot-id-wrap");
-    const ledTone = isHold ? "warn" : isIdle ? "up" : hasLoadedService ? "svc" : "busy";
+    const ledTone = isHold ? "warn" : isIdle ? "up" : hasLoadedService ? "svc" : isReservedEmpty ? "muted" : "busy";
     sIdWrap.appendChild(el("span", `compute-slot-led is-${ledTone}`));
     sIdWrap.appendChild(el("span", "compute-slot-id", prefix));
     sTop.appendChild(sIdWrap);
@@ -328,6 +338,9 @@ export function renderUnifiedAcceleratorStage(stats, opts) {
     { cls: "is-busy", text: "运行中" },
     { cls: "is-hold", text: `低负载 ≤5% (${stats.dispatchCardsHold})` },
   ];
+  if (stats.dispatchCardsReserved > 0) {
+    legItems.push({ cls: "is-reserved", text: `已分配·未载入 (${stats.dispatchCardsReserved})` });
+  }
   if (stats.serviceCardsTotal > 0) {
     legItems.push({ cls: "is-service", text: `公共服务 (${stats.serviceCardsTotal})` });
   }
