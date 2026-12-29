@@ -8,11 +8,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, List
 
 from opl_ops_portal.cache import SnapshotCache
 from opl_ops_portal.collector import PortalCollector
-from opl_ops_portal.config import ConfigValidationError, validate_capabilities, validate_portal_config
+from opl_ops_portal.config import (
+    PACKAGE_ROOT,
+    ConfigValidationError,
+    validate_capabilities,
+    validate_portal_config,
+)
 from opl_ops_portal.providers.alertmanager import correlate_alerts
 from opl_ops_portal.server import create_portal_server
 
@@ -3699,6 +3705,248 @@ class PortalEngineTests(unittest.TestCase):
         finally:
             mock_srv.shutdown()
             mock_srv.server_close()
+
+    def test_llm_status_admin_vs_viewer_redaction_and_dashboard_projection(self) -> None:
+        import tempfile
+
+        scheme = "http"
+        mock_state = _MockMonitoringState()
+        mock_state.vectors = {
+            "pub_tok_q": [{"metric": {}, "value": [1700000000, "245.6"]}],
+            "adm_gw_q": [{"metric": {}, "value": [1700000000, "1"]}],
+        }
+        mock_srv, mock_port = _start_mock_monitoring(mock_state)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                snap_path = Path(tmpdir) / "llm-status.json"
+                ep_val = f"{scheme}://198.51.100.42:8000/v1"
+                snap_path.write_text(
+                    json.dumps(
+                        {
+                            "contract": "llm-status.v1",
+                            "collectedAt": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                            "collectorHost": "ops-ctrl-01",
+                            "derivedState": "operational",
+                            "service": {
+                                "nodeId": "gpu-infer-01",
+                                "rackLabel": "Z3/S15",
+                                "modelName": "DeepSeek-V4.1-Flash",
+                                "modelId": "deepseek-v4.1",
+                                "engineName": "2xTP4 Helios",
+                                "topologyLabel": "198.51.100.42:8000 · Dual NUMA",
+                                "internalEndpoint": ep_val,
+                                "docUrl": "/docs/llm-api.html",
+                            },
+                            "throughput": {
+                                "decodeTokPerSec": 182.4,
+                                "prefillTokPerSec": 640.0,
+                                "runningRequests": 6,
+                                "waitingRequests": 0,
+                                "goodputPct5m": 99.5,
+                            },
+                            "latency": {
+                                "streamingTtftP50Ms": 156.2,
+                                "streamingTtftP95Ms": 284.5,
+                                "streamingSampleCount5m": 42,
+                                "e2eP50Sec": 3.4,
+                                "e2eP95Sec": 9.8,
+                                "e2eSampleCount5m": 12,
+                            },
+                            "diagnostics": {
+                                "items": [
+                                    {
+                                        "id": "rule-batch-headroom",
+                                        "severity": "opportunity",
+                                        "category": "并发余量",
+                                        "title": "显存与算力存在上调空间",
+                                        "evidence": "KV 占用 < 45% 且零抢占",
+                                        "action": "可将 `batch_cap` 上调 25%",
+                                        "benefit": "提升夜间批处理吞吐",
+                                        "metricPills": ["KV 12.4%", "Preempt 0"],
+                                    }
+                                ]
+                            },
+                            "sources": [
+                                {
+                                    "sourceId": "cpu-node-01",
+                                    "displayName": "cpu-node-01",
+                                    "ip": "198.51.100.11",
+                                    "lane": "batch",
+                                    "liveInflight": 4,
+                                    "reqs1h": 128,
+                                    "status2xx1h": 127,
+                                    "status499_1h": 1,
+                                }
+                            ],
+                            "gateway": {
+                                "up": True,
+                                "wstunnelUp": True,
+                                "deepseekLocalHitPct1h": 99.2,
+                                "openaiProActive": 2,
+                                "errorAccounts": 0,
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+                prom_base = f"{scheme}://127.0.0.1:{mock_port}"
+                srv, collector = create_portal_server(
+                    host="127.0.0.1",
+                    port=0,
+                    portal_config={
+                        "adminUsers": ["alice"],
+                        "providers": {
+                            "prometheus": {"enabled": True, "baseUrl": prom_base},
+                            "llmStatus": {"enabled": True, "filePath": str(snap_path), "staleThresholdSec": 600},
+                        },
+                        "upstreams": {"prometheus": {"label": "Prometheus", "port": mock_port, "required": True}},
+                        "llmStatus": {"title": "LLM Service", "modelId": "deepseek-v4.1"},
+                        "views": [
+                            {"id": "overview", "navLabel": "Overview", "kind": "native"},
+                            {
+                                "id": "llm",
+                                "navLabel": "推理服务",
+                                "kind": "llm-status",
+                                "defaultRange": "1h",
+                                "dashboard": {
+                                    "title": "LLM Metrics",
+                                    "panels": [
+                                        {"id": 1, "type": "row", "title": "核心吞吐", "gridPos": {"x": 0, "y": 0, "w": 24, "h": 1}},
+                                        {
+                                            "id": 2,
+                                            "type": "stat",
+                                            "title": "实时吞吐",
+                                            "gridPos": {"x": 0, "y": 1, "w": 12, "h": 4},
+                                            "fieldConfig": {"defaults": {"unit": "tokps"}},
+                                            "targets": [{"expr": "pub_tok_q"}],
+                                        },
+                                        {
+                                            "id": 3,
+                                            "type": "stat",
+                                            "title": "内部节点明细",
+                                            "adminOnly": True,
+                                            "gridPos": {"x": 12, "y": 1, "w": 12, "h": 4},
+                                            "targets": [{"expr": "adm_gw_q"}],
+                                        },
+                                        {
+                                            "id": 4,
+                                            "type": "row",
+                                            "title": "跨洋网关健康",
+                                            "adminOnly": True,
+                                            "gridPos": {"x": 0, "y": 5, "w": 24, "h": 1},
+                                        },
+                                        {
+                                            "id": 5,
+                                            "type": "stat",
+                                            "title": "网关在线",
+                                            "gridPos": {"x": 0, "y": 6, "w": 12, "h": 4},
+                                            "targets": [{"expr": "adm_gw_q"}],
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                    capabilities={"llmStatusCacheTtlSec": 0, "metricsDashboardCacheTtlSec": 0},
+                )
+                port = srv.server_address[1]
+                t = threading.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                base = f"{scheme}://127.0.0.1:{port}"
+                try:
+                    req_adm = urllib.request.Request(f"{base}/api/llm-status", headers={"X-Forwarded-User": "alice"})
+                    with urllib.request.urlopen(req_adm, timeout=3) as r:
+                        self.assertEqual(r.status, 200)
+                        adm_etag = r.headers.get("ETag") or ""
+                        adm_body = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(adm_body["available"])
+                    self.assertFalse(adm_body["snapshot"]["adminRedacted"])
+                    self.assertEqual(adm_body["collector_host"], "ops-ctrl-01")
+                    self.assertEqual(adm_body["snapshot"]["service"]["internalEndpoint"], ep_val)
+                    self.assertEqual(adm_body["snapshot"]["latency"]["streamingTtftTailRatio"], 1.82)
+                    self.assertEqual(len(adm_body["snapshot"]["sources"]), 1)
+                    self.assertIsNotNone(adm_body["snapshot"]["diagnostics"])
+                    self.assertIsNotNone(adm_body["snapshot"]["gateway"])
+
+                    req_adm_304 = urllib.request.Request(
+                        f"{base}/api/llm-status",
+                        headers={"X-Forwarded-User": "alice", "If-None-Match": adm_etag},
+                    )
+                    try:
+                        urllib.request.urlopen(req_adm_304, timeout=3)
+                        self.fail("Expected 304 Not Modified for admin")
+                    except urllib.error.HTTPError as err:
+                        self.assertEqual(err.code, 304)
+
+                    req_mem = urllib.request.Request(
+                        f"{base}/api/llm-status",
+                        headers={"X-Forwarded-User": "bob", "If-None-Match": adm_etag},
+                    )
+                    with urllib.request.urlopen(req_mem, timeout=3) as r:
+                        self.assertEqual(r.status, 200)
+                        mem_etag = r.headers.get("ETag") or ""
+                        mem_body = json.loads(r.read().decode("utf-8"))
+                    self.assertNotEqual(adm_etag, mem_etag)
+                    self.assertTrue(mem_body["snapshot"]["adminRedacted"])
+                    self.assertEqual(mem_body["collector_host"], "")
+                    self.assertIsNone(mem_body["snapshot"]["diagnostics"])
+                    self.assertEqual(mem_body["snapshot"]["sources"], [])
+                    self.assertIsNone(mem_body["snapshot"]["gateway"])
+                    self.assertNotIn("198.51.100.42", json.dumps(mem_body))
+                    self.assertNotIn("198.51.100.11", json.dumps(mem_body))
+
+                    req_idx = urllib.request.Request(f"{base}/", headers={"X-Forwarded-User": "bob"})
+                    with urllib.request.urlopen(req_idx, timeout=3) as r:
+                        idx_html = r.read().decode("utf-8")
+                    self.assertIn('id="view-llm"', idx_html)
+                    self.assertIn("__OPL_LLM_INITIAL__", idx_html)
+                    self.assertNotIn("198.51.100.11", idx_html)
+
+                    req_md_adm = urllib.request.Request(
+                        f"{base}/api/metrics-dashboard?id=llm&range=1h",
+                        headers={"X-Forwarded-User": "alice"},
+                    )
+                    with urllib.request.urlopen(req_md_adm, timeout=3) as r:
+                        md_adm = json.loads(r.read().decode("utf-8"))
+                        md_adm_etag = r.headers.get("ETag") or ""
+                    self.assertEqual(md_adm["panelCount"], 3)
+                    self.assertEqual(len(md_adm["sections"]), 2)
+
+                    req_md_mem = urllib.request.Request(
+                        f"{base}/api/metrics-dashboard?id=llm&range=1h",
+                        headers={"X-Forwarded-User": "bob", "If-None-Match": md_adm_etag},
+                    )
+                    with urllib.request.urlopen(req_md_mem, timeout=3) as r:
+                        md_mem = json.loads(r.read().decode("utf-8"))
+                        md_mem_etag = r.headers.get("ETag") or ""
+                    self.assertNotEqual(md_adm_etag, md_mem_etag)
+                    self.assertEqual(md_mem["panelCount"], 1)
+                    self.assertEqual(len(md_mem["sections"]), 1)
+                    self.assertEqual(md_mem["sections"][0]["panels"][0]["title"], "实时吞吐")
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    collector.close()
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
+    def test_observability_css_subgrid_always_declares_minmax_column(self) -> None:
+        import re
+
+        css_path = PACKAGE_ROOT / "web" / "styles" / "observability.css"
+        css_text = re.sub(r"/\*[\s\S]*?\*/", "", css_path.read_text(encoding="utf-8"))
+        for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", css_text):
+            selector = match.group(1).strip()
+            body = match.group(2)
+            if "subgrid" in body:
+                self.assertIn(
+                    "grid-template-columns: minmax(0, 1fr)",
+                    body,
+                    f"CSS subgrid block '{selector}' must pair with grid-template-columns: minmax(0, 1fr)",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

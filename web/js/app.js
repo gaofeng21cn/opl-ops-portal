@@ -14,6 +14,7 @@ let capabilities = {};
 let viewerPayload = null;
 let viewerIsAdmin = true;
 let hasComputeView = false;
+let hasLlmView = false;
 let hasInfraView = false;
 let activeViewsList = [];
 let pollTimer = null;
@@ -21,17 +22,20 @@ let inFlightRefresh = null;
 let inFlightInfraMap = null;
 let consecutiveFailures = 0;
 let infraViewId = "infra";
+let llmViewId = "llm";
 let isBooting = false;
 let hasRenderedSummaryOnce = false;
 let hasRenderedAlertsOnce = false;
 
 let infraView = null;
 let computeView = null;
+let llmView = null;
 let metricsView = null;
 let alertsConsoleView = null;
 let promqlView = null;
 let infraModulePromise = null;
 let computeModulePromise = null;
+let llmModulePromise = null;
 let metricsModulePromise = null;
 let alertsConsoleModulePromise = null;
 let promqlModulePromise = null;
@@ -47,6 +51,7 @@ const etags = {
   diskFleet: "",
   opticalFleet: "",
   compute: "",
+  llmStatus: "",
   infraMap: "",
 };
 
@@ -57,6 +62,7 @@ const cached = {
   diskFleet: null,
   opticalFleet: null,
   compute: null,
+  llmStatus: null,
   infraMap: null,
   silences: null,
 };
@@ -261,6 +267,82 @@ async function ensureMetricsView() {
   return metricsModulePromise;
 }
 
+async function fetchLlmDashboard(viewId, rangeOverride = null, { force = false } = {}) {
+  if (!hasLlmView || capabilities.metricsDashboards === false) return;
+  const lv = await ensureLlmView();
+  const rangeKey = rangeOverride || lv.getSelectedRange();
+  const lastAt = metricsFetchedAt.get(`llm:${viewId}:${rangeKey}`) || 0;
+  const minIntervalMs = Math.max(10000, lv.getRefreshSec() * 1000 - 2000);
+  if (!force && lastAt > 0 && Date.now() - lastAt < minIntervalMs) {
+    return;
+  }
+  const cacheKey = `md:${viewId}:${rangeKey}`;
+  try {
+    const res = await fetchConditionalJson(
+      `api/metrics-dashboard?id=${encodeURIComponent(viewId)}&range=${encodeURIComponent(rangeKey)}`,
+      cacheKey,
+      { force },
+    );
+    if (!res.ok) {
+      if (res.status !== 404) {
+        lv.showDashboardError(`历史趋势请求失败（HTTP ${res.status}）`);
+      }
+      return;
+    }
+    metricsFetchedAt.set(`llm:${viewId}:${rangeKey}`, Date.now());
+    if (!res.notModified || force) {
+      lv.updateDashboard(res.data);
+    }
+  } catch (err) {
+    lv.showDashboardError(`历史趋势网络异常：${err.message || err}`);
+  }
+}
+
+async function ensureLlmView() {
+  if (llmView) return llmView;
+  if (llmModulePromise) return llmModulePromise;
+  llmModulePromise = (async () => {
+    const [, mod] = await Promise.all([
+      ensureObsStylesheet(),
+      import("./llm-status.js?v=20261229v19"),
+    ]);
+    const view = mod.createLlmStatusView({
+      canLocateInfra: (nodeId) => canLocateInfraEntity(nodeId),
+      onLocateInfra: async (nodeId) => {
+        if (!hasInfraView) return;
+        const iv = await ensureInfraView();
+        if (!iv.isEnabled()) return;
+        router.setView(infraViewId);
+        iv.focusEntity(nodeId, "racks");
+        if (iv.needsMapLoad()) {
+          ensureInfraMapLoaded();
+        }
+      },
+      onRangeChange: (nextRange) => {
+        fetchLlmDashboard(llmViewId, nextRange, { force: true });
+      },
+    });
+    if (portalConfig) {
+      const llmViewMeta = activeViewsList.find((v) => v.kind === "llm-status") || {};
+      view.setViewer(viewerPayload);
+      view.configure(
+        portalConfig.llmStatus || {},
+        llmViewMeta,
+        capabilities.llmStatus !== false && hasLlmView,
+      );
+      if (cached.llmStatus && view.isEnabled()) {
+        view.updateStatus(cached.llmStatus);
+      }
+    }
+    llmView = view;
+    return view;
+  })().catch((err) => {
+    llmModulePromise = null;
+    throw err;
+  });
+  return llmModulePromise;
+}
+
 async function fetchSilences() {
   if (!viewerIsAdmin) return;
   try {
@@ -326,6 +408,9 @@ function scheduleIdleModulePrefetch(initialKind) {
   const run = () => {
     if (hasComputeView && initialKind !== "compute-status" && !computeView && !computeModulePromise) {
       ensureComputeView().catch(() => {});
+    }
+    if (hasLlmView && initialKind !== "llm-status" && !llmView && !llmModulePromise) {
+      ensureLlmView().catch(() => {});
     }
     if (hasInfraView && initialKind !== "infra-map" && !infraView && !infraModulePromise) {
       ensureInfraView().catch(() => {});
@@ -439,6 +524,17 @@ const router = createFrameRouter({
           }
         })
         .catch(() => {});
+    } else if (curKind === "llm-status" && hasLlmView) {
+      ensureLlmView()
+        .then((lv) => {
+          if (!lv.isEnabled()) return;
+          lv.notifyShown();
+          fetchLlmDashboard(viewId, null, { force: false });
+          if (!isBooting) {
+            refreshAll();
+          }
+        })
+        .catch((err) => console.warn("Failed to load llm-status view:", err));
     } else if (curKind === "metrics-dashboard") {
       ensureMetricsView()
         .then((mv) => {
@@ -693,7 +789,7 @@ function renderDisconnectedBanner() {
   document.getElementById("pill-alerts").className = "banner-stat-pill";
 }
 
-async function refreshAll({ force = false, skipCompute = false } = {}) {
+async function refreshAll({ force = false, skipCompute = false, skipLlm = false } = {}) {
   if (inFlightRefresh) return inFlightRefresh;
   inFlightRefresh = (async () => {
     try {
@@ -712,6 +808,7 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
         hasComputeView &&
         (curKind === "compute-status" || curKind === "infra-map") &&
         !skipCompute;
+      const fetchLlm = hasLlmView && curKind === "llm-status" && !skipLlm;
 
       if (fetchInfra) {
         const iv = await ensureInfraView();
@@ -733,8 +830,11 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
         fetchCompute
           ? fetchConditionalJson("api/compute-live", "compute", { force }).catch(() => null)
           : Promise.resolve(null),
+        fetchLlm
+          ? fetchConditionalJson("api/llm-status", "llmStatus", { force }).catch(() => null)
+          : Promise.resolve(null),
       ];
-      const [sumRes, alertsRes, infraRes, diskFleetRes, opticalFleetRes, computeRes] = await Promise.all(reqs);
+      const [sumRes, alertsRes, infraRes, diskFleetRes, opticalFleetRes, computeRes, llmRes] = await Promise.all(reqs);
       if (!sumRes || !sumRes.ok) throw new Error(`HTTP ${sumRes?.status || 0}`);
 
       const summary = sumRes.data;
@@ -769,6 +869,8 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
 
       if (curKind === "metrics-dashboard") {
         fetchMetricsDashboard(router.getCurrentView(), null, { force });
+      } else if (curKind === "llm-status") {
+        fetchLlmDashboard(router.getCurrentView(), null, { force });
       } else if (curKind === "alerts-console") {
         fetchSilences();
       }
@@ -792,6 +894,17 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
             cv.touchSyncAge();
           } else if (computeRes.data) {
             cv.updateData(computeRes.data, { force });
+          }
+        }
+      }
+
+      if (llmRes && llmRes.ok && hasLlmView) {
+        const lv = await ensureLlmView();
+        if (lv.isEnabled()) {
+          if (llmRes.notModified && !force) {
+            lv.touchSyncAge();
+          } else if (llmRes.data) {
+            lv.updateStatus(llmRes.data);
           }
         }
       }
@@ -847,6 +960,7 @@ async function boot() {
       (isAdmin || !v.adminOnly) &&
       (v.kind !== "infra-map" || (capabilities.infraMap !== false && hasInfraCapabilityData(portalConfig))) &&
       (v.kind !== "compute-status" || capabilities.computeStatus !== false) &&
+      (v.kind !== "llm-status" || capabilities.llmStatus !== false) &&
       (v.kind !== "metrics-dashboard" || capabilities.metricsDashboards !== false) &&
       (v.kind !== "alerts-console" || capabilities.alertsConsole !== false) &&
       (v.kind !== "promql-console" || capabilities.promqlConsole !== false),
@@ -856,6 +970,9 @@ async function boot() {
   if (foundInfraView) infraViewId = foundInfraView.id;
   hasInfraView = Boolean(foundInfraView);
   hasComputeView = activeViews.some((v) => v.kind === "compute-status");
+  const foundLlmView = activeViews.find((v) => v.kind === "llm-status");
+  if (foundLlmView) llmViewId = foundLlmView.id;
+  hasLlmView = Boolean(foundLlmView);
   const hasAlertsView = activeViews.some((v) => v.id === "alerts");
 
   const filteredSwitcher = portalConfig.switcher
@@ -893,6 +1010,17 @@ async function boot() {
     }
   }
 
+  const initialLlm =
+    window.__OPL_LLM_INITIAL__ && typeof window.__OPL_LLM_INITIAL__ === "object"
+      ? window.__OPL_LLM_INITIAL__
+      : null;
+  if (initialLlm) {
+    cached.llmStatus = initialLlm;
+    if (typeof window.__OPL_LLM_ETAG__ === "string" && window.__OPL_LLM_ETAG__) {
+      etags.llmStatus = window.__OPL_LLM_ETAG__;
+    }
+  }
+
   nav.buildNav(activeViews);
   nav.buildSwitcher(filteredSwitcher, capabilities.appSwitcher !== false);
   nav.buildServiceCards(filteredServiceSection, capabilities.serviceMatrix !== false);
@@ -923,6 +1051,7 @@ async function boot() {
   onThemeChange((theme) => {
     syncThemeButtonCopy(theme);
     router.syncEmbeddedThemes(theme);
+    if (llmView) llmView.redrawCharts();
     if (metricsView) metricsView.redrawCharts();
     if (promqlView) promqlView.redrawCharts();
   });
@@ -973,6 +1102,8 @@ async function boot() {
   // Pre-load only the active view's heavy module before switching view so first paint is crisp and 0-FOUC
   if (initialKind === "compute-status" && hasComputeView) {
     await ensureComputeView();
+  } else if (initialKind === "llm-status" && hasLlmView) {
+    await ensureLlmView();
   } else if (initialKind === "infra-map" && hasInfraView) {
     await ensureInfraView();
   } else if (initialKind === "metrics-dashboard") {
@@ -986,7 +1117,7 @@ async function boot() {
   router.setView(targetViewId, Boolean(restoredHash));
   isBooting = false;
   scheduleIdleModulePrefetch(initialKind);
-  await refreshAll({ skipCompute: Boolean(initialCompute) });
+  await refreshAll({ skipCompute: Boolean(initialCompute), skipLlm: Boolean(initialLlm) });
   schedulePoll();
 }
 

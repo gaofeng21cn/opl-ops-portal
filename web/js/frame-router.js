@@ -9,6 +9,7 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
   const overviewEl = document.getElementById("view-overview");
   const infraEl = document.getElementById("view-infra");
   const computeEl = document.getElementById("view-compute");
+  const llmEl = document.getElementById("view-llm");
   const metricsEl = document.getElementById("view-metrics");
   const alertsEl = document.getElementById("view-alerts");
   const promqlEl = document.getElementById("view-promql");
@@ -80,6 +81,7 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
     overviewEl.hidden = true;
     if (infraEl) infraEl.hidden = true;
     if (computeEl) computeEl.hidden = true;
+    if (llmEl) llmEl.hidden = true;
     if (metricsEl) metricsEl.hidden = true;
     if (alertsEl) alertsEl.hidden = true;
     if (promqlEl) promqlEl.hidden = true;
@@ -100,6 +102,13 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
     if (kind === "compute-status") {
       hideAllNativePanes();
       if (computeEl) computeEl.hidden = false;
+      syncExternalLink(v);
+      return;
+    }
+
+    if (kind === "llm-status") {
+      hideAllNativePanes();
+      if (llmEl) llmEl.hidden = false;
       syncExternalLink(v);
       return;
     }
@@ -217,6 +226,7 @@ export function createFrameRouter({ onViewChanged, onRetryProbe }) {
       kind === "native" ||
       kind === "infra-map" ||
       kind === "compute-status" ||
+      kind === "llm-status" ||
       kind === "metrics-dashboard" ||
       kind === "alerts-console"
     );
