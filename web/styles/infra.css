@@ -180,6 +180,7 @@
 }
 
 .infra-racks-grid {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(var(--rack-cols, 6), minmax(194px, 1fr));
   grid-template-rows: auto 1fr;
@@ -272,21 +273,21 @@
 
 .rack-elevation {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: repeat(var(--rack-u-count, 42), 18px);
+  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) 8px;
+  grid-template-rows: repeat(var(--rack-u-count, 42), 19px);
   gap: 1.5px 3px;
   padding: 5px 4px;
   border-radius: 9px;
   background: var(--opl-bg-inset);
   border: 1px solid var(--opl-border);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.06);
   min-inline-size: 0;
 }
 
 .rack-u-tick {
   font-family: var(--opl-font-mono);
-  font-size: 9px;
-  line-height: 18px;
+  font-size: 8.8px;
+  line-height: 19px;
   text-align: right;
   padding-inline-end: 3px;
   border-inline-end: 1px solid var(--opl-border-subtle);
@@ -2742,4 +2743,612 @@
   background: var(--opl-bg-inset);
   border-color: var(--opl-border-strong);
   color: var(--opl-ink-secondary);
+}
+/* ==========================================================================
+ * DCIM 2.0: 5600K Nordic Titanium Procedural Faceplates, Telemetry Crown,
+ * Zero-U A/B PDU Rails, 14U Coupled 3-Chassis Assembly & Bezier Patch Arcs
+ * ========================================================================== */
+
+.infra-sub-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--opl-bg-inset);
+  border: 1px solid var(--opl-border-subtle);
+}
+.infra-sub-seg__btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--opl-ink-secondary);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 570;
+  padding: 3px 8.5px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms var(--opl-ease), color 120ms var(--opl-ease);
+}
+.infra-sub-seg__btn:hover {
+  color: var(--opl-ink-primary);
+}
+.infra-sub-seg__btn.is-active {
+  background: var(--opl-bg-surface);
+  border-color: var(--opl-border);
+  color: var(--opl-accent);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+/* Cabinet Telemetry Crown (kW · Inlet/ΔT · Contiguous Free U) */
+.rack-crown-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 1px;
+}
+.rack-crown-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3.5px;
+  padding: 2.5px 4px;
+  border-radius: 5px;
+  border: 1px solid var(--opl-border-subtle);
+  background: var(--opl-bg-inset);
+  font-family: var(--opl-font-mono);
+  font-size: 0.615rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  color: var(--opl-ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rack-crown-cell .dot {
+  inline-size: 5px;
+  block-size: 5px;
+  flex-shrink: 0;
+}
+.rack-crown-cell.therm-warm {
+  background: color-mix(in srgb, var(--opl-warn-soft) 52%, var(--opl-bg-surface));
+  border-color: var(--opl-warn-border);
+  color: var(--opl-warn-ink);
+}
+.rack-crown-cell.therm-hot {
+  background: color-mix(in srgb, var(--opl-danger-soft) 56%, var(--opl-bg-surface));
+  border-color: var(--opl-danger-border);
+  color: var(--opl-danger-ink);
+}
+.rack-crown-cell.is-free-u {
+  color: var(--opl-ink-muted);
+}
+.rack-crown-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Zero-U Dual-Feed A/B PDU Load Rail */
+.rack-pdu-rail {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.5px;
+  padding: 2px 1px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--opl-bg-subtle) 84%, var(--opl-bg-inset));
+  border-inline-start: 1px solid var(--opl-border-subtle);
+  align-items: end;
+}
+.pdu-feed-track {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--opl-border) 55%, transparent);
+  overflow: hidden;
+}
+.pdu-feed-fill {
+  display: block;
+  inline-size: 100%;
+  border-radius: 2px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--opl-accent) 72%, var(--opl-ok)) 0%,
+    color-mix(in srgb, var(--opl-ok) 82%, transparent) 100%
+  );
+  opacity: 0.78;
+  transition: height 240ms var(--opl-ease);
+}
+.rack-pdu-rail.is-degraded .pdu-feed-track.is-feed-b .pdu-feed-fill {
+  background: var(--opl-warn);
+  opacity: 0.92;
+}
+
+/* Procedural Hardware Faceplate Substrate */
+.rack-unit.is-dcim-bezel {
+  position: relative;
+  justify-content: space-between;
+  padding: 2.5px 5px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--opl-bg-surface) 94%, #e2e8f0) 0%,
+    color-mix(in srgb, var(--opl-bg-subtle) 88%, #cbd5e1) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+}
+[data-theme="dark"] .rack-unit.is-dcim-bezel {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--opl-bg-surface) 92%, #334155) 0%,
+    color-mix(in srgb, var(--opl-bg-inset) 92%, #0f172a) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+}
+.rack-unit.is-dcim-bezel.is-span-1 {
+  justify-content: center;
+  padding-block: 0;
+}
+
+.dcim-bezel-svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.9;
+}
+.rack-unit.is-span-1 .dcim-bezel-svg {
+  opacity: 0.36;
+}
+
+.rack-unit__line.is-over-bezel,
+.rack-unit__sub.is-over-bezel {
+  position: relative;
+  z-index: 1;
+}
+.rack-unit:not(.is-span-1) .rack-unit__line.is-over-bezel {
+  padding: 1px 3.5px;
+  margin: -0.5px -2px 0;
+  border-radius: 3.5px;
+  background: color-mix(in srgb, var(--opl-bg-surface) 84%, transparent);
+  backdrop-filter: blur(2px);
+}
+.rack-unit:not(.is-span-1) .rack-unit__sub.is-over-bezel {
+  padding: 0.5px 3.5px;
+  margin: 0 -2px -0.5px;
+  border-radius: 3.5px;
+  background: color-mix(in srgb, var(--opl-bg-surface) 82%, transparent);
+}
+
+/* 5600K Nordic Titanium & Anodized Graphite SVG Material Primitives */
+.svg-ear {
+  fill: color-mix(in srgb, var(--opl-border-strong) 55%, var(--opl-bg-subtle));
+  stroke: var(--opl-border-strong);
+  stroke-width: 0.7;
+}
+.svg-screw {
+  fill: var(--opl-ink-muted);
+  opacity: 0.65;
+}
+.svg-latch {
+  fill: color-mix(in srgb, var(--opl-accent) 42%, var(--opl-ink-muted));
+}
+.svg-vent-mesh {
+  fill: color-mix(in srgb, var(--opl-ink-primary) 9%, var(--opl-bg-inset));
+  stroke: color-mix(in srgb, var(--opl-border-strong) 72%, transparent);
+  stroke-width: 0.7;
+  stroke-dasharray: 2 1.2;
+}
+.svg-hdd-tray,
+.svg-nvme-tray {
+  fill: color-mix(in srgb, var(--opl-ink-primary) 7%, var(--opl-bg-surface));
+  stroke: color-mix(in srgb, var(--opl-border-strong) 86%, transparent);
+  stroke-width: 0.75;
+}
+.svg-hdd-blank {
+  stroke: var(--opl-ink-muted);
+  stroke-width: 0.85;
+  stroke-dasharray: 2.2 1.4;
+  opacity: 0.76;
+}
+.svg-blank-hatch-line {
+  stroke: var(--opl-ink-muted);
+  stroke-width: 1.1;
+  opacity: 0.55;
+}
+.svg-hgx-sled {
+  fill: color-mix(in srgb, var(--opl-ink-primary) 11%, var(--opl-bg-inset));
+  stroke: var(--opl-border-strong);
+  stroke-width: 0.85;
+}
+.svg-sxm-module,
+.svg-gpu-blade {
+  fill: color-mix(in srgb, var(--opl-ink-primary) 10%, var(--opl-bg-surface));
+  stroke: color-mix(in srgb, var(--opl-border-strong) 92%, transparent);
+  stroke-width: 0.85;
+}
+.svg-fan-bay,
+.svg-psu-bay {
+  fill: color-mix(in srgb, var(--opl-ink-primary) 8%, var(--opl-bg-inset));
+  stroke: var(--opl-border-strong);
+  stroke-width: 0.8;
+}
+.svg-fan-ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--opl-ink-muted) 62%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.svg-c14-inlet {
+  fill: color-mix(in srgb, var(--opl-ink-primary) 22%, var(--opl-bg-inset));
+  stroke: var(--opl-border-strong);
+  stroke-width: 0.6;
+}
+.svg-psu-handle {
+  fill: color-mix(in srgb, var(--opl-ink-secondary) 40%, var(--opl-bg-surface));
+}
+.svg-umbilical-port {
+  fill: color-mix(in srgb, var(--opl-accent-soft) 65%, var(--opl-bg-surface));
+  stroke: var(--opl-accent);
+  stroke-width: 0.9;
+}
+
+/* Vivid Semantic Telemetry LEDs Only */
+.svg-port-cage,
+.svg-qsfp-cage,
+.svg-rj45-bmc {
+  stroke-width: 0.75;
+}
+.svg-led.led-ok,
+.svg-led-bar.led-ok,
+.svg-port-cage.led-ok,
+.svg-rj45-bmc.led-ok {
+  fill: var(--opl-ok);
+  stroke: color-mix(in srgb, var(--opl-ok) 75%, #064e3b);
+}
+.svg-led.led-cyan,
+.svg-led-bar.led-cyan,
+.svg-port-cage.led-cyan,
+.svg-qsfp-cage.led-cyan {
+  fill: var(--opl-accent);
+  stroke: var(--opl-accent);
+}
+.svg-led.led-warn,
+.svg-led-bar.led-warn,
+.svg-port-cage.led-warn,
+.svg-rj45-bmc.led-warn {
+  fill: var(--opl-warn);
+  stroke: var(--opl-warn);
+}
+.svg-led.led-crit,
+.svg-led-bar.led-crit,
+.svg-port-cage.led-crit {
+  fill: var(--opl-danger);
+  stroke: var(--opl-danger);
+}
+.svg-led.led-slate,
+.svg-led-bar.led-slate,
+.svg-led.led-idle,
+.svg-led-bar.led-idle,
+.svg-port-cage.led-idle,
+.svg-port-cage.led-slate,
+.svg-qsfp-cage.led-idle {
+  fill: color-mix(in srgb, var(--opl-ink-muted) 26%, var(--opl-bg-inset));
+  stroke: color-mix(in srgb, var(--opl-border-strong) 75%, transparent);
+}
+
+/* Micro Telemetry Chips (Watts / °C / BMC) */
+.dcim-telem-chip {
+  font-family: var(--opl-font-mono);
+  font-size: 0.58rem;
+  font-weight: 680;
+  line-height: 1.15;
+  padding: 0.5px 3.5px;
+  border-radius: 3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.dcim-telem-chip.is-power {
+  background: color-mix(in srgb, var(--opl-bg-inset) 86%, var(--opl-bg-surface));
+  border: 1px solid var(--opl-border-strong);
+  color: var(--opl-ink-primary);
+}
+.dcim-telem-chip.is-temp {
+  background: color-mix(in srgb, var(--opl-ok-soft) 45%, var(--opl-bg-surface));
+  border: 1px solid var(--opl-ok-border);
+  color: var(--opl-ok-ink);
+}
+.dcim-telem-chip.is-temp.therm-cool {
+  background: color-mix(in srgb, var(--opl-accent-soft) 52%, var(--opl-bg-surface));
+  border-color: var(--opl-accent-border);
+  color: var(--opl-accent);
+}
+.dcim-telem-chip.is-temp.therm-warm {
+  background: var(--opl-warn-soft);
+  border-color: var(--opl-warn-border);
+  color: var(--opl-warn-ink);
+}
+.dcim-telem-chip.is-temp.therm-hot {
+  background: var(--opl-danger-soft);
+  border-color: var(--opl-danger-border);
+  color: var(--opl-danger-ink);
+}
+
+/* 14U Coupled 3-Chassis Composite Accelerator Assembly (2U Head + 2×6U Expansion) */
+.rack-unit.is-composite-assembly {
+  padding: 2px 3px !important;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--opl-accent-soft) 24%, var(--opl-bg-surface)) 0%,
+    color-mix(in srgb, var(--opl-bg-subtle) 92%, var(--opl-bg-inset)) 100%
+  ) !important;
+  border-inline-start: 3.5px solid var(--opl-accent) !important;
+  border-inline-end: 2.5px solid color-mix(in srgb, var(--opl-accent) 48%, var(--opl-border-strong));
+}
+.dcim-composite-shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(var(--comp-u-span, 14), minmax(0, 1fr)) auto;
+  gap: 2.5px;
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+}
+.dcim-sub-chassis {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 2.5px 4.5px;
+  border-radius: 4px;
+  border: 1px solid var(--opl-border-strong);
+  background: color-mix(in srgb, var(--opl-bg-surface) 92%, var(--opl-bg-subtle));
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.dcim-sub-chassis.is-role-head {
+  border-color: color-mix(in srgb, var(--opl-accent) 58%, var(--opl-border-strong));
+  box-shadow: inset 0 1.5px 0 color-mix(in srgb, var(--opl-accent) 42%, transparent);
+}
+.dcim-sub-chassis .dcim-bezel-svg {
+  position: relative;
+  inset: auto;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  opacity: 0.94;
+}
+.dcim-sub-chassis__bar,
+.dcim-sub-chassis__foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  min-inline-size: 0;
+  line-height: 1.15;
+}
+.dcim-sub-chassis__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.dcim-sub-chassis__title .dot {
+  inline-size: 5.5px;
+  block-size: 5.5px;
+  flex-shrink: 0;
+}
+.dcim-sub-chassis__host {
+  font-family: var(--opl-font-mono);
+  font-size: 0.68rem;
+  font-weight: 720;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dcim-sub-chassis__tag {
+  font-family: var(--opl-font-mono);
+  font-size: 0.55rem;
+  font-weight: 680;
+  padding: 0.5px 3px;
+  border-radius: 3px;
+  background: var(--opl-accent-soft);
+  color: var(--opl-accent);
+  border: 1px solid var(--opl-accent-border);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.dcim-sub-chassis__ename {
+  font-size: 0.62rem;
+  font-weight: 660;
+  color: var(--opl-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dcim-sub-chassis__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  flex-shrink: 0;
+}
+.dcim-bmc-pill {
+  font-family: var(--opl-font-mono);
+  font-size: 0.55rem;
+  font-weight: 660;
+  padding: 0.5px 3px;
+  border-radius: 3px;
+  border: 1px solid var(--opl-ok-border);
+  background: color-mix(in srgb, var(--opl-ok-soft) 45%, var(--opl-bg-surface));
+  color: var(--opl-ok-ink);
+  white-space: nowrap;
+}
+.dcim-bmc-pill.is-warn {
+  border-color: var(--opl-warn-border);
+  background: var(--opl-warn-soft);
+  color: var(--opl-warn-ink);
+}
+.dcim-sub-chassis__spec {
+  font-family: var(--opl-font-mono);
+  font-size: 0.55rem;
+  color: var(--opl-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dcim-sub-chassis__active {
+  font-family: var(--opl-font-mono);
+  font-size: 0.56rem;
+  font-weight: 660;
+  color: var(--opl-ok-ink);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.dcim-umbilical-badge {
+  font-family: var(--opl-font-mono);
+  font-size: 0.55rem;
+  font-weight: 640;
+  text-align: center;
+  padding: 1.5px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--opl-accent-soft) 50%, var(--opl-bg-surface));
+  border: 1px dashed var(--opl-accent-border);
+  color: var(--opl-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Thermal CFD Overlay Lens */
+.rack-unit.is-thermal-lens.therm-cool,
+.dcim-sub-chassis.is-thermal-lens.therm-cool {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, #0ea5e9 22%, var(--opl-bg-surface)) 0%,
+    color-mix(in srgb, #10b981 18%, var(--opl-bg-surface)) 100%
+  ) !important;
+  border-color: color-mix(in srgb, #0ea5e9 52%, var(--opl-border));
+}
+.rack-unit.is-thermal-lens.therm-nominal,
+.dcim-sub-chassis.is-thermal-lens.therm-nominal {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, #10b981 22%, var(--opl-bg-surface)) 0%,
+    color-mix(in srgb, #f59e0b 16%, var(--opl-bg-surface)) 100%
+  ) !important;
+  border-color: color-mix(in srgb, #10b981 52%, var(--opl-border));
+}
+.rack-unit.is-thermal-lens.therm-warm,
+.dcim-sub-chassis.is-thermal-lens.therm-warm {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, #f59e0b 28%, var(--opl-bg-surface)) 0%,
+    color-mix(in srgb, #ef4444 22%, var(--opl-bg-surface)) 100%
+  ) !important;
+  border-color: var(--opl-warn);
+}
+.rack-unit.is-thermal-lens.therm-hot,
+.dcim-sub-chassis.is-thermal-lens.therm-hot {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, #ef4444 34%, var(--opl-bg-surface)) 0%,
+    color-mix(in srgb, #b91c1c 28%, var(--opl-bg-surface)) 100%
+  ) !important;
+  border-color: var(--opl-danger);
+}
+
+/* Cross-Rack Bezier Fiber & OOB Patch Overlay */
+.infra-patch-svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+  z-index: 12;
+  overflow: visible;
+}
+.patch-arc {
+  fill: none;
+  stroke-linecap: round;
+  opacity: 0.86;
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.22));
+}
+.patch-arc-25g {
+  stroke: var(--opl-accent);
+  stroke-width: 2.3;
+}
+.patch-arc-jumbo {
+  stroke: var(--opl-ok);
+  stroke-width: 2.3;
+}
+.patch-arc-biz {
+  stroke: color-mix(in srgb, var(--opl-accent) 72%, var(--opl-ink-secondary));
+  stroke-width: 1.85;
+}
+.patch-arc-pending {
+  stroke: var(--opl-warn);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+.patch-arc-oob {
+  stroke: color-mix(in srgb, var(--opl-ink-secondary) 68%, var(--opl-ok));
+  stroke-width: 1.25;
+  stroke-dasharray: 2.5 3.5;
+  opacity: 0.65;
+}
+.patch-dot.patch-arc-25g {
+  fill: var(--opl-accent);
+}
+.patch-dot.patch-arc-jumbo {
+  fill: var(--opl-ok);
+}
+.patch-dot.patch-arc-biz {
+  fill: var(--opl-accent);
+}
+.patch-dot.patch-arc-pending {
+  fill: var(--opl-warn);
+}
+.patch-dot.patch-arc-oob {
+  fill: var(--opl-ink-secondary);
+}
+
+/* Legend Swatches & Inspector Multi-Enclosure Cards */
+.legend-swatch.is-cyan-led {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--opl-accent);
+}
+.legend-swatch.is-blank-bay {
+  border: 1px dashed var(--opl-ink-muted);
+  background: repeating-linear-gradient(
+    45deg,
+    var(--opl-bg-subtle),
+    var(--opl-bg-subtle) 2.5px,
+    color-mix(in srgb, var(--opl-ink-muted) 32%, var(--opl-bg-inset)) 2.5px,
+    color-mix(in srgb, var(--opl-ink-muted) 32%, var(--opl-bg-inset)) 5px
+  );
+}
+.insp-telem-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-app);
+}
+.insp-enclosure-card {
+  border-inline-start: 3px solid var(--opl-accent);
 }

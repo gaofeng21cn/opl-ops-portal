@@ -857,6 +857,7 @@ class PortalCollector:
         node_lbl = str(telem_cfg.get("nodeLabel") or "node")
         dev_lbl = str(telem_cfg.get("deviceLabel") or "device")
         bond_lbl = str(telem_cfg.get("bondLabel") or "bond")
+        oob_lbl = str(telem_cfg.get("oobIpLabel") or "oob_ip")
 
         upstreams_cfg = self._config.get("upstreams") or {}
         prom_probe = (
@@ -880,6 +881,17 @@ class PortalCollector:
             "bondTotalQuery",
             "bmcReachableQuery",
             "bmcHealthQuery",
+            "nodePowerWattsQuery",
+            "nodeInletTempQuery",
+            "nodeExhaustTempQuery",
+            "bmcPsuPresentQuery",
+            "bmcPsuHealthyQuery",
+            "bmcEnclosureReachableQuery",
+            "bmcEnclosureHealthQuery",
+            "bmcEnclosurePowerWattsQuery",
+            "bmcEnclosureInletTempQuery",
+            "bmcEnclosurePsuPresentQuery",
+            "bmcEnclosurePsuHealthyQuery",
         )
         exprs = [str(telem_cfg[k]) for k in q_keys if telem_cfg.get(k)] if prom_reachable else []
         vectors: Dict[str, Optional[List[Dict[str, Any]]]] = {}
@@ -905,9 +917,33 @@ class PortalCollector:
                     "up": None,
                     "bmc_reachable": None,
                     "bmc_health": None,
+                    "power_watts": None,
+                    "inlet_temp_c": None,
+                    "exhaust_temp_c": None,
+                    "psu_present": None,
+                    "psu_healthy": None,
+                    "enclosures": {},
                     "interfaces": {},
                 },
             )
+
+        def ensure_enclosure(nid: str, oob_ip: str, role_hint: Optional[str] = None) -> Dict[str, Any]:
+            nrec = ensure_node(nid)
+            erec = nrec["enclosures"].setdefault(
+                oob_ip,
+                {
+                    "reachable": None,
+                    "health": None,
+                    "power_watts": None,
+                    "inlet_temp_c": None,
+                    "psu_present": None,
+                    "psu_healthy": None,
+                    "role": None,
+                },
+            )
+            if role_hint and not erec.get("role"):
+                erec["role"] = role_hint
+            return erec
 
         def ensure_iface(nid: str, if_name: str) -> Dict[str, Any]:
             nrec = ensure_node(nid)
@@ -943,6 +979,77 @@ class PortalCollector:
             if nid:
                 ensure_node(nid)["bmc_health"] = int(round(s["value"]))
 
+        for s in samples_for("nodePowerWattsQuery"):
+            nid = s["metric"].get(node_lbl)
+            val = s["value"]
+            if nid and val >= 0.0:
+                ensure_node(nid)["power_watts"] = round(float(val), 1)
+
+        for s in samples_for("nodeInletTempQuery"):
+            nid = s["metric"].get(node_lbl)
+            val = s["value"]
+            if nid and -10.0 <= val <= 115.0:
+                ensure_node(nid)["inlet_temp_c"] = round(float(val), 1)
+
+        for s in samples_for("nodeExhaustTempQuery"):
+            nid = s["metric"].get(node_lbl)
+            val = s["value"]
+            if nid and -10.0 <= val <= 125.0:
+                ensure_node(nid)["exhaust_temp_c"] = round(float(val), 1)
+
+        for s in samples_for("bmcPsuPresentQuery"):
+            nid = s["metric"].get(node_lbl)
+            if nid and s["value"] >= 0.0:
+                ensure_node(nid)["psu_present"] = int(round(s["value"]))
+
+        for s in samples_for("bmcPsuHealthyQuery"):
+            nid = s["metric"].get(node_lbl)
+            if nid and s["value"] >= 0.0:
+                ensure_node(nid)["psu_healthy"] = int(round(s["value"]))
+
+        for s in samples_for("bmcEnclosureReachableQuery"):
+            nid = s["metric"].get(node_lbl)
+            oob_ip = s["metric"].get(oob_lbl)
+            if nid and oob_ip:
+                erec = ensure_enclosure(nid, str(oob_ip), s["metric"].get("oob_role"))
+                erec["reachable"] = s["value"] >= 1.0
+
+        for s in samples_for("bmcEnclosureHealthQuery"):
+            nid = s["metric"].get(node_lbl)
+            oob_ip = s["metric"].get(oob_lbl)
+            if nid and oob_ip:
+                erec = ensure_enclosure(nid, str(oob_ip), s["metric"].get("oob_role"))
+                erec["health"] = int(round(s["value"]))
+
+        for s in samples_for("bmcEnclosurePowerWattsQuery"):
+            nid = s["metric"].get(node_lbl)
+            oob_ip = s["metric"].get(oob_lbl)
+            if nid and oob_ip and s["value"] >= 0.0:
+                erec = ensure_enclosure(nid, str(oob_ip), s["metric"].get("oob_role"))
+                erec["power_watts"] = round(float(s["value"]), 1)
+
+        for s in samples_for("bmcEnclosureInletTempQuery"):
+            nid = s["metric"].get(node_lbl)
+            oob_ip = s["metric"].get(oob_lbl)
+            val = s["value"]
+            if nid and oob_ip and -10.0 <= val <= 115.0:
+                erec = ensure_enclosure(nid, str(oob_ip), s["metric"].get("oob_role"))
+                erec["inlet_temp_c"] = round(float(val), 1)
+
+        for s in samples_for("bmcEnclosurePsuPresentQuery"):
+            nid = s["metric"].get(node_lbl)
+            oob_ip = s["metric"].get(oob_lbl)
+            if nid and oob_ip and s["value"] >= 0.0:
+                erec = ensure_enclosure(nid, str(oob_ip), s["metric"].get("oob_role"))
+                erec["psu_present"] = int(round(s["value"]))
+
+        for s in samples_for("bmcEnclosurePsuHealthyQuery"):
+            nid = s["metric"].get(node_lbl)
+            oob_ip = s["metric"].get(oob_lbl)
+            if nid and oob_ip and s["value"] >= 0.0:
+                erec = ensure_enclosure(nid, str(oob_ip), s["metric"].get("oob_role"))
+                erec["psu_healthy"] = int(round(s["value"]))
+
         for s in samples_for("linkRxBpsQuery"):
             nid = s["metric"].get(node_lbl)
             if_name = s["metric"].get(dev_lbl)
@@ -976,12 +1083,40 @@ class PortalCollector:
         bonds_degraded = 0
         total_rx_bps = 0.0
         total_tx_bps = 0.0
+        total_power_watts = 0.0
+        power_nodes = 0
+        sum_inlet_temp = 0.0
+        max_inlet_temp = -999.0
+        inlet_nodes = 0
+        psu_fault_nodes = 0
 
         for nrec in nodes_out.values():
             if nrec["up"] is not None:
                 nodes_monitored += 1
                 if nrec["up"]:
                     nodes_online += 1
+            if isinstance(nrec.get("power_watts"), (int, float)) and nrec["power_watts"] > 0:
+                total_power_watts += float(nrec["power_watts"])
+                power_nodes += 1
+            if isinstance(nrec.get("inlet_temp_c"), (int, float)):
+                t_val = float(nrec["inlet_temp_c"])
+                sum_inlet_temp += t_val
+                if t_val > max_inlet_temp:
+                    max_inlet_temp = t_val
+                inlet_nodes += 1
+            has_psu_fault = False
+            p_pres = nrec.get("psu_present")
+            p_ok = nrec.get("psu_healthy")
+            if isinstance(p_pres, int) and p_pres > 0 and isinstance(p_ok, int) and p_ok < p_pres:
+                has_psu_fault = True
+            for erec in (nrec.get("enclosures") or {}).values():
+                ep_pres = erec.get("psu_present")
+                ep_ok = erec.get("psu_healthy")
+                if isinstance(ep_pres, int) and ep_pres > 0 and isinstance(ep_ok, int) and ep_ok < ep_pres:
+                    has_psu_fault = True
+            if has_psu_fault:
+                psu_fault_nodes += 1
+
             for irec in nrec["interfaces"].values():
                 if irec["rx_bps"] is not None:
                     total_rx_bps += irec["rx_bps"]
@@ -1008,6 +1143,11 @@ class PortalCollector:
                 "bonds_degraded": bonds_degraded,
                 "rx_bps": round(total_rx_bps, 1) if telemetry_ok else None,
                 "tx_bps": round(total_tx_bps, 1) if telemetry_ok else None,
+                "power_watts": round(total_power_watts, 1) if power_nodes > 0 else None,
+                "power_nodes": power_nodes if power_nodes > 0 else None,
+                "avg_inlet_temp_c": round(sum_inlet_temp / inlet_nodes, 1) if inlet_nodes > 0 else None,
+                "max_inlet_temp_c": round(max_inlet_temp, 1) if inlet_nodes > 0 else None,
+                "psu_fault_nodes": psu_fault_nodes,
             },
             "nodes": nodes_out,
         }
