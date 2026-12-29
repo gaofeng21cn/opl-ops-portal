@@ -1,5 +1,5 @@
-import { renderCodeRichText } from "./format.js?v=20261224v15";
-import { renderIconSvg } from "./icons.js?v=20261224v15";
+import { renderCodeRichText } from "./format.js?v=20261229v16";
+import { renderIconSvg } from "./icons.js?v=20261229v16";
 
 export function createServiceNavigation({ onJumpView }) {
   const navEl = document.getElementById("topbar-nav");

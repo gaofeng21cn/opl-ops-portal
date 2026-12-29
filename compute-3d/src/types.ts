@@ -96,6 +96,8 @@ export interface RawComputeNode {
   }>;
 }
 
+export type StorageCapacityState = 'healthy' | 'elevated' | 'high_watermark' | 'critical' | 'readonly';
+
 export interface RawStorageVolume {
   id?: string;
   sharedKey?: string;
@@ -105,6 +107,11 @@ export interface RawStorageVolume {
   fullTitle?: string;
   capacityLabel?: string;
   poolRole?: 'ai_primary' | 'bio_active' | 'cold_archive' | 'local_scratch' | string;
+  missionTag?: string;
+  missionSummary?: string;
+  capacityState?: StorageCapacityState | string;
+  guidance?: string;
+  nearFullOsds?: number;
   readOnly?: boolean;
   totalGib?: number;
   usedGib?: number;
@@ -290,6 +297,9 @@ export interface StorageUnit3D {
   mountPath: string;
   archetype: 'silo_primary' | 'silo_active' | 'cold_vault';
   readOnly: boolean;
+  missionTag?: string;
+  capacityState: StorageCapacityState;
+  guidance?: string;
   position: [number, number, number];
   usedGib: number;
   totalGib: number;

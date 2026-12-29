@@ -239,6 +239,29 @@ assert.equal(clusterState.mySummary.holdCards, 1);
 const volState = dedupeVolumes(v2Fixture);
 assert.equal(volState.writableVols.length, 1);
 
+const { resolveStorageCapacityState, normalizeStorageGuidance } = await import("../web/js/compute/storage-panel.js");
+assert.equal(resolveStorageCapacityState({ poolRole: "ai_primary", usedPct: 28.0 }), "healthy");
+assert.equal(resolveStorageCapacityState({ poolRole: "bio_active", usedPct: 65.1 }), "healthy");
+assert.equal(resolveStorageCapacityState({ poolRole: "bio_active", usedPct: 78.0 }), "elevated");
+assert.equal(resolveStorageCapacityState({ poolRole: "bio_active", usedPct: 86.0 }), "high_watermark");
+assert.equal(resolveStorageCapacityState({ poolRole: "ai_primary", usedPct: 52.0, nearFullOsds: 1 }), "high_watermark");
+assert.equal(resolveStorageCapacityState({ poolRole: "bio_active", usedPct: 93.0 }), "critical");
+assert.equal(resolveStorageCapacityState({ poolRole: "cold_archive", readOnly: true, usedPct: 98.0 }), "readonly");
+assert.equal(
+  resolveStorageCapacityState({ poolRole: "bio_active", usedPct: 65.1, capacityState: "high_watermark" }),
+  "high_watermark",
+);
+const bioOkGuidance = normalizeStorageGuidance(
+  { poolRole: "bio_active", usedPct: 65.1, missionSummary: "Dedicated bioinformatics pool." },
+  "healthy",
+);
+assert.equal(bioOkGuidance, "Dedicated bioinformatics pool.");
+const bioHwGuidance = normalizeStorageGuidance(
+  { poolRole: "bio_active", usedPct: 86.0, missionSummary: "Dedicated bioinformatics pool." },
+  "high_watermark",
+);
+assert.ok(bioHwGuidance.includes("高水位限写") && !bioHwGuidance.includes("优先存放"), bioHwGuidance);
+
 const {
   buildServerCohorts,
   classifyDriveHardwareTier,

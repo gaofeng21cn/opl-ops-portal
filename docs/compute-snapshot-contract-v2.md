@@ -171,6 +171,9 @@ In v1, producers embedded localized display strings inside free-form `metrics` m
       "mount": "/mnt/pool-primary",
       "sharedKey": "shared:pool-primary",
       "poolRole": "ai_primary",
+      "missionTag": "AI & Multimodal Primary Pool",
+      "missionSummary": "Dedicated to imaging, multimodal datasets, model weights, and checkpoints. Do not spill unrelated sequencing raw data here.",
+      "capacityState": "healthy",
       "readOnly": false,
       "usedGib": 120000.0,
       "totalGib": 500000.0,
@@ -181,7 +184,7 @@ In v1, producers embedded localized display strings inside free-form `metrics` m
       "healthTag": "",
       "onlineNodes": null,
       "totalNodes": null,
-      "guidance": "Healthy capacity. Preferred target for new datasets and checkpoints."
+      "guidance": "Dedicated to imaging, multimodal datasets, model weights, and checkpoints. Do not spill unrelated sequencing raw data here."
     }
   ],
   "userResources": [

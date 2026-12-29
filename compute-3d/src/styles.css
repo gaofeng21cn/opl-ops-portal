@@ -497,6 +497,16 @@ body,
   background: rgba(245, 158, 11, 0.14);
   border: 1px solid rgba(245, 158, 11, 0.38);
 }
+.c3d-insp-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--c3d-ink-muted);
+  background: var(--c3d-inset);
+  border: 1px solid var(--c3d-border);
+}
 
 .c3d-mini-slots {
   display: grid;

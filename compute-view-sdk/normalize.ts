@@ -455,6 +455,20 @@ export function buildCanonicalComputeModel(
   const dedupedVols = dedupeStorageVolumes(rawVols);
   const writableVols = dedupedVols.filter((v) => !v.readOnly && v.poolRole !== 'cold_archive');
   let writableFreeGibSum = 0;
+  const resolveCapState = (v: RawStorageVolume, isCold: boolean, pct: number) => {
+    if (isCold) return 'readonly' as const;
+    const raw = String(v.capacityState || '').trim();
+    if (raw === 'healthy' || raw === 'elevated' || raw === 'high_watermark' || raw === 'critical' || raw === 'readonly') {
+      return raw;
+    }
+    const tagL = String(v.healthTag || '').toLowerCase();
+    if (pct >= 92) return 'critical' as const;
+    if (pct >= 85 || (Number(v.nearFullOsds) || 0) > 0 || tagL.includes('nearfull') || tagL.includes('near_full')) {
+      return 'high_watermark' as const;
+    }
+    if (pct >= 75) return 'elevated' as const;
+    return 'healthy' as const;
+  };
   const storageUnits: CanonicalStorageUnit[] = dedupedVols.slice(0, 4).map((v, idx) => {
     const tot = Number(v.totalGib) || 0;
     const used = Number(v.usedGib) || 0;
@@ -468,6 +482,9 @@ export function buildCanonicalComputeModel(
       mountPath: String(v.mount || ''),
       archetype: isCold ? 'cold_vault' : v.poolRole === 'ai_primary' ? 'silo_primary' : 'silo_active',
       readOnly: isCold,
+      missionTag: String(v.missionTag || '').trim() || undefined,
+      capacityState: resolveCapState(v, isCold, pct),
+      guidance: String(v.guidance || '').trim() || undefined,
       usedGib: used,
       totalGib: tot,
       freeGib: free,
