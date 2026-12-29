@@ -1,4 +1,4 @@
-import { formatDurationSince } from "./format.js?v=20261229v19";
+import { formatDurationSince } from "./format.js?v=20261229v20";
 
 const DEFAULT_ALERT_NAMES = {
   NodeDown: "节点离线失联",
