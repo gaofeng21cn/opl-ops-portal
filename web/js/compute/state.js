@@ -1,4 +1,4 @@
-import { el, getUserDisplayParts, parseStorageVolumeDisplay } from "../cost/format.js?v=20261229v16";
+import { el, getUserDisplayParts, parseStorageVolumeDisplay } from "../cost/format.js?v=20261229v17";
 
 export const MASKED_IP_LABEL = "已隐藏";
 export const ROOT_VOLUME_LABEL = "系统根盘";
@@ -235,6 +235,7 @@ export function analyzeCluster(snap, cfg, viewerUid = "") {
   let dispatchCardsTotal = 0;
   let dispatchCardsFree = 0;
   let dispatchCardsHold = 0;
+  let dispatchCardsReserved = 0;
   let dispatchVramUsedMib = 0;
   let dispatchVramTotalMib = 0;
   let serviceCardsTotal = 0;
@@ -345,8 +346,10 @@ export function analyzeCluster(snap, cfg, viewerUid = "") {
 
       const isFree = gState === "free";
       const isLowUtilHold = gState === "hold";
+      const isReservedAlloc = gState === "reserved";
       if (isFree) freeCards += 1;
       else if (isLowUtilHold) holdCards += 1;
+      else if (isReservedAlloc) reservedIdleCards += 1;
 
       const structuredOwners = Array.isArray(g.ownerDetails)
         ? g.ownerDetails.map((od) => {
@@ -450,6 +453,7 @@ export function analyzeCluster(snap, cfg, viewerUid = "") {
         dispatchCardsTotal += discrete.length;
         dispatchCardsFree += freeCards;
         dispatchCardsHold += holdCards;
+        dispatchCardsReserved += reservedIdleCards;
         dispatchVramUsedMib += usedVramMib;
         dispatchVramTotalMib += totalVramMib;
       }
@@ -497,7 +501,7 @@ export function analyzeCluster(snap, cfg, viewerUid = "") {
           ? `公共服务 ${serviceCards} 卡 · 预留 ${reservedIdleCards} 卡`
           : serviceCards > 0
             ? `公共服务 ${serviceCards}/${discrete.length} 卡`
-            : `预留空闲 ${discrete.length} 卡`;
+            : `服务预留 ${discrete.length} 卡`;
     } else if (discrete.length > 0 && freeCards > 0) {
       tierRank = 1;
       statusTone = "badge-ok";
@@ -582,6 +586,7 @@ export function analyzeCluster(snap, cfg, viewerUid = "") {
     dispatchCardsTotal,
     dispatchCardsFree,
     dispatchCardsHold,
+    dispatchCardsReserved,
     dispatchFreeVramGib: Math.max(0, (dispatchVramTotalMib - dispatchVramUsedMib) / 1024),
     dispatchTotalVramGib: dispatchVramTotalMib / 1024,
     vramPoolPct:

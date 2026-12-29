@@ -3419,6 +3419,112 @@ class PortalEngineTests(unittest.TestCase):
             mock_srv.shutdown()
             mock_srv.server_close()
 
+    def test_low_vram_owned_gpu_and_reserved_slot_copy(self) -> None:
+        from pathlib import Path
+        from opl_ops_portal.compute_projection import classify_gpu_slot_state, normalize_compute_snapshot_v2
+
+        # Active user PID with <15% VRAM (2062 / 24576 MiB = 8.4%) during an I/O dip (0% util, 10m avg 80%)
+        # must stay 'active', never regressing to 'free'.
+        self.assertEqual(
+            classify_gpu_slot_state(
+                node_ok=True,
+                is_inference_host=False,
+                util_pct=0.0,
+                mem_used_mib=2062.0,
+                mem_total_mib=24576.0,
+                util_10m_avg_pct=80.0,
+                has_owner=True,
+                is_drained=False,
+            ),
+            "active",
+        )
+        # Same low VRAM with 10m avg <=5% and >=2048 MiB classifies as 'hold'.
+        self.assertEqual(
+            classify_gpu_slot_state(
+                node_ok=True,
+                is_inference_host=False,
+                util_pct=0.0,
+                mem_used_mib=2062.0,
+                mem_total_mib=24576.0,
+                util_10m_avg_pct=1.0,
+                has_owner=True,
+                is_drained=False,
+            ),
+            "hold",
+        )
+        # Truly unowned card (<15% VRAM, <15% util, no owner) remains 'free'.
+        self.assertEqual(
+            classify_gpu_slot_state(
+                node_ok=True,
+                is_inference_host=False,
+                util_pct=0.0,
+                mem_used_mib=1.0,
+                mem_total_mib=24576.0,
+                util_10m_avg_pct=0.0,
+                has_owner=False,
+                is_drained=False,
+            ),
+            "free",
+        )
+
+        # Reserved Slurm slot carrying job owner attribution is aggregated into node topUsers.
+        norm = normalize_compute_snapshot_v2(
+            {
+                "schemaVersion": 2,
+                "collectedAt": "2026-12-29T00:00:00Z",
+                "collectorHost": "ctrl-01",
+                "nodes": [
+                    {
+                        "nodeId": "gpu-worker-01",
+                        "nodeMode": "interactive",
+                        "ok": True,
+                        "cpuCores": 64,
+                        "cpuUtilPct1m": 12.0,
+                        "memTotalMib": 262144.0,
+                        "memAvailMib": 196608.0,
+                        "gpus": [
+                            {
+                                "index": 0,
+                                "name": "RTX 3090",
+                                "state": "reserved",
+                                "utilPct": 0.0,
+                                "memUsedMib": 1.0,
+                                "memTotalMib": 24576.0,
+                                "ownerDetails": [
+                                    {
+                                        "userId": "alice",
+                                        "displayName": "Alice Example",
+                                        "vramMib": 1.0,
+                                        "source": "slurm",
+                                        "jobId": "9101",
+                                    }
+                                ],
+                            },
+                            {
+                                "index": 1,
+                                "name": "RTX 3090",
+                                "state": "free",
+                                "utilPct": 0.0,
+                                "memUsedMib": 1.0,
+                                "memTotalMib": 24576.0,
+                                "ownerDetails": [],
+                            },
+                        ],
+                    }
+                ],
+                "userResources": [],
+            }
+        )
+        top_users = norm["nodes"][0]["topUsers"]
+        self.assertEqual(len(top_users), 1)
+        self.assertEqual(top_users[0]["account"], "alice")
+        self.assertEqual(top_users[0]["gpuCards"], 1)
+
+        # Verify self-contradictory copy "预留空闲" is completely absent from web/ sources.
+        repo_root = Path(__file__).resolve().parent.parent
+        for web_file in (repo_root / "web").rglob("*.js"):
+            self.assertNotIn("预留空闲", web_file.read_text(encoding="utf-8"), f"Found ambiguous copy in {web_file}")
+
 
 if __name__ == "__main__":
     unittest.main()

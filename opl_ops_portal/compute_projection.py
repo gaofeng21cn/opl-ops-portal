@@ -109,7 +109,7 @@ def classify_gpu_slot_state(
         if is_drained:
             return "reserved"
         return "free"
-    is_free = (u_val < GPU_FREE_UTIL_MAX_PCT) and (vpct < GPU_FREE_VRAM_MAX_PCT)
+    is_free = (u_val < GPU_FREE_UTIL_MAX_PCT) and (vpct < GPU_FREE_VRAM_MAX_PCT) and (not has_owner)
     if is_free:
         return "free"
     eff_hold_util = float(util_10m_avg_pct) if isinstance(util_10m_avg_pct, (int, float)) else u_val
@@ -550,7 +550,7 @@ def normalize_compute_snapshot_v2(
 
         for g in n.get("gpus") or []:
             gst = str(g.get("state") or "free")
-            if gst not in ("active", "hold"):
+            if gst not in ("active", "hold", "reserved"):
                 continue
             gi = int(g.get("index", 0))
             g_util = float(g.get("utilPct") or 0.0)
