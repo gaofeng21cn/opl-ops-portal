@@ -1,12 +1,12 @@
-import { createAlertsDrawer } from "./alerts-drawer.js?v=20261229v18";
-import { renderCodeRichText } from "./format.js?v=20261229v18";
-import { createFrameRouter } from "./frame-router.js?v=20261229v18";
-import { createKpiSection } from "./kpi-cards.js?v=20261229v18";
-import { createServiceNavigation } from "./service-cards.js?v=20261229v18";
-import { onThemeChange, toggleTheme } from "./theme.js?v=20261229v18";
+import { createAlertsDrawer } from "./alerts-drawer.js?v=20261229v19";
+import { renderCodeRichText } from "./format.js?v=20261229v19";
+import { createFrameRouter } from "./frame-router.js?v=20261229v19";
+import { createKpiSection } from "./kpi-cards.js?v=20261229v19";
+import { createServiceNavigation } from "./service-cards.js?v=20261229v19";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261229v19";
 
-const INFRA_CSS_HREF = "web/styles/infra.css?v=20261229v18";
-const OBS_CSS_HREF = "web/styles/observability.css?v=20261229v18";
+const INFRA_CSS_HREF = "web/styles/infra.css?v=20261229v19";
+const OBS_CSS_HREF = "web/styles/observability.css?v=20261229v19";
 const POST_LOGIN_HASH_KEY = "opl_post_login_hash";
 
 let portalConfig = null;
@@ -121,7 +121,7 @@ async function ensureInfraView() {
   infraModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureInfraStylesheet(),
-      import("./infra-map.js?v=20261229v18"),
+      import("./infra-map.js?v=20261229v19"),
     ]);
     const view = mod.createInfraMapView();
     if (portalConfig) {
@@ -134,8 +134,14 @@ async function ensureInfraView() {
       if (cached.infraMap?.infraMap && view.needsMapLoad()) {
         view.hydrateMapData(cached.infraMap.infraMap);
       }
-      if (cached.infra || cached.alerts || cached.diskFleet || cached.opticalFleet) {
-        view.updateTelemetry(cached.infra, cached.alerts, cached.diskFleet, cached.opticalFleet);
+      if (cached.infra || cached.alerts || cached.diskFleet || cached.opticalFleet || cached.compute) {
+        view.updateTelemetry(
+          cached.infra,
+          cached.alerts,
+          cached.diskFleet,
+          cached.opticalFleet,
+          cached.compute,
+        );
       }
     }
     infraView = view;
@@ -151,7 +157,7 @@ async function ensureComputeView() {
   if (computeView) return computeView;
   if (computeModulePromise) return computeModulePromise;
   computeModulePromise = (async () => {
-    const mod = await import("./compute-status.js?v=20261229v18");
+    const mod = await import("./compute-status.js?v=20261229v19");
     const view = mod.createComputeStatusView({
       canLocateInfra: (nodeId) => canLocateInfraEntity(nodeId),
       onLocateInfra: async (nodeId) => {
@@ -238,7 +244,7 @@ async function ensureMetricsView() {
   metricsModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./metrics-dashboard.js?v=20261229v18"),
+      import("./metrics-dashboard.js?v=20261229v19"),
     ]);
     const view = mod.createMetricsDashboardView({
       onRangeChange: (viewId, nextRange) => {
@@ -274,7 +280,7 @@ async function ensureAlertsConsoleView() {
   alertsConsoleModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./alerts-console.js?v=20261229v18"),
+      import("./alerts-console.js?v=20261229v19"),
     ]);
     const view = mod.createAlertsConsoleView({
       onSilencesChanged: async () => {
@@ -302,7 +308,7 @@ async function ensurePromqlView() {
   promqlModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./promql-console.js?v=20261229v18"),
+      import("./promql-console.js?v=20261229v19"),
     ]);
     const view = mod.createPromqlConsoleView();
     const promCfg = activeViewsList.find((v) => v.kind === "promql-console") || {};
@@ -702,7 +708,10 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
         fetchInfra &&
         capabilities.opticalFleet !== false &&
         portalConfig?.providers?.opticalFleet?.enabled !== false;
-      const fetchCompute = hasComputeView && curKind === "compute-status" && !skipCompute;
+      const fetchCompute =
+        hasComputeView &&
+        (curKind === "compute-status" || curKind === "infra-map") &&
+        !skipCompute;
 
       if (fetchInfra) {
         const iv = await ensureInfraView();
@@ -734,6 +743,7 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
       const diskFleetData = diskFleetRes && diskFleetRes.ok ? diskFleetRes.data : cached.diskFleet;
       const opticalFleetData =
         opticalFleetRes && opticalFleetRes.ok ? opticalFleetRes.data : cached.opticalFleet;
+      const computeData = computeRes && computeRes.ok ? computeRes.data : cached.compute;
 
       consecutiveFailures = 0;
 
@@ -769,12 +779,13 @@ async function refreshAll({ force = false, skipCompute = false } = {}) {
         ((infraRes && infraRes.ok && !infraRes.notModified) ||
           (alertsRes && alertsRes.ok && !alertsRes.notModified) ||
           (diskFleetRes && diskFleetRes.ok && !diskFleetRes.notModified) ||
-          (opticalFleetRes && opticalFleetRes.ok && !opticalFleetRes.notModified))
+          (opticalFleetRes && opticalFleetRes.ok && !opticalFleetRes.notModified) ||
+          (computeRes && computeRes.ok && !computeRes.notModified))
       ) {
-        infraView.updateTelemetry(infraData, alertsData, diskFleetData, opticalFleetData);
+        infraView.updateTelemetry(infraData, alertsData, diskFleetData, opticalFleetData, computeData);
       }
 
-      if (computeRes && computeRes.ok && hasComputeView) {
+      if (computeRes && computeRes.ok && hasComputeView && (curKind === "compute-status" || computeView)) {
         const cv = await ensureComputeView();
         if (cv.isEnabled()) {
           if (computeRes.notModified && !force) {

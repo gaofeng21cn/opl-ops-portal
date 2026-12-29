@@ -67,28 +67,69 @@ def validate_infra_map(infra: Any) -> Dict[str, Any]:
         if list_key in out and not isinstance(out[list_key], list):
             raise ConfigValidationError(f"'infraMap.{list_key}' must be an array when provided.")
 
-    seen_racks = set()
+    seen_racks: Dict[str, int] = {}
     for rack in out.get("racks") or []:
         if not isinstance(rack, dict) or not rack.get("id"):
             raise ConfigValidationError("Each entry in 'infraMap.racks' must be an object with a non-empty 'id'.")
         rid = str(rack["id"])
         if rid in seen_racks:
             raise ConfigValidationError(f"Duplicate rack id '{rid}' in 'infraMap.racks'.")
-        seen_racks.add(rid)
         total_u = rack.get("totalU", 42)
-        if not isinstance(total_u, int) or not (1 <= total_u <= 60):
+        if not isinstance(total_u, int) or isinstance(total_u, bool) or not (1 <= total_u <= 60):
             raise ConfigValidationError(f"Rack '{rid}' totalU must be an integer between 1 and 60.")
         rack["totalU"] = total_u
+        seen_racks[rid] = total_u
+
+    rack_occupancy: Dict[Tuple[str, int, str], str] = {}
+
+    def _check_rack_u_placement(entity_id: str, item: Dict[str, Any]) -> Tuple[Optional[int], Optional[int]]:
+        if "uStart" not in item and "uEnd" not in item:
+            return None, None
+        raw_u_start = item.get("uStart")
+        raw_u_end = item.get("uEnd", raw_u_start)
+        if (
+            not isinstance(raw_u_start, int)
+            or isinstance(raw_u_start, bool)
+            or not isinstance(raw_u_end, int)
+            or isinstance(raw_u_end, bool)
+        ):
+            raise ConfigValidationError(f"Device '{entity_id}' uStart/uEnd must be integers when provided.")
+        if raw_u_start == 0 and raw_u_end == 0:
+            return 0, 0
+        if raw_u_start < 1 or raw_u_end < raw_u_start:
+            raise ConfigValidationError(
+                f"Device '{entity_id}' has invalid U range {raw_u_start}..{raw_u_end} (expected 1 <= uStart <= uEnd)."
+            )
+        rack_id = str(item.get("rackId") or "").strip()
+        if rack_id and rack_id in seen_racks:
+            max_u = seen_racks[rack_id]
+            if raw_u_end > max_u:
+                raise ConfigValidationError(
+                    f"Device '{entity_id}' U range {raw_u_start}..{raw_u_end} exceeds rack '{rack_id}' totalU ({max_u})."
+                )
+            if not item.get("provisionalU"):
+                side = str(item.get("slotSide") or "").strip().lower()
+                sides = (side,) if side in ("left", "right") else ("left", "right")
+                for u_pos in range(raw_u_start, raw_u_end + 1):
+                    for s_key in sides:
+                        occ_key = (rack_id, u_pos, s_key)
+                        prev = rack_occupancy.get(occ_key)
+                        if prev and prev != entity_id:
+                            raise ConfigValidationError(
+                                f"Rack '{rack_id}' U{u_pos} ({s_key}) collision between '{prev}' and '{entity_id}'."
+                            )
+                        rack_occupancy[occ_key] = entity_id
+        return raw_u_start, raw_u_end
 
     seen_entities = set()
     for sw in out.get("switches") or []:
-        if not isinstance(sw, dict) or not isinstance(sw.get("id"), str) or not sw.get("id"):
-            if not isinstance(sw, dict) or not sw.get("id"):
-                raise ConfigValidationError("Each entry in 'infraMap.switches' must be an object with a non-empty 'id'.")
+        if not isinstance(sw, dict) or not sw.get("id"):
+            raise ConfigValidationError("Each entry in 'infraMap.switches' must be an object with a non-empty 'id'.")
         sid = str(sw["id"])
         if sid in seen_entities:
             raise ConfigValidationError(f"Duplicate switch/device id '{sid}' in 'infraMap'.")
         seen_entities.add(sid)
+        _check_rack_u_placement(sid, sw)
 
     for node in out.get("nodes") or []:
         if not isinstance(node, dict) or not node.get("id"):
@@ -97,6 +138,61 @@ def validate_infra_map(infra: Any) -> Dict[str, Any]:
         if nid in seen_entities:
             raise ConfigValidationError(f"Duplicate node/device id '{nid}' in 'infraMap'.")
         seen_entities.add(nid)
+        n_u_start, n_u_end = _check_rack_u_placement(nid, node)
+
+        if "enclosures" in node and node["enclosures"] is not None:
+            encs = node["enclosures"]
+            if not isinstance(encs, list):
+                raise ConfigValidationError(f"Node '{nid}' enclosures must be an array when provided.")
+            enc_occupied_u: Dict[int, str] = {}
+            for idx, enc in enumerate(encs):
+                if not isinstance(enc, dict) or not str(enc.get("id") or "").strip():
+                    raise ConfigValidationError(
+                        f"Node '{nid}' enclosures[{idx}] must be an object with a non-empty 'id'."
+                    )
+                eid = str(enc["id"]).strip()
+                if eid in seen_entities:
+                    raise ConfigValidationError(f"Duplicate enclosure/device id '{eid}' on node '{nid}'.")
+                seen_entities.add(eid)
+                eu_start = enc.get("uStart")
+                eu_end = enc.get("uEnd", eu_start)
+                if (
+                    not isinstance(eu_start, int)
+                    or isinstance(eu_start, bool)
+                    or not isinstance(eu_end, int)
+                    or isinstance(eu_end, bool)
+                    or eu_start < 1
+                    or eu_end < eu_start
+                ):
+                    raise ConfigValidationError(
+                        f"Enclosure '{eid}' on node '{nid}' requires valid integers 1 <= uStart <= uEnd."
+                    )
+                if n_u_start and n_u_end and (eu_start < n_u_start or eu_end > n_u_end):
+                    raise ConfigValidationError(
+                        f"Enclosure '{eid}' U range {eu_start}..{eu_end} falls outside parent node '{nid}' ({n_u_start}..{n_u_end})."
+                    )
+                for u_pos in range(eu_start, eu_end + 1):
+                    prev_enc = enc_occupied_u.get(u_pos)
+                    if prev_enc:
+                        raise ConfigValidationError(
+                            f"Node '{nid}' sub-enclosure U{u_pos} overlap between '{prev_enc}' and '{eid}'."
+                        )
+                    enc_occupied_u[u_pos] = eid
+                enc["id"] = eid
+                enc["uStart"] = eu_start
+                enc["uEnd"] = eu_end
+                if "gpuRange" in enc and enc["gpuRange"] is not None:
+                    gr = enc["gpuRange"]
+                    if (
+                        not isinstance(gr, list)
+                        or len(gr) != 2
+                        or not all(isinstance(v, int) and not isinstance(v, bool) for v in gr)
+                        or gr[0] < 0
+                        or gr[1] < gr[0]
+                    ):
+                        raise ConfigValidationError(
+                            f"Enclosure '{eid}' gpuRange must be [startIdx, endIdx] with 0 <= startIdx <= endIdx."
+                        )
 
     telem = out.setdefault("telemetry", {})
     if not isinstance(telem, dict):

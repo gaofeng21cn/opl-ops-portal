@@ -3526,5 +3526,179 @@ class PortalEngineTests(unittest.TestCase):
             self.assertNotIn("预留空闲", web_file.read_text(encoding="utf-8"), f"Found ambiguous copy in {web_file}")
 
 
+    def test_dcim_v2_enclosures_u_collision_and_power_thermal_telemetry(self) -> None:
+        # 1. Valid 14U 3-enclosure node + left/right half-width blades coexisting in the same U range
+        valid_cfg = validate_portal_config(
+            {
+                "infraMap": {
+                    "racks": [{"id": "R-01", "name": "R-01", "totalU": 42}],
+                    "nodes": [
+                        {
+                            "id": "blade-l",
+                            "rackId": "R-01",
+                            "uStart": 2,
+                            "uEnd": 3,
+                            "slotSide": "left",
+                        },
+                        {
+                            "id": "blade-r",
+                            "rackId": "R-01",
+                            "uStart": 2,
+                            "uEnd": 3,
+                            "slotSide": "right",
+                        },
+                        {
+                            "id": "accel-14u",
+                            "rackId": "R-01",
+                            "uStart": 17,
+                            "uEnd": 30,
+                            "enclosures": [
+                                {
+                                    "id": "accel-14u-head",
+                                    "role": "head",
+                                    "uStart": 29,
+                                    "uEnd": 30,
+                                    "oobIp": "198.51.100.31",
+                                },
+                                {
+                                    "id": "accel-14u-exp1",
+                                    "role": "expansion",
+                                    "uStart": 23,
+                                    "uEnd": 28,
+                                    "oobIp": "198.51.100.32",
+                                    "gpuRange": [0, 7],
+                                },
+                                {
+                                    "id": "accel-14u-exp2",
+                                    "role": "expansion",
+                                    "uStart": 17,
+                                    "uEnd": 22,
+                                    "oobIp": "198.51.100.33",
+                                    "gpuRange": [8, 15],
+                                },
+                            ],
+                        },
+                    ],
+                },
+                "views": [{"id": "overview", "navLabel": "Overview"}],
+            }
+        )
+        self.assertEqual(len(valid_cfg["infraMap"]["nodes"][2]["enclosures"]), 3)
+
+        # 2. Reject U collision between two non-provisional full-width nodes in the same rack
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config(
+                {
+                    "infraMap": {
+                        "racks": [{"id": "R-01", "totalU": 42}],
+                        "nodes": [
+                            {"id": "n1", "rackId": "R-01", "uStart": 5, "uEnd": 8},
+                            {"id": "n2", "rackId": "R-01", "uStart": 8, "uEnd": 11},
+                        ],
+                    }
+                }
+            )
+
+        # 3. Reject sub-enclosure outside parent node U range or overlapping another sub-enclosure
+        with self.assertRaises(ConfigValidationError):
+            validate_portal_config(
+                {
+                    "infraMap": {
+                        "racks": [{"id": "R-01", "totalU": 42}],
+                        "nodes": [
+                            {
+                                "id": "n-comp",
+                                "rackId": "R-01",
+                                "uStart": 17,
+                                "uEnd": 30,
+                                "enclosures": [
+                                    {"id": "e1", "uStart": 17, "uEnd": 24},
+                                    {"id": "e2", "uStart": 24, "uEnd": 30},
+                                ],
+                            }
+                        ],
+                    }
+                }
+            )
+
+        # 4. Verify live power, inlet/exhaust thermal, PSU redundancy, and per-enclosure telemetry aggregation
+        mock_state = _MockMonitoringState()
+        mock_state.vectors = {
+            "up_q": [
+                {"metric": {"node": "accel-14u"}, "value": [1700000000, "1"]},
+                {"metric": {"node": "gpu-4u"}, "value": [1700000000, "1"]},
+            ],
+            "pwr_q": [
+                {"metric": {"node": "accel-14u"}, "value": [1700000000, "4850"]},
+                {"metric": {"node": "gpu-4u"}, "value": [1700000000, "3577"]},
+            ],
+            "in_q": [
+                {"metric": {"node": "accel-14u"}, "value": [1700000000, "26.0"]},
+                {"metric": {"node": "gpu-4u"}, "value": [1700000000, "23.0"]},
+            ],
+            "ex_q": [
+                {"metric": {"node": "accel-14u"}, "value": [1700000000, "41.0"]},
+            ],
+            "psu_pres_q": [
+                {"metric": {"node": "gpu-4u"}, "value": [1700000000, "4"]},
+            ],
+            "psu_ok_q": [
+                {"metric": {"node": "gpu-4u"}, "value": [1700000000, "3"]},
+            ],
+            "enc_up_q": [
+                {"metric": {"node": "accel-14u", "oob_ip": "198.51.100.32", "oob_role": "expansion"}, "value": [1700000000, "1"]},
+                {"metric": {"node": "accel-14u", "oob_ip": "198.51.100.33", "oob_role": "expansion"}, "value": [1700000000, "1"]},
+            ],
+            "enc_in_q": [
+                {"metric": {"node": "accel-14u", "oob_ip": "198.51.100.32"}, "value": [1700000000, "30.0"]},
+                {"metric": {"node": "accel-14u", "oob_ip": "198.51.100.33"}, "value": [1700000000, "24.0"]},
+            ],
+        }
+        mock_srv, mock_port = _start_mock_monitoring(mock_state)
+        try:
+            telem_portal_cfg = validate_portal_config(
+                {
+                    "providers": {"prometheus": {"enabled": True, "baseUrl": f"http://127.0.0.1:{mock_port}"}},
+                    "upstreams": {"prometheus": {"label": "Prometheus", "port": mock_port, "required": True}},
+                    "infraMap": {
+                        "racks": [{"id": "R-01", "totalU": 42}],
+                        "nodes": [
+                            {"id": "accel-14u", "rackId": "R-01", "uStart": 17, "uEnd": 30},
+                            {"id": "gpu-4u", "rackId": "R-01", "uStart": 2, "uEnd": 5},
+                        ],
+                        "telemetry": {
+                            "nodeUpQuery": "up_q",
+                            "nodePowerWattsQuery": "pwr_q",
+                            "nodeInletTempQuery": "in_q",
+                            "nodeExhaustTempQuery": "ex_q",
+                            "bmcPsuPresentQuery": "psu_pres_q",
+                            "bmcPsuHealthyQuery": "psu_ok_q",
+                            "bmcEnclosureReachableQuery": "enc_up_q",
+                            "bmcEnclosureInletTempQuery": "enc_in_q",
+                        },
+                    },
+                    "views": [{"id": "infra", "navLabel": "Infra", "kind": "infra-map"}],
+                }
+            )
+            col = PortalCollector(telem_portal_cfg, validate_capabilities({"snapshotCacheTtlSec": 0}))
+            try:
+                res = col.get_infra_telemetry()
+                self.assertEqual(res["totals"]["power_watts"], 8427.0)
+                self.assertEqual(res["totals"]["avg_inlet_temp_c"], 24.5)
+                self.assertEqual(res["totals"]["max_inlet_temp_c"], 26.0)
+                self.assertEqual(res["totals"]["psu_fault_nodes"], 1)
+                acc = res["nodes"]["accel-14u"]
+                self.assertEqual(acc["power_watts"], 4850.0)
+                self.assertEqual(acc["inlet_temp_c"], 26.0)
+                self.assertEqual(acc["exhaust_temp_c"], 41.0)
+                self.assertTrue(acc["enclosures"]["198.51.100.32"]["reachable"])
+                self.assertEqual(acc["enclosures"]["198.51.100.32"]["inlet_temp_c"], 30.0)
+                self.assertEqual(acc["enclosures"]["198.51.100.33"]["inlet_temp_c"], 24.0)
+            finally:
+                col.close()
+        finally:
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
 if __name__ == "__main__":
     unittest.main()

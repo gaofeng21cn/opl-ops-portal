@@ -1,5 +1,5 @@
-import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261229v18";
-import { formatMetric } from "./format.js?v=20261229v18";
+import { resolveAlertDisplayName } from "./alerts-drawer.js?v=20261229v19";
+import { formatMetric } from "./format.js?v=20261229v19";
 import {
   classifyNodeDomain,
   computeDiskFleetSig,
@@ -9,7 +9,14 @@ import {
   renderDiskFleetStage,
   renderDriveInspector,
   renderNodeDiskSummarySection,
-} from "./infra/disk-fleet-panel.js?v=20261229v18";
+} from "./infra/disk-fleet-panel.js?v=20261229v19";
+import {
+  computeCabinetTelemetry,
+  formatWattsShort,
+  populateProportionalRackUnit,
+  renderCrossRackPatchOverlay,
+  resolveThermalVisual,
+} from "./infra/rack-faceplates.js?v=20261229v19";
 import {
   classifySwitchChassisRole,
   computeOpticalFleetSig,
@@ -18,7 +25,7 @@ import {
   renderSwitchOpticalInspectorSection,
   renderWiringStage,
   SWITCH_ROLE_META,
-} from "./infra/wiring-panel.js?v=20261229v18";
+} from "./infra/wiring-panel.js?v=20261229v19";
 
 const RACK_ROLE_TAG = {
   switch: "SW",
@@ -113,6 +120,9 @@ export function createInfraMapView() {
   let mapLoaded = false;
   let mode = "racks"; // "racks" | "wiring" | "disks"
   let rackScale = "proportional"; // "proportional" | "compact"
+  let rackPerspective = "front"; // "front" | "rear"
+  let rackOverlay = "hardware"; // "hardware" | "thermal" | "cables"
+  let hoveredEntityId = "";
   let activePlane = "all";
   let activeGroupFilter = "";
   let wiringLinkFilter = "all";
@@ -130,6 +140,8 @@ export function createInfraMapView() {
   let diskFleetIdx = indexDiskFleet(null);
   let opticalFleetPayload = null;
   let opticalFleetIdx = indexOpticalFleet(null);
+  let computePayload = null;
+  const computeNodesMap = new Map();
   let alertNames = {};
   let pendingFocus = null;
   let dirtyWhileHidden = false;
@@ -152,7 +164,32 @@ export function createInfraMapView() {
     return hasFullMapData(infraCfg) || Boolean(infraMeta && infraMeta.enabled);
   }
 
-  function computeTelemetrySig(t, a, df, of) {
+  function rebuildComputeIndex(cp) {
+    computeNodesMap.clear();
+    const nodes = cp?.snapshot?.nodes || cp?.snapshot?.pveHosts || [];
+    if (!Array.isArray(nodes)) return;
+    for (const n of nodes) {
+      const nid = String(n?.nodeId || n?.id || n?.hostName || "").trim();
+      if (nid) computeNodesMap.set(nid, n);
+    }
+  }
+
+  function computeGpuSig(cp) {
+    const nodes = cp?.snapshot?.nodes || [];
+    if (!Array.isArray(nodes) || nodes.length === 0) return "";
+    return nodes
+      .filter((n) => Array.isArray(n?.gpus) && n.gpus.length > 0)
+      .map((n) => {
+        const nid = n.nodeId || n.id || "";
+        const gStates = n.gpus
+          .map((g) => `${g.index ?? ""}:${g.state || ""}:${Math.round((Number(g.utilPct) || 0) / 10)}`)
+          .join(",");
+        return `${nid}:${n.nodeMode || ""}[${gStates}]`;
+      })
+      .join(";");
+  }
+
+  function computeTelemetrySig(t, a, df, of, cp) {
     const tNodes = t?.nodes ? Object.entries(t.nodes) : [];
     const nSig = tNodes
       .map(([nid, rec]) => {
@@ -161,14 +198,19 @@ export function createInfraMapView() {
               .map(([ifn, ir]) => `${ifn}:${ir.rx_bps ?? ""}:${ir.tx_bps ?? ""}:${ir.degraded ? 1 : 0}`)
               .join(",")
           : "";
-        return `${nid}:${rec?.up ?? ""}:${rec?.bmc_reachable ?? ""}:${rec?.bmc_health ?? ""}:${ifSig}`;
+        const encSig = rec?.enclosures
+          ? Object.entries(rec.enclosures)
+              .map(([ip, er]) => `${ip}:${er.reachable ?? ""}:${er.health ?? ""}:${er.inlet_temp_c ?? ""}`)
+              .join(",")
+          : "";
+        return `${nid}:${rec?.up ?? ""}:${rec?.bmc_reachable ?? ""}:${rec?.bmc_health ?? ""}:${rec?.power_watts ?? ""}:${rec?.inlet_temp_c ?? ""}:${rec?.exhaust_temp_c ?? ""}:${rec?.psu_healthy ?? ""}/${rec?.psu_present ?? ""}:[${encSig}]:${ifSig}`;
       })
       .join(";");
     const aList = Array.isArray(a?.alerts) ? a.alerts : [];
     const aSig = aList
       .map((it) => `${it.alertname || ""}:${it.node || ""}:${it.acknowledged ? 1 : 0}:${it.silenced ? 1 : 0}`)
       .join(",");
-    return `${t?.telemetry_ok ? 1 : 0}|${nSig}||${aSig}||${computeDiskFleetSig(df)}||${computeOpticalFleetSig(of)}`;
+    return `${t?.telemetry_ok ? 1 : 0}|${nSig}||${aSig}||${computeDiskFleetSig(df)}||${computeOpticalFleetSig(of)}||${computeGpuSig(cp)}`;
   }
 
   function indexEntities() {
@@ -345,12 +387,17 @@ export function createInfraMapView() {
       item.spec,
       item.ip,
       item.oobIp,
+      item.oobExtra,
+      item.psuSpec,
       item.rackId,
       item.uLabel,
       item.staticBadge,
       item.badge,
       ...(item.vips || []),
     ];
+    for (const enc of item.enclosures || []) {
+      hay.push(enc.id, enc.label, enc.shortLabel, enc.model, enc.serial, enc.oobIp, enc.psuSpec);
+    }
     for (const lk of item.links || []) {
       hay.push(lk.ifName, lk.ip, lk.mode, lk.agg, lk.switchPortsSummary, lk.switchId);
       for (const cb of lk.cables || []) {
@@ -445,13 +492,18 @@ export function createInfraMapView() {
     const fiberCount = countVerifiedFibers();
     const labels = cfg.labels || {};
 
-    const addPill = (label, value, dotTone = "", targetMode = "") => {
-      const pill = el(targetMode ? "button" : "span", `infra-stat-pill ${targetMode ? "is-clickable" : ""}`.trim());
-      if (targetMode) {
+    const addPill = (label, value, dotTone = "", targetMode = "", onClickCustom = null) => {
+      const clickable = Boolean(targetMode || onClickCustom);
+      const pill = el(clickable ? "button" : "span", `infra-stat-pill ${clickable ? "is-clickable" : ""}`.trim());
+      if (clickable) {
         pill.type = "button";
         pill.addEventListener("click", () => {
-          mode = targetMode;
-          render();
+          if (onClickCustom) {
+            onClickCustom();
+          } else {
+            mode = targetMode;
+            render();
+          }
         });
       }
       if (dotTone) {
@@ -474,6 +526,35 @@ export function createInfraMapView() {
         `${totals.nodes_online} / ${totals.nodes_monitored}`,
         allUp ? "up" : "warn",
       );
+      if (typeof totals.power_watts === "number" && totals.power_watts > 0) {
+        const psuOk = !(totals.psu_fault_nodes > 0);
+        addPill(
+          labels.statPower || "实时总功耗",
+          formatWattsShort(totals.power_watts),
+          psuOk ? "up" : "warn",
+          "",
+          () => {
+            mode = "racks";
+            rackScale = "proportional";
+            rackPerspective = "rear";
+            render();
+          },
+        );
+      }
+      if (typeof totals.avg_inlet_temp_c === "number") {
+        const maxT = totals.max_inlet_temp_c;
+        const tTone = maxT >= 32 ? "down" : maxT >= 28 ? "warn" : "up";
+        const tStr =
+          typeof maxT === "number"
+            ? `${totals.avg_inlet_temp_c.toFixed(1)}°C (峰值 ${Math.round(maxT)}°C)`
+            : `${totals.avg_inlet_temp_c.toFixed(1)}°C`;
+        addPill(labels.statThermal || "进风温场", tStr, tTone, "", () => {
+          mode = "racks";
+          rackScale = "proportional";
+          rackOverlay = rackOverlay === "thermal" ? "hardware" : "thermal";
+          render();
+        });
+      }
       addPill(
         labels.statBonds || "聚合链路",
         totals.bonds_degraded > 0 ? `${totals.bonds_degraded} 条降级` : "全部满速",
@@ -593,6 +674,43 @@ export function createInfraMapView() {
       });
       scaleGroup.append(btnProp, btnComp);
       left.appendChild(scaleGroup);
+
+      if (rackScale === "proportional") {
+        const faceGroup = el("div", "infra-sub-seg");
+        for (const [pId, pLbl] of [
+          ["front", labels.faceFront || "正面立面"],
+          ["rear", labels.faceRear || "背面尾线"],
+        ]) {
+          const b = el("button", `infra-sub-seg__btn ${rackPerspective === pId ? "is-active" : ""}`, pLbl);
+          b.type = "button";
+          b.addEventListener("click", () => {
+            if (rackPerspective !== pId) {
+              rackPerspective = pId;
+              render();
+            }
+          });
+          faceGroup.appendChild(b);
+        }
+        left.appendChild(faceGroup);
+
+        const lensGroup = el("div", "infra-sub-seg");
+        for (const [oId, oLbl] of [
+          ["hardware", labels.lensHardware || "硬件拟真"],
+          ["thermal", labels.lensThermal || "热力温场"],
+          ["cables", labels.lensCables || "跨柜飞线"],
+        ]) {
+          const b = el("button", `infra-sub-seg__btn ${rackOverlay === oId ? "is-active" : ""}`, oLbl);
+          b.type = "button";
+          b.addEventListener("click", () => {
+            if (rackOverlay !== oId) {
+              rackOverlay = oId;
+              render();
+            }
+          });
+          lensGroup.appendChild(b);
+        }
+        left.appendChild(lensGroup);
+      }
     } else if (mode === "wiring") {
       const planes =
         Array.isArray(cfg.planes) && cfg.planes.length > 0
@@ -629,7 +747,7 @@ export function createInfraMapView() {
     input.placeholder =
       mode === "disks"
         ? labels.diskSearchPlaceholder || "搜索主机 / 槽位 / 型号 / 序列号 SN / 备件号..."
-        : labels.searchPlaceholder || "搜索节点 / IP / 端口 (eth-0-35, 1/0/18) / 光模块 SN...";
+        : labels.searchPlaceholder || "搜索节点 / IP / 端口 / 扩展柜型号 / 光模块 SN...";
     input.value = searchQuery;
     input.addEventListener("input", (e) => {
       const caret = e.target.selectionStart;
@@ -676,25 +794,42 @@ export function createInfraMapView() {
     return units;
   }
 
+  function refreshPatchArcs() {
+    if (mode !== "racks" || rackScale !== "proportional" || rackOverlay !== "cables") return;
+    const grid = rootEl?.querySelector(".infra-racks-grid");
+    if (!grid) return;
+    renderCrossRackPatchOverlay({
+      gridEl: grid,
+      cfg,
+      focusId: hoveredEntityId || selectedId,
+      entityMap,
+    });
+  }
+
   function renderRacksStage() {
     const wrap = el("div", "infra-racks-wrap");
     const scrollWrap = el("div", "infra-racks-scroll");
-    const grid = el("div", `infra-racks-grid is-${rackScale}`);
+    const grid = el(
+      "div",
+      [
+        "infra-racks-grid",
+        `is-${rackScale}`,
+        `is-face-${rackPerspective}`,
+        `is-lens-${rackOverlay}`,
+      ].join(" "),
+    );
     grid.style.setProperty("--rack-cols", String(Math.max(1, (cfg.racks || []).length)));
 
     for (const rack of cfg.racks || []) {
       const totalU = rack.totalU || 42;
       const units = collectRackUnits(rack.id);
       const zones = rack.zones || [];
+      const cab = computeCabinetTelemetry(rack, units, zones, telemetry);
 
-      const occupiedSet = new Set();
       let rackGbps = 0;
       const roleCounts = { switch: 0, storage: 0, gpu: 0, cpu: 0, control: 0 };
 
       for (const u of units) {
-        for (let i = u.uStart; i <= u.uEnd; i += 1) {
-          if (!u.item.provisionalU) occupiedSet.add(i);
-        }
         const rRole = resolveRackUnitClassRole(u.item, u.kind);
         roleCounts[rRole] = (roleCounts[rRole] || 0) + 1;
         if (u.kind === "node") {
@@ -703,8 +838,6 @@ export function createInfraMapView() {
           }
         }
       }
-      const usedU = occupiedSet.size;
-      const usedPct = Math.min(100, Math.round((usedU / totalU) * 100));
 
       const col = el("article", "rack-card");
       const head = el("header", "rack-card__head");
@@ -714,7 +847,9 @@ export function createInfraMapView() {
       if (rackGbps > 0) {
         metaBadges.appendChild(el("span", "badge badge-accent", `${rackGbps}G`));
       }
-      metaBadges.appendChild(el("span", "badge badge-neutral", `${usedU}/${totalU}U`));
+      metaBadges.appendChild(
+        el("span", "badge badge-neutral", `${cab.occupiedPhysicalU}/${totalU}U`),
+      );
       titleRow.appendChild(metaBadges);
       head.appendChild(titleRow);
 
@@ -722,11 +857,47 @@ export function createInfraMapView() {
         head.appendChild(el("div", "rack-card__role", rack.role));
       }
 
+      // Cabinet Telemetry Crown (Power kW · Inlet/ΔT °C · Max Contiguous Free U)
+      const crown = el("div", "rack-crown-strip");
+      const pwrCell = el("span", "rack-crown-cell");
+      const pwrDot = cab.powerWatts ? (cab.pduDegraded ? "warn" : "up") : "";
+      if (pwrDot) pwrCell.appendChild(el("span", `dot ${pwrDot}`));
+      pwrCell.appendChild(
+        el("span", "rack-crown-val", cab.powerWatts ? formatWattsShort(cab.powerWatts) : "— W"),
+      );
+      pwrCell.title = cab.powerWatts
+        ? `机柜实时总功耗 ${formatWattsShort(cab.powerWatts)} (A/B 双路 PDU 负载 ${cab.pduLoadPct}%)`
+        : "机柜暂无纳管节点上报功率";
+      crown.appendChild(pwrCell);
+
+      const thermVis = resolveThermalVisual(cab.avgInletC);
+      const tempCell = el("span", `rack-crown-cell ${thermVis.cssClass}`);
+      tempCell.appendChild(
+        el(
+          "span",
+          "rack-crown-val",
+          cab.avgInletC !== null
+            ? `${Math.round(cab.avgInletC)}°C${cab.avgDeltaC !== null ? `·Δ${Math.round(cab.avgDeltaC)}°` : ""}`
+            : "—°C",
+        ),
+      );
+      tempCell.title =
+        cab.avgInletC !== null
+          ? `机柜平均进风 ${cab.avgInletC}°C · 最高进风 ${cab.maxInletC}°C${cab.avgDeltaC !== null ? ` · 平均温升 Δ${cab.avgDeltaC}°C` : ""}`
+          : "机柜暂无进风温度传感器数据";
+      crown.appendChild(tempCell);
+
+      const freeCell = el("span", "rack-crown-cell is-free-u");
+      freeCell.appendChild(el("span", "rack-crown-val", `连空 ${cab.maxFreeSpan}U`));
+      freeCell.title = `最大连续可用空位：${cab.maxFreeRangeLabel}（全柜共余 ${cab.totalFreeU}U）`;
+      crown.appendChild(freeCell);
+      head.appendChild(crown);
+
       // Precision U-Space Utilization Rail + Hardware Mix Summary
       const meterWrap = el("div", "rack-card__meter-row");
       const uBar = el("div", "cap-bar rack-u-bar");
-      const uFill = el("div", `cap-fill ${usedPct >= 85 ? "is-warn" : ""}`.trim());
-      uFill.style.width = `${usedPct}%`;
+      const uFill = el("div", `cap-fill ${cab.usedPct >= 85 ? "is-warn" : ""}`.trim());
+      uFill.style.width = `${cab.usedPct}%`;
       uBar.appendChild(uFill);
       meterWrap.appendChild(uBar);
 
@@ -755,6 +926,22 @@ export function createInfraMapView() {
           frame.appendChild(tick);
         }
 
+        // Right-edge Zero-U Dual-Feed A/B PDU Load Rail
+        const pduRail = el("div", `rack-pdu-rail ${cab.pduDegraded ? "is-degraded" : ""}`.trim());
+        pduRail.style.gridRow = `1 / span ${totalU}`;
+        pduRail.style.gridColumn = "4 / 5";
+        pduRail.title = cab.powerWatts
+          ? `Zero-U 双路 A/B PDU 供电轨 · 当前负载 ${formatWattsShort(cab.powerWatts)} (${cab.pduLoadPct}%)`
+          : "Zero-U 双路 A/B PDU 供电轨";
+        for (const feedName of ["A", "B"]) {
+          const feedTrack = el("span", `pdu-feed-track is-feed-${feedName.toLowerCase()}`);
+          const feedFill = el("span", "pdu-feed-fill");
+          feedFill.style.height = `${Math.max(cab.powerWatts ? 10 : 0, cab.pduLoadPct)}%`;
+          feedTrack.appendChild(feedFill);
+          pduRail.appendChild(feedTrack);
+        }
+        frame.appendChild(pduRail);
+
         for (const z of zones) {
           const zStartRow = totalU - z.uEnd + 1;
           const zSpan = z.uEnd - z.uStart + 1;
@@ -776,14 +963,18 @@ export function createInfraMapView() {
           const health = getEntityHealth(item.id);
           const isSelected = selectedId === item.id;
           const uRole = resolveRackUnitClassRole(item, kind);
+          const nodeTelem = telemetry?.nodes?.[item.id] || null;
+          const diskNode = diskFleetIdx.nodeMap.get(item.id) || null;
+          const computeNode = computeNodesMap.get(item.id) || null;
 
           const slot = el(
             "button",
             [
               "rack-unit",
+              "is-dcim-bezel",
               `is-${kind}`,
               `role-${uRole}`,
-              `is-span-${Math.min(span, 4)}`,
+              `is-span-${Math.min(span, 14)}`,
               isHalf ? "is-half" : "",
               item.provisionalU ? "is-provisional" : "",
               `state-${health.state}`,
@@ -805,70 +996,58 @@ export function createInfraMapView() {
             slot.style.gridColumn = "2 / 4";
           }
 
-          const topLine = el("div", "rack-unit__line");
-          const leftPart = el("span", "rack-unit__id");
-          const dotCls =
-            health.state === "critical"
-              ? "down"
-              : health.state === "warn" || health.state === "acked"
-                ? "warn"
-                : health.state === "ok"
-                  ? "up"
-                  : "";
-          leftPart.appendChild(el("span", `dot ${dotCls}`.trim()));
-          leftPart.appendChild(el("span", "rack-unit__name", item.shortName || item.name || item.id));
-          topLine.appendChild(leftPart);
-
-          const rightPart = el("span", "rack-unit__tags");
-          const bw = kind === "node" ? formatTotalBandwidth(item.links) : compactSwitchTag(item);
           const roleChipTxt = RACK_ROLE_TAG[uRole] || "HOST";
+          populateProportionalRackUnit({
+            slot,
+            item,
+            kind,
+            uStart,
+            uEnd,
+            uRole,
+            roleChipTxt,
+            health,
+            nodeTelem,
+            diskNode,
+            opticalFleetIdx,
+            computeNode,
+            perspective: rackPerspective,
+            overlayMode: rackOverlay,
+            formatBandwidth: formatTotalBandwidth,
+            formatRate: (bps) => formatMetric(bps, "bps"),
+            shortIp,
+            compactPortHint: compactRackPortHint,
+            compactSwitchTag,
+          });
 
-          if (span === 1) {
-            if (!isHalf) {
-              rightPart.appendChild(el("span", `rack-role-tag is-${uRole}`, roleChipTxt));
-              if (bw) rightPart.appendChild(el("span", "rack-tag-bw", bw));
-            }
-            topLine.appendChild(rightPart);
-            slot.appendChild(topLine);
-          } else if (isHalf) {
-            rightPart.appendChild(el("span", `rack-role-tag is-${uRole}`, "BLD"));
-            topLine.appendChild(rightPart);
-            slot.appendChild(topLine);
-
-            const subLine = el("div", "rack-unit__sub");
-            if (item.ip) {
-              subLine.appendChild(el("span", "rack-tag-mono", shortIp(item.ip)));
-            }
-            if (health.state === "critical" && health.shortBadge) {
-              subLine.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.shortBadge));
-            } else if (bw) {
-              subLine.appendChild(el("span", "rack-tag-bw", bw));
-            }
-            slot.appendChild(subLine);
-          } else {
-            rightPart.appendChild(el("span", `rack-role-tag is-${uRole}`, roleChipTxt));
-            if (bw) {
-              rightPart.appendChild(el("span", "rack-tag-bw", bw));
-            }
-            topLine.appendChild(rightPart);
-            slot.appendChild(topLine);
-
-            const subLine = el("div", "rack-unit__sub");
-            subLine.appendChild(el("span", "rack-unit__hint", compactRackPortHint(item, kind)));
-            if (health.shortBadge) {
-              subLine.appendChild(el("span", `rack-mini-badge tone-${health.badgeTone}`, health.shortBadge));
-            } else if (health.hasRate && health.rxBps + health.txBps >= 1048576) {
-              subLine.appendChild(
-                el("span", "rack-mini-badge tone-accent", formatMetric(health.rxBps + health.txBps, "bps")),
-              );
-            }
-            slot.appendChild(subLine);
-          }
-
+          const pwrInfo = formatWattsShort(nodeTelem?.power_watts);
+          const tempInfo =
+            typeof nodeTelem?.inlet_temp_c === "number"
+              ? `进风 ${nodeTelem.inlet_temp_c}°C${typeof nodeTelem.exhaust_temp_c === "number" ? ` → 出风 ${nodeTelem.exhaust_temp_c}°C` : ""}`
+              : "";
           const alertSuffix = health.badge ? ` · ${health.badge}` : "";
-          slot.title = `[${roleChipTxt}] ${item.name || item.id} (${item.uLabel || `${uStart}–${uEnd}U`}) · ${
-            item.ip || ""
-          }${alertSuffix}`;
+          slot.title = [
+            `[${roleChipTxt}] ${item.name || item.id}`,
+            item.uLabel || `${uStart}–${uEnd}U (${span}U)`,
+            item.model || "",
+            item.ip || "",
+            pwrInfo,
+            tempInfo,
+          ]
+            .filter(Boolean)
+            .join(" · ") + alertSuffix;
+
+          slot.addEventListener("mouseenter", () => {
+            if (rackOverlay === "cables" && hoveredEntityId !== item.id) {
+              hoveredEntityId = item.id;
+              refreshPatchArcs();
+            }
+          });
+          slot.addEventListener("mouseleave", () => {
+            if (rackOverlay === "cables" && hoveredEntityId) {
+              hoveredEntityId = "";
+              refreshPatchArcs();
+            }
+          });
           slot.addEventListener("click", () => selectEntity(item.id));
           frame.appendChild(slot);
         }
@@ -882,6 +1061,7 @@ export function createInfraMapView() {
           if (searchQuery.trim() && !isMatch) continue;
           const health = getEntityHealth(item.id);
           const uRole = resolveRackUnitClassRole(item, kind);
+          const nodeTelem = telemetry?.nodes?.[item.id] || null;
           const card = el(
             "button",
             [
@@ -904,6 +1084,8 @@ export function createInfraMapView() {
           const uText = `${baseU}${item.provisionalU ? "*" : ""}${sideSuffix}`;
           r1.appendChild(el("span", "rack-compact-u", uText));
           r1.appendChild(el("strong", "rack-compact-name", item.name || item.id));
+          const pwrTxt = formatWattsShort(nodeTelem?.power_watts);
+          if (pwrTxt) r1.appendChild(el("span", "dcim-telem-chip is-power", pwrTxt));
           r1.appendChild(el("span", `rack-role-tag is-${uRole}`, RACK_ROLE_TAG[uRole] || "HOST"));
           const bw = kind === "node" ? formatTotalBandwidth(item.links) : compactSwitchTag(item) || "交换机";
           if (bw) r1.appendChild(el("span", "rack-tag-bw", bw));
@@ -942,13 +1124,14 @@ export function createInfraMapView() {
     // Dual-Axis Swiss Hardware Rack Legend Strip
     const legendBar = el("div", "disk-visual-legend rack-visual-legend");
     const stateLeg = el("div", "disk-visual-legend__group");
-    stateLeg.appendChild(el("span", "disk-visual-legend__k", "运行健康色彩："));
+    stateLeg.appendChild(el("span", "disk-visual-legend__k", "组件遥测灯态："));
     for (const [cls, txt] of [
-      ["dot up", "在线运行正常"],
-      ["dot warn", "已知维保 RMA / 聚合链路告警"],
-      ["dot down", "节点离线 / 待处置严重告警"],
+      ["dot up", "在线 / 盘位健康 / 卡在算"],
+      ["legend-swatch is-cyan-led", "25/100G 干道 · 推理/预留槽位"],
+      ["dot warn", "已知维保 / 空占待协调 / 待接光纤"],
+      ["dot down", "节点离线 / 立即换盘 / 收光告警"],
+      ["legend-swatch is-blank-bay", "斜纹封槽：背板 PHY 物理屏蔽免检"],
       ["legend-swatch is-prov", "虚线框(*)：待现场核贴物理 U 签"],
-      ["legend-swatch is-iso", "斜纹区：非纳管物理隔离设备"],
     ]) {
       const li = el("span", "disk-legend-item");
       li.appendChild(el("span", cls));
@@ -958,13 +1141,13 @@ export function createInfraMapView() {
     legendBar.appendChild(stateLeg);
 
     const roleLeg = el("div", "disk-visual-legend__group");
-    roleLeg.appendChild(el("span", "disk-visual-legend__k", "左轨与架构铭牌："));
+    roleLeg.appendChild(el("span", "disk-visual-legend__k", "机箱物理形态："));
     for (const [rKey, tag, desc] of [
-      ["switch", "SW", "核心/堆叠/带外交换机"],
-      ["storage", "STOR", "温/冷存储节点"],
-      ["gpu", "GPU", "GPU/PPU 加速节点"],
-      ["cpu", "CPU / BLD", "机架/双子星刀片计算"],
-      ["control", "CTRL", "控制 HA 与门户网关"],
+      ["switch", "SW", "1U 48口交换机"],
+      ["storage", "STOR", "2U 24盘 / 4U 60盘高密仓"],
+      ["gpu", "GPU", "4U 8卡 / 14U 三框 PPU 总成"],
+      ["cpu", "CPU / BLD", "2U 机架 / 双子星半宽刀片"],
+      ["control", "CTRL", "2U 控制 HA 与门户网关"],
     ]) {
       const li = el("span", "disk-legend-item");
       li.appendChild(el("span", `rack-role-tag is-${rKey}`, tag));
@@ -974,6 +1157,128 @@ export function createInfraMapView() {
     legendBar.appendChild(roleLeg);
     wrap.appendChild(legendBar);
     return wrap;
+  }
+
+  function renderPowerThermalEnclosureSection(item, nodeTelem) {
+    const hasEnclosures = Array.isArray(item.enclosures) && item.enclosures.length > 0;
+    const hasPowerOrTemp =
+      typeof nodeTelem?.power_watts === "number" ||
+      typeof nodeTelem?.inlet_temp_c === "number" ||
+      typeof nodeTelem?.psu_present === "number" ||
+      Boolean(item.psuSpec);
+    if (!hasEnclosures && !hasPowerOrTemp) return null;
+
+    const sec = el("div", "insp-section");
+    sec.appendChild(
+      el(
+        "div",
+        "insp-sec-label",
+        hasEnclosures ? "多框耦合硬件结构、带外功耗与热力学" : "带外功耗、进出风热力学与电源冗余",
+      ),
+    );
+
+    if (hasPowerOrTemp) {
+      const kv = el("div", "insp-kv-list insp-telem-box");
+      if (typeof nodeTelem?.power_watts === "number") {
+        const r = el("div", "insp-kv-row");
+        r.appendChild(el("span", "insp-kv-k", "实时整机功耗"));
+        r.appendChild(
+          el("span", "insp-kv-v", `${formatWattsShort(nodeTelem.power_watts)} (${Math.round(nodeTelem.power_watts)} W)`),
+        );
+        kv.appendChild(r);
+      }
+      if (typeof nodeTelem?.inlet_temp_c === "number" || typeof nodeTelem?.exhaust_temp_c === "number") {
+        const r = el("div", "insp-kv-row");
+        r.appendChild(el("span", "insp-kv-k", "进风 / 出风温度"));
+        const inStr = typeof nodeTelem?.inlet_temp_c === "number" ? `${nodeTelem.inlet_temp_c}°C` : "—";
+        const exStr = typeof nodeTelem?.exhaust_temp_c === "number" ? `${nodeTelem.exhaust_temp_c}°C` : "";
+        const dStr =
+          typeof nodeTelem?.inlet_temp_c === "number" &&
+          typeof nodeTelem?.exhaust_temp_c === "number" &&
+          nodeTelem.exhaust_temp_c >= nodeTelem.inlet_temp_c
+            ? ` (ΔT ${(nodeTelem.exhaust_temp_c - nodeTelem.inlet_temp_c).toFixed(1)}°C)`
+            : "";
+        r.appendChild(el("span", "insp-kv-v", `${inStr}${exStr ? ` ⟶ ${exStr}` : ""}${dStr}`));
+        kv.appendChild(r);
+      }
+      if (item.psuSpec || typeof nodeTelem?.psu_present === "number") {
+        const r = el("div", "insp-kv-row");
+        r.appendChild(el("span", "insp-kv-k", "电源冗余状态"));
+        const livePsu =
+          typeof nodeTelem?.psu_present === "number" && nodeTelem.psu_present > 0
+            ? `${nodeTelem.psu_healthy ?? nodeTelem.psu_present}/${nodeTelem.psu_present} 模块正常`
+            : "";
+        r.appendChild(
+          el("span", "insp-kv-v", [item.psuSpec || "", livePsu].filter(Boolean).join(" · ") || "在线"),
+        );
+        kv.appendChild(r);
+      }
+      sec.appendChild(kv);
+    }
+
+    if (hasEnclosures) {
+      const computeNode = computeNodesMap.get(item.id) || null;
+      const gpus = Array.isArray(computeNode?.gpus) ? computeNode.gpus : [];
+      const sortedEncs = [...item.enclosures].sort((a, b) => (b.uEnd || 0) - (a.uEnd || 0));
+      for (const enc of sortedEncs) {
+        const eSpan = Math.max(1, (Number(enc.uEnd) || 1) - (Number(enc.uStart) || 1) + 1);
+        const encTelem = (enc.oobIp && nodeTelem?.enclosures?.[enc.oobIp]) || null;
+        const bmcUp =
+          encTelem && typeof encTelem.reachable === "boolean"
+            ? encTelem.reachable
+            : nodeTelem?.bmc_reachable;
+        const bmcHealth =
+          encTelem && typeof encTelem.health === "number" ? encTelem.health : nodeTelem?.bmc_health;
+
+        const eCard = el("div", "insp-link-card insp-enclosure-card");
+        const eHead = el("div", "insp-link-head");
+        eHead.appendChild(
+          el("strong", "", `${enc.uStart}–${enc.uEnd}U (${eSpan}U) · ${enc.label || enc.id}`),
+        );
+        eHead.appendChild(
+          el(
+            "span",
+            `badge ${bmcHealth >= 2 || bmcUp === false ? "badge-warn" : "badge-ok"}`,
+            bmcUp === false ? "BMC 离线" : bmcHealth >= 2 ? "Redfish 告警" : `BMC ${shortIp(enc.oobIp)} 正常`,
+          ),
+        );
+        eCard.appendChild(eHead);
+
+        const metaParts = [
+          enc.model ? `型号 ${enc.model}` : "",
+          enc.serial ? `SN ${enc.serial}` : "",
+          enc.psuSpec ? `供电 ${enc.psuSpec}` : "",
+          enc.oobIp ? `带外 ${enc.oobIp}` : "",
+        ].filter(Boolean);
+        eCard.appendChild(el("div", "insp-link-meta", metaParts.join(" · ")));
+
+        const liveParts = [];
+        if (typeof encTelem?.inlet_temp_c === "number") {
+          liveParts.push(`进风 ${encTelem.inlet_temp_c}°C`);
+        }
+        if (typeof encTelem?.power_watts === "number" && encTelem.power_watts > 0) {
+          liveParts.push(`框体功耗 ${formatWattsShort(encTelem.power_watts)}`);
+        }
+        if (typeof encTelem?.psu_present === "number" && encTelem.psu_present > 0) {
+          liveParts.push(`PSU ${encTelem.psu_healthy ?? encTelem.psu_present}/${encTelem.psu_present}`);
+        }
+        if (Array.isArray(enc.gpuRange) && gpus.length > 0) {
+          const [gs, ge] = enc.gpuRange;
+          const subGpus = gpus.filter((g, idx) => {
+            const gi = typeof g.index === "number" ? g.index : idx;
+            return gi >= gs && gi <= ge;
+          });
+          const busy = subGpus.filter((g) => g.state && g.state !== "free").length;
+          liveParts.push(`加速卡 #${gs}–#${ge}：在用 ${busy}/${subGpus.length} 张`);
+        }
+        if (liveParts.length > 0) {
+          eCard.appendChild(el("div", "insp-link-live", liveParts.join(" · ")));
+        }
+        sec.appendChild(eCard);
+      }
+    }
+
+    return sec;
   }
 
   function renderInspector() {
@@ -1034,13 +1339,29 @@ export function createInfraMapView() {
     locCard.appendChild(el("div", "insp-sec-label", "机房物理空间定位"));
     const uStr = item.uLabel || (item.uStart === item.uEnd ? `${item.uStart}U` : `${item.uStart}–${item.uEnd}U`);
     const uSpan = Math.max(1, (item.uEnd || item.uStart || 1) - (item.uStart || 1) + 1);
+    const encCount = Array.isArray(item.enclosures) ? item.enclosures.length : 0;
     const sideStr =
-      item.slotSide === "left" ? " · 左半宽刀片" : item.slotSide === "right" ? " · 右半宽刀片" : ` · ${uSpan}U 机箱`;
+      item.slotSide === "left"
+        ? " · 左半宽刀片"
+        : item.slotSide === "right"
+          ? " · 右半宽刀片"
+          : encCount > 1
+            ? ` · ${uSpan}U (${encCount} 框耦合总成)`
+            : ` · ${uSpan}U 机箱`;
     locCard.appendChild(
       el("div", "insp-loc-main", `机柜 ${item.rackId} · ${uStr}${sideStr}`),
     );
     if (item.provisionalU) {
       locCard.appendChild(el("div", "insp-note is-warn", "提示：实机已在网运行，物理 U 位标签待进机房现场核贴。"));
+    }
+    if (Array.isArray(item.disabledBays) && item.disabledBays.length > 0) {
+      locCard.appendChild(
+        el(
+          "div",
+          "insp-note",
+          `硬件封槽档案：背板槽位 ${item.disabledBays.map((s) => `Slot ${s}`).join(", ")} 已登记物理 PHY 屏蔽封槽（免除缺热备盘告警）。`,
+        ),
+      );
     }
     const rackColsCount = (cfg.racks || []).length || 6;
     const jumpBtn = el(
@@ -1054,6 +1375,11 @@ export function createInfraMapView() {
     });
     locCard.appendChild(jumpBtn);
     aside.appendChild(locCard);
+
+    if (kind === "node") {
+      const pteSec = renderPowerThermalEnclosureSection(item, nodeTelem);
+      if (pteSec) aside.appendChild(pteSec);
+    }
 
     // Active Alerts / Known RMA on this node
     if (health.alerts.length > 0) {
@@ -1393,8 +1719,11 @@ export function createInfraMapView() {
 
     container.appendChild(workspace);
     rootEl.replaceChildren(container);
+    if (mode === "racks" && rackScale === "proportional" && rackOverlay === "cables") {
+      requestAnimationFrame(() => refreshPatchArcs());
+    }
     dirtyWhileHidden = false;
-    lastTelemSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload, opticalFleetPayload);
+    lastTelemSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload, opticalFleetPayload, computePayload);
   }
 
   function configure(infraCfg = {}, isCapEnabled = true, customAlertNames = {}, infraMeta = null) {
@@ -1445,7 +1774,7 @@ export function createInfraMapView() {
     return true;
   }
 
-  function updateTelemetry(nextTelemetry, nextAlerts, nextDiskFleet, nextOpticalFleet) {
+  function updateTelemetry(nextTelemetry, nextAlerts, nextDiskFleet, nextOpticalFleet, nextCompute = null) {
     if (!enabled) return;
     if (nextTelemetry) telemetry = nextTelemetry;
     if (nextAlerts) {
@@ -1460,8 +1789,18 @@ export function createInfraMapView() {
       opticalFleetPayload = nextOpticalFleet;
       opticalFleetIdx = indexOpticalFleet(opticalFleetPayload);
     }
+    if (nextCompute) {
+      computePayload = nextCompute;
+      rebuildComputeIndex(computePayload);
+    }
     if (!mapLoaded) return;
-    const nextSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload, opticalFleetPayload);
+    const nextSig = computeTelemetrySig(
+      telemetry,
+      alertsPayload,
+      diskFleetPayload,
+      opticalFleetPayload,
+      computePayload,
+    );
     if (rootEl && rootEl.hidden) {
       if (nextSig !== lastTelemSig) {
         dirtyWhileHidden = true;
@@ -1480,7 +1819,13 @@ export function createInfraMapView() {
       render();
       return;
     }
-    const curSig = computeTelemetrySig(telemetry, alertsPayload, diskFleetPayload, opticalFleetPayload);
+    const curSig = computeTelemetrySig(
+      telemetry,
+      alertsPayload,
+      diskFleetPayload,
+      opticalFleetPayload,
+      computePayload,
+    );
     if (dirtyWhileHidden || !lastTelemSig || curSig !== lastTelemSig || !rootEl.querySelector(".infra-workspace")) {
       render();
     }

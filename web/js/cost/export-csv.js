@@ -1,4 +1,4 @@
-import { fmtWindowLabel, getUserDisplayParts } from "./format.js?v=20261229v18";
+import { fmtWindowLabel, getUserDisplayParts } from "./format.js?v=20261229v19";
 
 export function csvEscapeCell(val, protectFormula = false) {
   let s = String(val ?? "");
