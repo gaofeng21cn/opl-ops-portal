@@ -1,6 +1,6 @@
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v21";
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v21";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v21";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v22";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v22";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v22";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
@@ -24,6 +24,26 @@ const SOURCE_SORT_MODES = [
   { id: "e2eP95", label: "整包 p95" },
   { id: "err499", label: "499断连" },
 ];
+
+const USER_CHANNEL_FILTERS = [
+  { id: "all", label: "全部" },
+  { id: "live", label: "此刻在线" },
+  { id: "internal", label: "内网直连" },
+  { id: "gateway", label: "外网网关" },
+];
+
+const USER_SORT_MODES = [
+  { id: "live", label: "实时活跃" },
+  { id: "reqs1h", label: "近1h请求" },
+  { id: "reqs24h", label: "近24h请求" },
+  { id: "tokens24h", label: "近24h Token" },
+];
+
+const USER_CHANNEL_LABELS = {
+  internal: "内网直连",
+  gateway: "外网网关",
+  both: "双通道",
+};
 
 function el(tag, className = "", text = "") {
   const node = document.createElement(tag);
@@ -113,11 +133,18 @@ export function createLlmStatusView({
   let diagFilter = "all";
   let sourceSort = "inflight";
   let sourceQuery = "";
+  let userFilter = "all";
+  let userSort = "live";
+  let userQuery = "";
   let chartRefs = [];
 
   let shellEl = null;
   let snapshotHostEl = null;
   let diagSectionHostEl = null;
+  let usersSectionEl = null;
+  let userTableBodyEl = null;
+  let userCountMetaEl = null;
+  let userSearchInputEl = null;
   let sourceTableBodyEl = null;
   let sourceCountMetaEl = null;
   let syncAgeSpanEl = null;
@@ -833,6 +860,19 @@ export function createLlmStatusView({
         const subMeta = el("div", "llm-src-cell__ip", src.avgReqBytes > 0 ? `${src.ip} · 均长 ${fmtCompactBytes(src.avgReqBytes)}` : src.ip);
         nameWrap.appendChild(subMeta);
       }
+      if (Array.isArray(src.activeUsers) && src.activeUsers.length > 0) {
+        const parts = src.activeUsers.slice(0, 6).map((au) => `${au.displayName || au.userId}(${au.connections || 0})`);
+        const extra = src.activeUsers.length > 6 ? ` +${src.activeUsers.length - 6}` : "";
+        const uRow = el("div", "llm-src-users", `在用: ${parts.join(" · ")}${extra}`);
+        const tipJobs = src.activeUsers
+          .map((au) => {
+            const j = Array.isArray(au.jobs) && au.jobs.length > 0 ? ` [${au.jobs.join(", ")}]` : "";
+            return `${au.displayName || au.userId}: ${au.connections || 0} 连接${j}`;
+          })
+          .join("；");
+        uRow.title = tipJobs;
+        nameWrap.appendChild(uRow);
+      }
       th.appendChild(nameWrap);
 
       const tdLane = document.createElement("td");
@@ -1077,10 +1117,347 @@ export function createLlmStatusView({
     return wrap;
   }
 
+  function renderActiveUsersBar(snap) {
+    const users = Array.isArray(snap.users) ? snap.users : [];
+    if (users.length === 0) return null;
+    const liveUsers = users.filter((u) => u.isLive);
+
+    const bar = el("section", "llm-presence-bar");
+    bar.setAttribute("aria-label", "此刻活跃调用用户");
+
+    const head = el("div", "llm-presence-bar__head");
+    const labelGrp = el("div", "llm-presence-bar__title-grp");
+    labelGrp.append(
+      el("span", "llm-presence-bar__title", "此刻在用"),
+      el(
+        "span",
+        liveUsers.length > 0 ? "obs-badge obs-badge--ok" : "obs-badge",
+        liveUsers.length > 0 ? `${liveUsers.length} 人实时活跃` : "当前空闲",
+      ),
+    );
+    const jumpBtn = el("button", "opl-wb-btn llm-presence-jump", `查看全部 ${users.length} 位用户 ↓`);
+    jumpBtn.type = "button";
+    jumpBtn.addEventListener("click", () => {
+      if (usersSectionEl) {
+        usersSectionEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+    head.append(labelGrp, jumpBtn);
+    bar.appendChild(head);
+
+    if (liveUsers.length > 0) {
+      const strip = el("div", "llm-presence-strip");
+      for (const u of liveUsers.slice(0, 12)) {
+        const chip = el("button", `llm-presence-chip${u.isExternal ? " is-external" : ""}`);
+        chip.type = "button";
+        chip.title = "点击在下方用户画像表中高亮定位该用户";
+
+        const dot = el("span", `llm-presence-dot${u.channel === "internal" ? " is-internal" : u.channel === "both" ? " is-both" : ""}`);
+        const nameTxt = el("strong", "llm-presence-chip__name", u.displayName || u.userId);
+        const acc = u.account && u.account !== u.displayName ? el("span", "llm-presence-chip__acc", `(${u.account})`) : null;
+        const chTag = el("span", "llm-presence-chip__ch", USER_CHANNEL_LABELS[u.channel] || u.channel);
+
+        let metricStr = "";
+        if ((u.liveConnections || 0) > 0) {
+          const nd = Array.isArray(u.internalNodes) && u.internalNodes.length > 0 ? ` · ${u.internalNodes[0]}` : "";
+          metricStr = `${u.liveConnections} 并发${nd}`;
+        } else if ((u.gatewayReqs5m || 0) > 0) {
+          const md = Array.isArray(u.models) && u.models.length > 0 ? ` · ${u.models[0]}` : "";
+          metricStr = `近5m ${u.gatewayReqs5m} 笔${md}`;
+        }
+        const metaTxt = el("span", "llm-presence-chip__meta", metricStr);
+
+        chip.append(dot, nameTxt);
+        if (acc) chip.appendChild(acc);
+        chip.append(chTag);
+        if (metricStr) chip.appendChild(metaTxt);
+
+        chip.addEventListener("click", () => {
+          userFilter = "all";
+          userQuery = u.account || u.displayName || u.userId || "";
+          if (userSearchInputEl) userSearchInputEl.value = userQuery;
+          populateUserTableRows(snap.users || []);
+          if (usersSectionEl) {
+            usersSectionEl.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+        });
+        strip.appendChild(chip);
+      }
+      if (liveUsers.length > 12) {
+        strip.appendChild(el("span", "obs-badge", `+${liveUsers.length - 12} 位在线`));
+      }
+      bar.appendChild(strip);
+    }
+    return bar;
+  }
+
+  function getSortedFilteredUsers(rawUsers = []) {
+    const q = userQuery.trim().toLowerCase();
+    const filtered = rawUsers.filter((u) => {
+      if (userFilter === "live" && !u.isLive) return false;
+      if (userFilter === "internal" && u.channel === "gateway") return false;
+      if (userFilter === "gateway" && u.channel === "internal") return false;
+      if (!q) return true;
+      const hay = [
+        u.displayName,
+        u.account,
+        u.userId,
+        u.roleTag,
+        ...(u.internalNodes || []),
+        ...(u.internalJobs || []),
+        ...(u.models || []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    filtered.sort((a, b) => {
+      if (userSort === "reqs1h") {
+        return (
+          (b.gatewayReqs1h || 0) +
+          (b.internalReqs1hEst || 0) -
+          ((a.gatewayReqs1h || 0) + (a.internalReqs1hEst || 0)) ||
+          (b.liveConnections || 0) - (a.liveConnections || 0)
+        );
+      }
+      if (userSort === "reqs24h") {
+        return (b.gatewayReqs24h || 0) - (a.gatewayReqs24h || 0) || (b.internalActiveMins24h || 0) - (a.internalActiveMins24h || 0);
+      }
+      if (userSort === "tokens24h") {
+        return (b.gatewayTokens24h || 0) - (a.gatewayTokens24h || 0) || (b.liveConnections || 0) - (a.liveConnections || 0);
+      }
+      return (
+        Number(Boolean(b.isLive)) - Number(Boolean(a.isLive)) ||
+        (b.liveConnections || 0) - (a.liveConnections || 0) ||
+        (b.gatewayReqs5m || 0) - (a.gatewayReqs5m || 0) ||
+        (b.gatewayReqs1h || 0) + (b.internalReqs1hEst || 0) - ((a.gatewayReqs1h || 0) + (a.internalReqs1hEst || 0)) ||
+        (b.gatewayTokens24h || 0) - (a.gatewayTokens24h || 0)
+      );
+    });
+    return filtered;
+  }
+
+  function populateUserTableRows(rawUsers = []) {
+    if (!userTableBodyEl) return;
+    userTableBodyEl.textContent = "";
+    const rows = getSortedFilteredUsers(rawUsers);
+    if (userCountMetaEl) {
+      const liveCnt = rawUsers.filter((u) => u.isLive).length;
+      userCountMetaEl.textContent = `共 ${rows.length} / ${rawUsers.length} 位用户 · ${liveCnt} 人实时活跃`;
+    }
+    if (rows.length === 0) {
+      const tr = document.createElement("tr");
+      const td = el("td", "llm-table-empty", rawUsers.length === 0 ? "近 24 小时暂无用户调用记录" : "无匹配当前筛选条件的用户");
+      td.colSpan = 5;
+      tr.appendChild(td);
+      userTableBodyEl.appendChild(tr);
+      return;
+    }
+
+    for (const u of rows) {
+      const tr = document.createElement("tr");
+      if (u.isLive) tr.classList.add("is-live-row");
+
+      // Col 1: Sticky Row Header (Display name + account + role)
+      const th = document.createElement("th");
+      th.scope = "row";
+      const userCell = el("div", "llm-user-cell");
+      const topLine = el("div", "llm-user-cell__top");
+      topLine.appendChild(el("span", `llm-presence-dot${u.isLive ? " is-active" : " is-idle"}`));
+      topLine.appendChild(el("strong", "llm-src-cell__name", u.displayName || u.userId));
+      if (u.roleTag) {
+        topLine.appendChild(
+          el("span", u.isExternal ? "obs-badge obs-badge--warn" : "compute-hw-chip", u.roleTag),
+        );
+      }
+      userCell.appendChild(topLine);
+      if (u.account && u.account !== u.displayName) {
+        userCell.appendChild(el("div", "llm-src-cell__ip", u.account));
+      }
+      th.appendChild(userCell);
+
+      // Col 2: Channel
+      const tdCh = document.createElement("td");
+      tdCh.dataset.colLabel = "访问通道";
+      const chBadgeCls =
+        u.channel === "both"
+          ? "obs-badge obs-badge--accent"
+          : u.channel === "internal"
+            ? "obs-badge obs-badge--ok"
+            : "obs-badge";
+      tdCh.appendChild(el("span", chBadgeCls, USER_CHANNEL_LABELS[u.channel] || u.channel));
+
+      // Col 3: Live status & tasks (nodes + jobs / recent gateway models)
+      const tdTask = document.createElement("td");
+      tdTask.dataset.colLabel = "实时状态与任务";
+      const taskWrap = el("div", "llm-task-cell");
+      const taskParts = [];
+      if ((u.liveConnections || 0) > 0) {
+        const ndTxt = (u.internalNodes || []).length > 0 ? ` (${u.internalNodes.join(", ")})` : "";
+        taskParts.push(el("span", "obs-badge obs-badge--ok", `${u.liveConnections} 并发${ndTxt}`));
+      }
+      if ((u.gatewayReqs5m || 0) > 0) {
+        taskParts.push(el("span", "obs-badge obs-badge--accent", `网关近5m ${u.gatewayReqs5m} 笔`));
+      }
+      if (taskParts.length === 0) {
+        const agoTxt = u.lastActiveAt ? formatDurationSince(u.lastActiveAt) : "近24h活跃";
+        taskParts.push(el("span", "obs-badge", agoTxt));
+      }
+      const chipsWrap = el("div", "llm-status-pills");
+      for (const p of taskParts) chipsWrap.appendChild(p);
+      for (const j of (u.internalJobs || []).slice(0, 3)) {
+        chipsWrap.appendChild(el("span", "obs-matcher-chip", j));
+      }
+      for (const m of (u.models || []).slice(0, 3)) {
+        chipsWrap.appendChild(el("span", "compute-hw-chip", m));
+      }
+      taskWrap.appendChild(chipsWrap);
+      tdTask.appendChild(taskWrap);
+
+      // Col 4: 1h requests
+      const td1h = document.createElement("td");
+      td1h.dataset.colLabel = "近 1h 请求";
+      td1h.className = "obs-num";
+      const r1hParts = [];
+      if ((u.gatewayReqs1h || 0) > 0) {
+        const loc = (u.gatewayLocalReqs1h || 0) > 0 ? ` (本地 ${u.gatewayLocalReqs1h})` : "";
+        r1hParts.push(`网关 ${u.gatewayReqs1h}${loc}`);
+      }
+      if ((u.internalReqs1hEst || 0) > 0) {
+        r1hParts.push(`内网 ~${u.internalReqs1hEst}`);
+      } else if ((u.internalActiveMins1h || 0) > 0) {
+        r1hParts.push(`内网活跃 ${u.internalActiveMins1h}m`);
+      }
+      td1h.textContent = r1hParts.length > 0 ? r1hParts.join(" · ") : "--";
+
+      // Col 5: 24h usage
+      const td24h = document.createElement("td");
+      td24h.dataset.colLabel = "近 24h 用量";
+      const u24Wrap = el("div", "llm-usage-24h");
+      const lineParts = [];
+      if ((u.gatewayTokens24h || 0) > 0) lineParts.push(fmtCompactTokens(u.gatewayTokens24h));
+      if ((u.gatewayReqs24h || 0) > 0) lineParts.push(`网关 ${u.gatewayReqs24h} 笔`);
+      if ((u.internalActiveMins24h || 0) > 0) lineParts.push(`内网活跃 ${u.internalActiveMins24h}m`);
+      u24Wrap.appendChild(el("span", "obs-num", lineParts.join(" · ") || "--"));
+      if (Number.isFinite(u.gatewayCostUsd24h) && u.gatewayCostUsd24h > 0) {
+        u24Wrap.appendChild(el("span", "obs-badge obs-badge--warn", formatMetricValue(u.gatewayCostUsd24h, "currencyUSD")));
+      }
+      td24h.appendChild(u24Wrap);
+
+      tr.append(th, tdCh, tdTask, td1h, td24h);
+      userTableBodyEl.appendChild(tr);
+    }
+  }
+
+  function renderUsersUsageCard(snap) {
+    const rawUsers = Array.isArray(snap.users) ? snap.users : [];
+    if (rawUsers.length === 0) return null;
+
+    const card = el("section", "obs-card llm-panel-card llm-users-card");
+    const head = el("div", "obs-filter-row");
+    const titleGrp = el("div", "llm-inline-badges");
+    titleGrp.append(
+      el("h2", "obs-section__title", "内外网活跃与近期用户画像"),
+      el(
+        "span",
+        snap.adminRedacted ? "obs-badge" : "obs-badge obs-badge--accent",
+        snap.adminRedacted ? "全员可见 · 课题组成员" : "管理员视图 · 含外网全量与费用",
+      ),
+    );
+    userCountMetaEl = el("span", "obs-card__meta", "");
+    titleGrp.appendChild(userCountMetaEl);
+
+    const controls = el("div", "llm-table-controls");
+    const seg = el("div", "obs-seg");
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "按访问通道筛选用户");
+    for (const f of USER_CHANNEL_FILTERS) {
+      const btn = el("button", `obs-seg__btn${f.id === userFilter ? " is-active" : ""}`, f.label);
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        userFilter = f.id;
+        for (const sibling of seg.querySelectorAll(".obs-seg__btn")) {
+          sibling.classList.toggle("is-active", sibling === btn);
+        }
+        populateUserTableRows(rawUsers);
+      });
+      seg.appendChild(btn);
+    }
+
+    userSearchInputEl = el("input", "obs-input llm-search-input");
+    userSearchInputEl.type = "search";
+    userSearchInputEl.placeholder = "筛选姓名、账号、节点、作业或模型…";
+    userSearchInputEl.value = userQuery;
+    userSearchInputEl.setAttribute("aria-label", "筛选活跃用户");
+    userSearchInputEl.addEventListener("input", () => {
+      userQuery = userSearchInputEl.value;
+      populateUserTableRows(rawUsers);
+    });
+
+    const sortSel = el("select", "obs-select");
+    sortSel.setAttribute("aria-label", "用户列表排序方式");
+    for (const sm of USER_SORT_MODES) {
+      const opt = document.createElement("option");
+      opt.value = sm.id;
+      opt.textContent = `按${sm.label}`;
+      if (sm.id === userSort) opt.selected = true;
+      sortSel.appendChild(opt);
+    }
+    sortSel.addEventListener("change", () => {
+      userSort = sortSel.value;
+      populateUserTableRows(rawUsers);
+    });
+
+    controls.append(seg, userSearchInputEl, sortSel);
+    head.append(titleGrp, controls);
+    card.appendChild(head);
+
+    const wrap = el("div", "llm-user-table-wrap");
+    wrap.tabIndex = 0;
+    wrap.setAttribute("role", "region");
+    wrap.setAttribute("aria-label", "内外网活跃与近期用户用量表");
+
+    const table = el("table", "obs-table llm-user-table");
+    const thead = document.createElement("thead");
+    const hrow = document.createElement("tr");
+    for (const [label, cls] of [
+      ["用户", ""],
+      ["访问通道", ""],
+      ["实时状态与任务", ""],
+      ["近 1h 请求", "obs-num"],
+      ["近 24h 用量", ""],
+    ]) {
+      const th = el("th", cls, label);
+      th.scope = "col";
+      hrow.appendChild(th);
+    }
+    thead.appendChild(hrow);
+    userTableBodyEl = document.createElement("tbody");
+    table.append(thead, userTableBodyEl);
+    wrap.appendChild(table);
+    card.appendChild(wrap);
+
+    card.appendChild(
+      el(
+        "p",
+        "llm-users-footnote",
+        "说明：外网网关（OPL Gateway）数据为逐笔精确统计；内网直连数据基于计算节点活跃 `:8001` 连接 + Slurm 作业实时采样，近 1h 请求数为按活跃并发占比折算的估计值。",
+      ),
+    );
+
+    populateUserTableRows(rawUsers);
+    return card;
+  }
+
   function renderSnapshot(payload) {
     ensureScaffold();
     snapshotHostEl.textContent = "";
     diagSectionHostEl = null;
+    usersSectionEl = null;
+    userTableBodyEl = null;
+    userCountMetaEl = null;
+    userSearchInputEl = null;
     sourceTableBodyEl = null;
     sourceCountMetaEl = null;
     syncAgeSpanEl = null;
@@ -1105,9 +1482,18 @@ export function createLlmStatusView({
     snapshotHostEl.appendChild(renderHero(payload, snap));
     snapshotHostEl.appendChild(renderKpiRail(snap));
 
+    const presenceBar = renderActiveUsersBar(snap);
+    if (presenceBar) snapshotHostEl.appendChild(presenceBar);
+
     const stageGrid = el("div", "llm-stage-grid");
     stageGrid.append(renderReplicasAndHardwareCard(snap), renderQosGovernorCard(snap));
     snapshotHostEl.appendChild(stageGrid);
+
+    const usersCard = renderUsersUsageCard(snap);
+    if (usersCard) {
+      usersSectionEl = usersCard;
+      snapshotHostEl.appendChild(usersCard);
+    }
 
     if (!snap.adminRedacted && snap.diagnostics) {
       diagSectionHostEl = el("div", "llm-diag-host");

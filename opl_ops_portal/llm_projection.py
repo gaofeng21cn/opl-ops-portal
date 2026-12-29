@@ -365,6 +365,16 @@ def normalize_llm_status_snapshot_v1(
                 "status499_1h": _clean_int(rs.get("status499_1h"), 0),
                 "status5xx1h": _clean_int(rs.get("status5xx1h"), 0),
                 "cacheHitPct1h": _clean_opt_float(rs.get("cacheHitPct1h"), digits=1, low=0.0, high=100.0),
+                "activeUsers": [
+                    {
+                        "userId": str(au.get("userId") or "").strip(),
+                        "displayName": str(au.get("displayName") or au.get("userId") or "").strip(),
+                        "connections": _clean_int(au.get("connections"), 0),
+                        "jobs": [str(j).strip() for j in (au.get("jobs") or []) if str(j).strip()][:3],
+                    }
+                    for au in (rs.get("activeUsers") or [])[:12]
+                    if isinstance(au, dict) and (au.get("userId") or au.get("displayName"))
+                ],
                 "note": str(rs.get("note") or "").strip(),
             }
         )
@@ -411,6 +421,57 @@ def normalize_llm_status_snapshot_v1(
             "hops": hops_out,
         }
 
+    # Unified Internal + External user attribution (viewer sees lab members only without USD cost)
+    users_out: List[Dict[str, Any]] = []
+    for idx, ru in enumerate((raw_payload.get("users") or [])[:64]):
+        if not isinstance(ru, dict):
+            continue
+        uid = str(ru.get("userId") or ru.get("account") or f"user-{idx}").strip()
+        if not uid:
+            continue
+        ch_raw = str(ru.get("channel") or "gateway").strip().lower()
+        channel = ch_raw if ch_raw in ("internal", "gateway", "both") else "gateway"
+        attr_raw = str(ru.get("attributionMode") or "exact").strip().lower()
+        attr_mode = attr_raw if attr_raw in ("exact", "socket_live", "hybrid") else "exact"
+        users_out.append(
+            {
+                "userId": uid,
+                "displayName": str(ru.get("displayName") or uid).strip(),
+                "account": str(ru.get("account") or uid).strip(),
+                "roleTag": str(ru.get("roleTag") or "").strip(),
+                "isExternal": bool(ru.get("isExternal", False)),
+                "channel": channel,
+                "isLive": bool(ru.get("isLive", False)),
+                "liveConnections": _clean_int(ru.get("liveConnections"), 0),
+                "internalNodes": [str(n).strip() for n in (ru.get("internalNodes") or []) if str(n).strip()][:6],
+                "internalJobs": [str(j).strip() for j in (ru.get("internalJobs") or []) if str(j).strip()][:4],
+                "internalReqs1hEst": _clean_int(ru.get("internalReqs1hEst"), 0),
+                "internalActiveMins1h": _clean_int(ru.get("internalActiveMins1h"), 0),
+                "internalActiveMins24h": _clean_int(ru.get("internalActiveMins24h"), 0),
+                "gatewayReqs5m": _clean_int(ru.get("gatewayReqs5m"), 0),
+                "gatewayReqs1h": _clean_int(ru.get("gatewayReqs1h"), 0),
+                "gatewayReqs24h": _clean_int(ru.get("gatewayReqs24h"), 0),
+                "gatewayLocalReqs1h": _clean_int(ru.get("gatewayLocalReqs1h"), 0),
+                "gatewayLocalReqs24h": _clean_int(ru.get("gatewayLocalReqs24h"), 0),
+                "gatewayTokens1h": _clean_int(ru.get("gatewayTokens1h"), 0),
+                "gatewayTokens24h": _clean_int(ru.get("gatewayTokens24h"), 0),
+                "gatewayCostUsd24h": _clean_opt_float(ru.get("gatewayCostUsd24h"), digits=4, low=0.0),
+                "models": [str(m).strip() for m in (ru.get("models") or []) if str(m).strip()][:4],
+                "lastActiveAt": str(ru.get("lastActiveAt") or "").strip(),
+                "attributionMode": attr_mode,
+            }
+        )
+    users_out.sort(
+        key=lambda u: (
+            not u["isLive"],
+            -u["liveConnections"],
+            -u["gatewayReqs5m"],
+            -(u["internalReqs1hEst"] + u["gatewayReqs1h"]),
+            -u["gatewayTokens24h"],
+            u["userId"],
+        )
+    )
+
     age_int = int(round(age_sec)) if isinstance(age_sec, (int, float)) else None
     return {
         "contract": "llm-status.v1",
@@ -431,6 +492,7 @@ def normalize_llm_status_snapshot_v1(
         "qos": qos_out,
         "diagnostics": diagnostics_out,
         "sources": sources_out,
+        "users": users_out,
         "gateway": gateway_out,
     }
 
@@ -443,6 +505,25 @@ def redact_llm_status_for_viewer(snapshot: Dict[str, Any]) -> Dict[str, Any]:
     snap["diagnostics"] = None
     snap["sources"] = []
     snap["gateway"] = None
+
+    raw_users = snap.get("users")
+    if isinstance(raw_users, list):
+        safe_users: List[Dict[str, Any]] = []
+        for u in raw_users:
+            if not isinstance(u, dict) or u.get("isExternal"):
+                continue
+            su = dict(u)
+            su["gatewayCostUsd24h"] = None
+            for uk in ("userId", "account", "displayName"):
+                uv = su.get(uk)
+                if isinstance(uv, str) and "@" in uv:
+                    su[uk] = uv.split("@", 1)[0]
+            if isinstance(su.get("internalNodes"), list):
+                su["internalNodes"] = [_IPV4_PORT_RE.sub("已隐藏", str(n)) for n in su["internalNodes"]]
+            if isinstance(su.get("internalJobs"), list):
+                su["internalJobs"] = [_IPV4_PORT_RE.sub("已隐藏", str(j)) for j in su["internalJobs"]]
+            safe_users.append(su)
+        snap["users"] = safe_users
 
     svc = snap.get("service")
     if isinstance(svc, dict):

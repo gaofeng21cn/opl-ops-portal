@@ -3782,7 +3782,63 @@ class PortalEngineTests(unittest.TestCase):
                                     "reqs1h": 128,
                                     "status2xx1h": 127,
                                     "status499_1h": 1,
+                                    "activeUsers": [
+                                        {"userId": "bob", "displayName": "Bob", "connections": 4, "jobs": ["eval-batch"]}
+                                    ],
                                 }
+                            ],
+                            "users": [
+                                {
+                                    "userId": "bob",
+                                    "displayName": "Bob",
+                                    "account": "bob",
+                                    "roleTag": "Member",
+                                    "isExternal": False,
+                                    "channel": "internal",
+                                    "isLive": True,
+                                    "liveConnections": 4,
+                                    "internalNodes": ["cpu-node-01"],
+                                    "internalJobs": ["eval-batch"],
+                                    "internalReqs1hEst": 128,
+                                    "internalActiveMins1h": 45,
+                                    "internalActiveMins24h": 180,
+                                    "attributionMode": "socket_live",
+                                },
+                                {
+                                    "userId": "alice",
+                                    "displayName": "Alice",
+                                    "account": "alice",
+                                    "roleTag": "Admin",
+                                    "isExternal": False,
+                                    "channel": "both",
+                                    "isLive": True,
+                                    "liveConnections": 1,
+                                    "gatewayReqs5m": 5,
+                                    "gatewayReqs1h": 18,
+                                    "gatewayReqs24h": 60,
+                                    "gatewayLocalReqs1h": 15,
+                                    "gatewayLocalReqs24h": 50,
+                                    "gatewayTokens1h": 24000,
+                                    "gatewayTokens24h": 95000,
+                                    "gatewayCostUsd24h": 1.25,
+                                    "models": ["deepseek-v4.1"],
+                                    "attributionMode": "hybrid",
+                                },
+                                {
+                                    "userId": "ext-guest",
+                                    "displayName": "guest",
+                                    "account": "guest",
+                                    "roleTag": "External",
+                                    "isExternal": True,
+                                    "channel": "gateway",
+                                    "isLive": False,
+                                    "gatewayReqs1h": 2,
+                                    "gatewayReqs24h": 10,
+                                    "gatewayTokens24h": 12000,
+                                    "gatewayCostUsd24h": 9.5,
+                                    "models": ["gpt-5"],
+                                    "attributionMode": "exact",
+                                },
                             ],
                             "gateway": {
                                 "up": True,
@@ -3873,6 +3929,14 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertEqual(adm_body["snapshot"]["latency"]["streamingTtftTailRatio"], 1.82)
                     self.assertEqual(adm_body["snapshot"]["cacheAndMemory"]["prefixRequestHitPct"], 99.2)
                     self.assertEqual(len(adm_body["snapshot"]["sources"]), 1)
+                    self.assertEqual(adm_body["snapshot"]["sources"][0]["activeUsers"][0]["userId"], "bob")
+                    self.assertEqual(len(adm_body["snapshot"]["users"]), 3)
+                    self.assertEqual(
+                        [u["userId"] for u in adm_body["snapshot"]["users"]],
+                        ["bob", "alice", "ext-guest"],
+                    )
+                    self.assertEqual(adm_body["snapshot"]["users"][1]["gatewayCostUsd24h"], 1.25)
+                    self.assertTrue(adm_body["snapshot"]["users"][2]["isExternal"])
                     self.assertIsNotNone(adm_body["snapshot"]["diagnostics"])
                     self.assertIsNotNone(adm_body["snapshot"]["gateway"])
 
@@ -3899,8 +3963,11 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertEqual(mem_body["collector_host"], "")
                     self.assertIsNone(mem_body["snapshot"]["diagnostics"])
                     self.assertEqual(mem_body["snapshot"]["sources"], [])
-                    self.assertIsNone(mem_body["snapshot"]["gateway"])
+                    self.assertEqual(mem_body["snapshot"]["gateway"], None)
                     self.assertEqual(mem_body["snapshot"]["cacheAndMemory"]["prefixRequestHitPct"], 99.2)
+                    self.assertEqual(len(mem_body["snapshot"]["users"]), 2)
+                    self.assertTrue(all(not u["isExternal"] for u in mem_body["snapshot"]["users"]))
+                    self.assertTrue(all(u["gatewayCostUsd24h"] is None for u in mem_body["snapshot"]["users"]))
                     self.assertNotIn("198.51.100.42", json.dumps(mem_body))
                     self.assertNotIn("198.51.100.11", json.dumps(mem_body))
 
