@@ -207,6 +207,7 @@ def normalize_llm_status_snapshot_v1(
         "kvTokensCached": _clean_int(raw_cm.get("kvTokensCached"), 0),
         "kvTokensActive": _clean_int(raw_cm.get("kvTokensActive"), 0),
         "prefixHitPct": _clean_opt_float(raw_cm.get("prefixHitPct"), digits=1, low=0.0, high=100.0),
+        "prefixRequestHitPct": _clean_opt_float(raw_cm.get("prefixRequestHitPct"), digits=1, low=0.0, high=100.0),
         "routerCacheHitPct": _clean_opt_float(raw_cm.get("routerCacheHitPct"), digits=1, low=0.0, high=100.0),
         "hostKvDramGib": _clean_opt_float(raw_cm.get("hostKvDramGib"), digits=1, low=0.0),
         "zkvCompressionRatio": _clean_opt_float(raw_cm.get("zkvCompressionRatio"), digits=2, low=0.0),

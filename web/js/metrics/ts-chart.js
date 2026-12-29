@@ -1,5 +1,5 @@
-import { effectiveTheme } from "../theme.js?v=20261229v20";
-import { formatAxisTickTime, formatMetricValue, formatTooltipTime } from "./formatters.js?v=20261229v20";
+import { effectiveTheme } from "../theme.js?v=20261229v21";
+import { formatAxisTickTime, formatMetricValue, formatTooltipTime } from "./formatters.js?v=20261229v21";
 
 const PALETTE_LIGHT = [
   "#0369a1",

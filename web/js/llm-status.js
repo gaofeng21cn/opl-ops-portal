@@ -1,6 +1,6 @@
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v20";
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v20";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v20";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v21";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v21";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v21";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
@@ -379,8 +379,14 @@ export function createLlmStatusView({
     const kvCapTxt = cm.kvTokensTotal > 0 ? ` / ${fmtCompactTokens(cm.kvTokensTotal)}` : "";
     const c3Val = el("div", `llm-kpi-card__val${kvLevel ? ` is-${kvLevel}` : ""}`, `${fmtNum(kvPct, 2, "%")}${kvCapTxt}`);
     const c3Pills = el("div", "llm-kpi-card__pills");
+    const hasReqHit = Number.isFinite(cm.prefixRequestHitPct);
+    if (hasReqHit) {
+      const reqCls = cm.prefixRequestHitPct >= 85 ? "obs-badge obs-badge--ok" : "obs-badge obs-badge--accent";
+      c3Pills.appendChild(el("span", reqCls, `请求命中 ${fmtNum(cm.prefixRequestHitPct, 1, "%")}`));
+    }
     if (Number.isFinite(cm.prefixHitPct)) {
-      c3Pills.appendChild(el("span", "obs-badge obs-badge--accent", `引擎前缀命中 ${fmtNum(cm.prefixHitPct, 1, "%")}`));
+      const tokLabel = hasReqHit ? "Token 复用" : "引擎前缀命中";
+      c3Pills.appendChild(el("span", "obs-badge obs-badge--accent", `${tokLabel} ${fmtNum(cm.prefixHitPct, 1, "%")}`));
     }
     if (Number.isFinite(cm.routerCacheHitPct)) {
       c3Pills.appendChild(el("span", "obs-badge", `路由亲和 ${fmtNum(cm.routerCacheHitPct, 1, "%")}`));

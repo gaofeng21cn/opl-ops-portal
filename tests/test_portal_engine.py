@@ -3752,6 +3752,12 @@ class PortalEngineTests(unittest.TestCase):
                                 "e2eP95Sec": 9.8,
                                 "e2eSampleCount5m": 12,
                             },
+                            "cacheAndMemory": {
+                                "kvUsageAvgPct": 12.4,
+                                "prefixHitPct": 24.5,
+                                "prefixRequestHitPct": 99.2,
+                                "routerCacheHitPct": 88.4,
+                            },
                             "diagnostics": {
                                 "items": [
                                     {
@@ -3865,6 +3871,7 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertEqual(adm_body["collector_host"], "ops-ctrl-01")
                     self.assertEqual(adm_body["snapshot"]["service"]["internalEndpoint"], ep_val)
                     self.assertEqual(adm_body["snapshot"]["latency"]["streamingTtftTailRatio"], 1.82)
+                    self.assertEqual(adm_body["snapshot"]["cacheAndMemory"]["prefixRequestHitPct"], 99.2)
                     self.assertEqual(len(adm_body["snapshot"]["sources"]), 1)
                     self.assertIsNotNone(adm_body["snapshot"]["diagnostics"])
                     self.assertIsNotNone(adm_body["snapshot"]["gateway"])
@@ -3893,6 +3900,7 @@ class PortalEngineTests(unittest.TestCase):
                     self.assertIsNone(mem_body["snapshot"]["diagnostics"])
                     self.assertEqual(mem_body["snapshot"]["sources"], [])
                     self.assertIsNone(mem_body["snapshot"]["gateway"])
+                    self.assertEqual(mem_body["snapshot"]["cacheAndMemory"]["prefixRequestHitPct"], 99.2)
                     self.assertNotIn("198.51.100.42", json.dumps(mem_body))
                     self.assertNotIn("198.51.100.11", json.dumps(mem_body))
 
