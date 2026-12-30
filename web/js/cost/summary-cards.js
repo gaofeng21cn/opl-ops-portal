@@ -11,7 +11,7 @@ import {
   makeSplitBar,
   renderDeltaBadge,
   svgEl,
-} from "./format.js?v=20261230v26";
+} from "./format.js?v=20261230v27";
 
 export function renderRateDrawer({ rateDrawerOpen, cloudCost, sym, onClose }) {
   if (!rateDrawerOpen || !cloudCost) return null;
@@ -480,6 +480,8 @@ export function renderPersonalCostSpotlight({
   const myLiveHold = Number(me.liveHoldCards) || 0;
   const sq = me.storageQuota && typeof me.storageQuota === "object" ? me.storageQuota : null;
   const sqPct = Number(sq?.usedPct) || 0;
+  const myGov = me.governance && typeof me.governance === "object" ? me.governance : null;
+  const myBud = (myGov?.budget && typeof myGov.budget === "object" ? myGov.budget : null) || (me.budget && typeof me.budget === "object" ? me.budget : null);
 
   const myCard = el("div", "compute-my-card cost-my-spotlight");
   const myTop = el("div", "compute-my-top");
@@ -489,6 +491,19 @@ export function renderPersonalCostSpotlight({
   myWho.appendChild(
     el("span", "badge badge-neutral", `${fmtWindowLabel(activeWinKey)} #${myIdx + 1} / ${rankedAll.length}`),
   );
+  if (myGov || myBud) {
+    const expTag = myGov?.expiryLabel || "长期";
+    const budTag = myBud && Number(myBud.budgetYuan) > 0
+      ? `额度 ${fmtYuan(myBud.spentYuan, sym)}/${fmtYuan(myBud.budgetYuan, sym)}${myBud.includeToken ? "" : "（不含Token）"}`
+      : "预算不限";
+    const govTone = myBud && (myBud.blocked || ["warn", "exceeded", "expired"].includes(String(myBud.state || "")))
+      ? "badge-warn"
+      : "badge-neutral";
+    myWho.appendChild(el("span", `badge ${govTone}`, `${expTag} · ${budTag}`));
+    if (myGov?.qosBoost) {
+      myWho.appendChild(el("span", "badge badge-accent", `+提权 ${myGov.qosBoost.summary || "临时"}`));
+    }
+  }
   const myDelta = renderDeltaBadge(mb.vs30dPct, false);
   if (myDelta) myWho.appendChild(myDelta);
   myTop.appendChild(myWho);
@@ -572,7 +587,13 @@ export function renderPersonalCostSpotlight({
 
   let advice = "";
   let adviceTone = "";
-  if (myLiveHold > 0) {
+  if (myBud && myBud.blocked) {
+    advice = `课题「${myBud.label || myBud.policyId || "当前周期"}」${myBud.state === "expired" ? "使用周期已到期" : `等效额度已用尽（${fmtYuan(myBud.spentYuan, sym)} / ${fmtYuan(myBud.budgetYuan, sym)}）`}，已暂停提交新作业（在跑作业不受影响）。`;
+    adviceTone = "is-warn";
+  } else if (myBud && ["warn", "exceeded", "expired"].includes(String(myBud.state || ""))) {
+    advice = `周期额度提醒：已用 ${fmtYuan(myBud.spentYuan, sym)} / ${fmtYuan(myBud.budgetYuan, sym)}（${Number(myBud.usedPct || 0).toFixed(1)}%${myBud.includeToken ? "" : "，不含外部网关 Token"}），请合理规划资源。`;
+    adviceTone = "is-warn";
+  } else if (myLiveHold > 0) {
     advice = `当前实时检测到 ${myLiveHold} 张加速卡处于低算力占显存状态（算力 ≤5%），如训练/调试已暂停建议及时释放卡位。`;
     adviceTone = "is-warn";
   } else if (sq && sqPct >= 80) {

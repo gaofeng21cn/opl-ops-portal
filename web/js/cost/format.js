@@ -16,13 +16,14 @@ export const VALID_FILTERS = new Set([
   "collab_trusted",
   "collab_ext",
 ]);
-export const VALID_SORTS = new Set(["cost", "user", "compute", "storage", "token"]);
+export const VALID_SORTS = new Set(["cost", "user", "compute", "storage", "governance", "token"]);
 
 export const SORT_COL_LABELS = {
   user: "成员姓名",
   cost: "周期总成本",
   compute: "算力用量",
   storage: "存储用量",
+  governance: "周期与额度",
   token: "Token 用量",
 };
 

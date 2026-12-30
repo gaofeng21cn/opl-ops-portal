@@ -1,4 +1,4 @@
-import { fmtWindowLabel, getUserDisplayParts } from "./format.js?v=20261230v26";
+import { fmtWindowLabel, getUserDisplayParts } from "./format.js?v=20261230v27";
 
 export function csvEscapeCell(val, protectFormula = false) {
   let s = String(val ?? "");
@@ -31,6 +31,11 @@ export function downloadLedgerCsv(rows, activeWinKey, getBilling, sym, hasTokenC
     `当前占盘月折算(${sym}/月)`,
     "共享池配额上限(GiB)",
     "共享池配额使用率(%)",
+    "账号周期",
+    "预算模式",
+    `预算上限(${sym})`,
+    `周期已用(${sym})`,
+    "临时提权",
     `低算力空占折算(${sym})`,
     "低算力空占卡时",
     "加速卡总卡时",
@@ -44,6 +49,9 @@ export function downloadLedgerCsv(rows, activeWinKey, getBilling, sym, hasTokenC
     const ub = getBilling(u) || {};
     const compY = (Number(ub.cpuYuan) || 0) + (Number(ub.gpuYuan) || 0);
     const sq = u?.storageQuota && typeof u.storageQuota === "object" ? u.storageQuota : null;
+    const gov = u?.governance && typeof u.governance === "object" ? u.governance : null;
+    const bud = (gov?.budget && typeof gov.budget === "object" ? gov.budget : null) || (u?.budget && typeof u.budget === "object" ? u.budget : null);
+    const boost = gov?.qosBoost && typeof gov.qosBoost === "object" ? gov.qosBoost : null;
     const vals = [
       csvEscapeCell(p.displayName, true),
       csvEscapeCell(p.userId, true),
@@ -67,6 +75,11 @@ export function downloadLedgerCsv(rows, activeWinKey, getBilling, sym, hasTokenC
       (Number(ub.storageMonthlyYuan) || 0).toFixed(2),
       sq?.quotaGib ?? "",
       sq?.usedPct ?? "",
+      csvEscapeCell(gov?.expiryLabel || "长期", true),
+      csvEscapeCell(bud ? (bud.blocked ? "已停单" : bud.action === "hard_stop" ? "硬上限" : "软预警") : "预算不限", true),
+      bud && Number(bud.budgetYuan) > 0 ? Number(bud.budgetYuan).toFixed(2) : "",
+      bud && Number(bud.budgetYuan) > 0 ? Number(bud.spentYuan).toFixed(2) : "",
+      csvEscapeCell(boost ? `${boost.summary || boost.qos || "临时"}${boost.expiresAt ? ` 至${String(boost.expiresAt).slice(0, 10)}` : ""}` : "", true),
       (Number(ub.idleGpuWasteYuan) || 0).toFixed(2),
       (Number(ub.idleGpuHours) || 0).toFixed(2),
       (Number(ub.gpuHoursTotal) || 0).toFixed(2),
