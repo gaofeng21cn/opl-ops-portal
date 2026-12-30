@@ -13,13 +13,13 @@ import {
   VALID_FILTERS,
   VALID_SORTS,
   VALID_WINDOWS,
-} from "./cost/format.js?v=20261230v27";
-import { appendLedgerGovernanceAndTable } from "./cost/ledger-table.js?v=20261230v27";
+} from "./cost/format.js?v=20261230v28";
+import { appendLedgerGovernanceAndTable } from "./cost/ledger-table.js?v=20261230v28";
 import {
   appendCostOverviewBlocks,
   renderPersonalCostSpotlight,
   renderRateDrawer,
-} from "./cost/summary-cards.js?v=20261230v27";
+} from "./cost/summary-cards.js?v=20261230v28";
 
 export {
   compactVolumeLabel,
