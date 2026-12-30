@@ -1,6 +1,6 @@
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261230v24";
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261230v24";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261230v24";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261230v25";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261230v25";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261230v25";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
@@ -33,11 +33,12 @@ const USER_CHANNEL_FILTERS = [
 ];
 
 const USER_SORT_MODES = [
-  { id: "live", label: "实时活跃" },
-  { id: "reqs1h", label: "近1h请求" },
-  { id: "reqs24h", label: "近24h请求" },
-  { id: "tokens24h", label: "近24h Token" },
-  { id: "speedAsc", label: "单流最慢" },
+  { id: "live", label: "实时活跃", adminOnly: false },
+  { id: "reqs1h", label: "近1h请求", adminOnly: false },
+  { id: "tokens24h", label: "近24h Token", adminOnly: false },
+  { id: "cost24h", label: "24h费用", adminOnly: true },
+  { id: "reqs24h", label: "近24h请求", adminOnly: false },
+  { id: "speedAsc", label: "单流最慢", adminOnly: false },
 ];
 
 const USER_CHANNEL_LABELS = {
@@ -70,6 +71,36 @@ function fmtNum(val, digits = 1, suffix = "") {
   return `${num.toFixed(digits)}${suffix}`;
 }
 
+function fmtInt(val) {
+  const num = Math.round(Number(val) || 0);
+  if (!Number.isFinite(num)) return "0";
+  return num.toLocaleString("en-US");
+}
+
+function fmtUsd2(val) {
+  if (val === null || val === undefined || val === "") return "--";
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return "--";
+  if (num === 0) return "$0.00";
+  if (num < 0.005) return "<$0.01";
+  return `$${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function fmtActiveDurationMins(mins) {
+  const m = Math.round(Number(mins) || 0);
+  if (m <= 0) return "";
+  if (m < 60) return `${m}m`;
+  const h = m / 60;
+  return `${h >= 10 ? h.toFixed(0) : h.toFixed(1)}h`;
+}
+
+function fmtTpsClamp(val, digits = 1) {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return "--";
+  if (num >= 499.95) return "≥500 tok/s";
+  return `${num.toFixed(digits)} tok/s`;
+}
+
 function fmtCompactTokens(val) {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return "--";
@@ -97,11 +128,33 @@ function classifyStreamSpeedLevel(tps) {
   return "danger";
 }
 
+function classifyUserRoleTone(roleTag, isExternal) {
+  if (isExternal) return "is-external";
+  const r = String(roleTag || "").trim();
+  if (r === "PI" || r === "管理员") return "is-pi";
+  if (r.includes("联合") || r.includes("非本组")) return "is-collab";
+  return "is-member";
+}
+
 function fmtTtftCompact(ms) {
   const num = Number(ms);
   if (!Number.isFinite(num) || num <= 0) return "--";
   if (num < 1000) return `${Math.round(num)} ms`;
   return `${(num / 1000).toFixed(1)}s`;
+}
+
+function shortenSectionJumpLabel(title) {
+  const raw = String(title || "").trim();
+  if (!raw) return "";
+  const parts = raw.split(/[：:]/).map((s) => s.trim()).filter(Boolean);
+  let head = parts[0] || raw;
+  if (/^管理员(?:视图|专享)?$/.test(head) && parts[1]) {
+    const sub = parts[1].split(/[、，,]/)[0].split("与")[0].trim();
+    head = `管理 · ${sub}`;
+  } else if (parts.length === 1 && head.length > 12 && head.includes("与")) {
+    head = head.split("与")[0].trim();
+  }
+  return head.length > 17 ? `${head.slice(0, 16)}…` : head;
 }
 
 function normalizeHeroStateLabel(rawLabel) {
@@ -244,6 +297,7 @@ export function createLlmStatusView({
   let dashboardError = "";
   let selectedRange = "1h";
   let diagFilter = "all";
+  let showHealthyDiagDetails = false;
   let sourceSort = "inflight";
   let sourceQuery = "";
   let userFilter = "all";
@@ -258,6 +312,8 @@ export function createLlmStatusView({
   let userTableBodyEl = null;
   let userCountMetaEl = null;
   let userSearchInputEl = null;
+  let userChannelSegEl = null;
+  let userResetBtnEl = null;
   let sourceTableBodyEl = null;
   let sourceCountMetaEl = null;
   let syncAgeSpanEl = null;
@@ -464,7 +520,7 @@ export function createLlmStatusView({
     const c1 = el("article", "llm-kpi-card is-accent");
     const c1Head = el("div", "llm-kpi-card__head");
     c1Head.append(
-      el("span", "llm-kpi-card__title", "实时推理吞吐"),
+      el("span", "llm-kpi-card__title", "实时推理总吞吐"),
       el(
         "span",
         tp.waitingRequests > 0 ? "obs-badge obs-badge--warn" : "obs-badge obs-badge--accent",
@@ -484,13 +540,15 @@ export function createLlmStatusView({
     );
     if (Number.isFinite(tp.perStreamDecodeTokPerSec) && tp.perStreamDecodeTokPerSec > 0) {
       const spdLvl = classifyStreamSpeedLevel(tp.perStreamDecodeTokPerSec);
+      const isHeavyBatch = (tp.runningRequests || 0) >= 8;
+      const spdPrefix = isHeavyBatch ? "负载均流" : "单流";
       const spdBadge = el(
         "span",
         `obs-badge${spdLvl ? ` obs-badge--${spdLvl}` : ""}`,
-        `单流 ${fmtNum(tp.perStreamDecodeTokPerSec, 1)} tok/s`,
+        `${spdPrefix} ${fmtTpsClamp(tp.perStreamDecodeTokPerSec)}`,
       );
       const tpotInfo = Number.isFinite(tp.tpotAvgMs) && tp.tpotAvgMs > 0 ? `（TPOT ${fmtNum(tp.tpotAvgMs, 1, " ms/tok")}）` : "";
-      spdBadge.title = `本地引擎单流解码速度${tpotInfo} · 来源：${tp.perStreamSource || "auto"}`;
+      spdBadge.title = `全引擎活跃流平均解码速度${tpotInfo} · 快车道半机单流见下方实例卡`;
       c1Split.appendChild(spdBadge);
     }
     c1Mid.append(c1Val, createProgressMeter(peakRatio, ""), c1Split);
@@ -498,10 +556,10 @@ export function createLlmStatusView({
     const peakTxt = Number.isFinite(tp.peak24hTokPerSec)
       ? `24h 峰值 ${formatMetricValue(tp.peak24hTokPerSec, "tokps")}`
       : "24h 峰值统计中";
-    c1Foot.textContent = `${peakTxt} · 近5m ${tp.requests5m || 0} 次 / 近1h ${tp.requests1h || 0} 次调用`;
+    c1Foot.textContent = `${peakTxt} · 近5m ${fmtInt(tp.requests5m || 0)} 次 / 近1h ${fmtInt(tp.requests1h || 0)} 次`;
     c1.append(c1Head, c1Mid, c1Foot);
 
-    // Card 2: Streaming TTFT (p50/p95 + Tail Ratio) & Batch E2E + Goodput
+    // Card 2: Streaming TTFT (p50/p95 + Tail Ratio) & Batch E2E + 5m Goodput
     const c2 = el("article", "llm-kpi-card is-teal");
     const c2Head = el("div", "llm-kpi-card__head");
     const goodput = tp.goodputPct5m;
@@ -513,10 +571,10 @@ export function createLlmStatusView({
           : goodput < 98.5
             ? "obs-badge obs-badge--warn"
             : "obs-badge obs-badge--ok";
-    c2Head.append(
-      el("span", "llm-kpi-card__title", "流式首字响应 & 有效产出"),
-      el("span", gpCls, Number.isFinite(goodput) ? `Goodput ${fmtNum(goodput, 1, "%")}` : "5m 静默空闲"),
-    );
+    const gpBadge = el("span", gpCls, Number.isFinite(goodput) ? `5m 有效 ${fmtNum(goodput, 1, "%")}` : "5m 空闲");
+    gpBadge.title = "近 5 分钟 HTTP 2xx 有效响应占比 (Goodput)";
+    c2Head.append(el("span", "llm-kpi-card__title", "首字响应与有效率"), gpBadge);
+
     const c2Mid = el("div", "llm-kpi-card__mid");
     let ttftHeadline = "空闲待命";
     if (lat.streamingSampleCount5m > 0 && Number.isFinite(lat.streamingTtftP50Ms)) {
@@ -534,22 +592,32 @@ export function createLlmStatusView({
         el(
           "span",
           ratioWarn ? "obs-badge obs-badge--warn" : "obs-badge",
-          `首字长尾比 ${fmtNum(lat.streamingTtftTailRatio, 2, "×")}`,
+          `长尾比 ${fmtNum(lat.streamingTtftTailRatio, 2, "×")}`,
         ),
       );
     }
+    const prioSources = Array.isArray(snap.sources)
+      ? snap.sources.filter((s) => s.lane === "priority" && Number.isFinite(s.streamingTtftP95Ms) && (s.reqs1h || 0) >= 5)
+      : [];
+    const bestPrioP95 = prioSources.length > 0 ? Math.max(...prioSources.map((s) => s.streamingTtftP95Ms)) : null;
+    if (bestPrioP95 !== null && Number.isFinite(lat.streamingTtftP95Ms) && lat.streamingTtftP95Ms > bestPrioP95 * 1.35) {
+      c2Pills.appendChild(el("span", "obs-badge obs-badge--accent", `快车道 p95 ${fmtTtftCompact(bestPrioP95)}`));
+    }
     if (lat.e2eSampleCount5m > 0 && Number.isFinite(lat.e2eP95Sec)) {
       c2Pills.appendChild(
-        el("span", "obs-badge", `整包 E2E p50 ${fmtNum(lat.e2eP50Sec, 1, "s")} / p95 ${fmtNum(lat.e2eP95Sec, 1, "s")}`),
+        el("span", "obs-badge", `整包 p50 ${fmtNum(lat.e2eP50Sec, 1, "s")} / p95 ${fmtNum(lat.e2eP95Sec, 1, "s")}`),
       );
     } else {
       c2Pills.appendChild(
-        el("span", "obs-badge", `5m 流式样本 ${lat.streamingSampleCount5m || 0} · 整包 ${lat.e2eSampleCount5m || 0}`),
+        el("span", "obs-badge", `5m 流式 ${lat.streamingSampleCount5m || 0} 笔 · 整包 ${lat.e2eSampleCount5m || 0} 笔`),
       );
     }
     c2Mid.append(c2Val, createProgressMeter(Number.isFinite(goodput) ? gpPct : 0, gpLvl), c2Pills);
     const c2Foot = el("div", "llm-kpi-card__foot");
-    c2Foot.textContent = `近1h 异常统计：499 断连 ${lat.disconnect499Count1h || 0} · 429 限流 ${lat.throttle429Count1h || 0} · 5xx 错误 ${lat.error5xxCount1h || 0}`;
+    const err5xx1h = lat.error5xxCount1h || 0;
+    const err5xx5m = lat.error5xxCount5m || 0;
+    const err5xxTxt = err5xx1h > 0 && err5xx5m === 0 ? `5xx ${err5xx1h} (近5m 0)` : `5xx ${err5xx1h}`;
+    c2Foot.textContent = `近1h 异常：499 断连 ${lat.disconnect499Count1h || 0} · 429 限流 ${lat.throttle429Count1h || 0} · ${err5xxTxt}`;
     c2.append(c2Head, c2Mid, c2Foot);
 
     // Card 3: GPU KV Cache Pool, Prefix Cache Affinity & CPU ZKV1 Lossless Pool
@@ -562,18 +630,18 @@ export function createLlmStatusView({
     const c3 = el("article", "llm-kpi-card is-ok");
     const c3Head = el("div", "llm-kpi-card__head");
     const preempt1h = cm.preemptions1h || 0;
-    c3Head.append(
-      el("span", "llm-kpi-card__title", "KV 显存池与多级前缀复用"),
-      el(
-        "span",
-        preempt1h > 0 ? "obs-badge obs-badge--warn" : "obs-badge obs-badge--ok",
-        preempt1h > 0 ? `近1h 抢占 ${preempt1h}` : "零抢占 0 Preempt",
-      ),
+    const preemptBadge = el(
+      "span",
+      preempt1h > 0 ? "obs-badge obs-badge--warn" : "obs-badge obs-badge--ok",
+      preempt1h > 0 ? `近1h 抢占 ${preempt1h}` : "零抢占",
     );
+    preemptBadge.title = "KV 显存不足导致的重计算抢占次数 (0 Preempt 为最佳)";
+    c3Head.append(el("span", "llm-kpi-card__title", "KV 显存与前缀复用"), preemptBadge);
+
     const c3Mid = el("div", "llm-kpi-card__mid");
     const kvHeadline =
-      kvPct <= 0.01 && kvCachedPct > 0
-        ? `驻留 ${fmtNum(kvCachedPct, 1, "%")} · ${fmtCompactTokens(cm.kvTokensCached)}`
+      kvCachedPct > 0
+        ? `活跃 ${fmtNum(kvPct, 2, "%")} · 驻留 ${fmtNum(kvCachedPct, 1, "%")}`
         : `${fmtNum(kvPct, 2, "%")} / ${fmtCompactTokens(cm.kvTokensTotal)}`;
     const c3Val = el("div", `llm-kpi-card__val llm-kpi-card__val--compact${kvLevel ? ` is-${kvLevel}` : ""}`, kvHeadline);
     const c3Pills = el("div", "llm-kpi-card__pills");
@@ -592,7 +660,10 @@ export function createLlmStatusView({
     c3Mid.append(c3Val, createProgressMeter(kvPct, kvLevel, kvCachedPct), c3Pills);
     const c3Foot = el("div", "llm-kpi-card__foot");
     const zkvParts = [];
-    if (cm.kvTokensTotal > 0) zkvParts.push(`总池 ${fmtCompactTokens(cm.kvTokensTotal)} (活跃 ${fmtNum(kvPct, 2, "%")})`);
+    if (cm.kvTokensTotal > 0) {
+      const cachedNote = cm.kvTokensCached > 0 ? ` (驻留 ${fmtCompactTokens(cm.kvTokensCached)})` : "";
+      zkvParts.push(`总池 ${fmtCompactTokens(cm.kvTokensTotal)}${cachedNote}`);
+    }
     if (Number.isFinite(cm.hostKvDramGib)) zkvParts.push(`DRAM ${fmtNum(cm.hostKvDramGib, 1, " GiB")}`);
     if (Number.isFinite(cm.zkvCompressionRatio) && cm.zkvCompressionRatio > 0) {
       zkvParts.push(`ZKV1 ${fmtNum(cm.zkvCompressionRatio, 2, "×")}`);
@@ -612,11 +683,11 @@ export function createLlmStatusView({
     const c4Head = el("div", "llm-kpi-card__head");
     const seleneOk = cm.seleneReady !== false && seleneErr === 0;
     c4Head.append(
-      el("span", "llm-kpi-card__title", "架构零盘等待 & Selene 缓存"),
+      el("span", "llm-kpi-card__title", "零盘等待与共享池"),
       el(
         "span",
         seleneOk ? "obs-badge obs-badge--ok" : "obs-badge obs-badge--danger",
-        cm.seleneReady === false ? "Selene 未就绪" : `Selene 就绪 · ${cm.seleneSessions || 0} 会话`,
+        cm.seleneReady === false ? "Selene 未就绪" : `Selene · ${cm.seleneSessions || 0} 会话`,
       ),
     );
     const c4Mid = el("div", "llm-kpi-card__mid");
@@ -637,7 +708,7 @@ export function createLlmStatusView({
     if (seleneErr > 0) {
       c4Pills.appendChild(el("span", "obs-badge obs-badge--danger", `写入错误 ${seleneErr}`));
     }
-    c4Mid.append(c4Val, createProgressMeter( diskWaitPct > 0 ? diskWaitPct : 0, diskWaitLevel, seleneDramPct ), c4Pills);
+    c4Mid.append(c4Val, createProgressMeter(diskWaitPct > 0 ? diskWaitPct : 0, diskWaitLevel, seleneDramPct), c4Pills);
     const c4Foot = el("div", "llm-kpi-card__foot");
     const shmTxt = Number.isFinite(hw.shmUsedPct)
       ? `/dev/shm ${fmtNum(hw.shmUsedPct, 1, "%")} (${fmtNum(hw.shmUsedGib, 0)}/${fmtNum(hw.shmTotalGib, 0)} GiB)`
@@ -735,9 +806,10 @@ export function createLlmStatusView({
         "",
         `实时解码 ${fmtNum(rep.decodeTokPerSec, 1)} tok/s / 预填 ${fmtNum(rep.prefillTokPerSec, 1)} tok/s`,
       );
-      const streamSpd = Number.isFinite(rep.perStreamDecodeTokPerSec) && rep.perStreamDecodeTokPerSec > 0
-        ? `${fmtNum(rep.perStreamDecodeTokPerSec, 1)} tok/s`
-        : "待采样";
+      const streamSpd =
+        Number.isFinite(rep.perStreamDecodeTokPerSec) && rep.perStreamDecodeTokPerSec > 0
+          ? fmtTpsClamp(rep.perStreamDecodeTokPerSec)
+          : "待采样";
       const spdLvl = classifyStreamSpeedLevel(rep.perStreamDecodeTokPerSec);
       addMetricCell(
         "单流解码速率",
@@ -780,9 +852,9 @@ export function createLlmStatusView({
       rFoot.appendChild(el("span", "llm-replica-card__foot-lbl", "路由分发"));
       const routePills = el("div", "llm-route-pills");
       routePills.append(
-        el("span", "llm-route-pill", `亲和 ${rep.routeCacheHits || 0}`),
-        el("span", "llm-route-pill", `均衡 ${rep.routeLeastLoad || 0}`),
-        el("span", "llm-route-pill", `溢出 ${rep.routeSpillover || 0}`),
+        el("span", "llm-route-pill", `亲和 ${fmtInt(rep.routeCacheHits || 0)}`),
+        el("span", "llm-route-pill", `均衡 ${fmtInt(rep.routeLeastLoad || 0)}`),
+        el("span", "llm-route-pill", `溢出 ${fmtInt(rep.routeSpillover || 0)}`),
       );
       rFoot.appendChild(routePills);
 
@@ -870,8 +942,14 @@ export function createLlmStatusView({
     );
     const subParts = [];
     if (qos.activeTierLabel) subParts.push(`当前：${qos.activeTierLabel}`);
-    subParts.push(`动态总上限 ${qos.batchEffectiveCap || 0}`);
-    if (qos.batchPerIpCap) subParts.push(`单节点上限 ${qos.batchPerIpCap}`);
+    const effCapVal = qos.batchEffectiveCap || 0;
+    const baseCapVal = qos.batchBaseCap || 0;
+    if (split.hasSplit && baseCapVal > effCapVal) {
+      subParts.push(`当前批上限 ${effCapVal} (满借 ${baseCapVal})`);
+    } else {
+      subParts.push(`当前批上限 ${effCapVal}`);
+    }
+    if (qos.batchPerIpCap) subParts.push(`单节点 ≤${qos.batchPerIpCap}`);
     head.append(headTop, el("div", "llm-stage-head__sub", subParts.join(" · ")));
     card.appendChild(head);
 
@@ -967,6 +1045,8 @@ export function createLlmStatusView({
     const tiers = Array.isArray(qos.scheduleTiers) ? qos.scheduleTiers : [];
     if (tiers.length > 0) {
       const tierGrid = el("div", "llm-tier-grid");
+      const maxKeyLbl = split.hasSplit ? "满借上限" : "总上限";
+      const minKeyLbl = split.hasSplit ? "n1保底" : "保底";
       for (const t of tiers) {
         const tc = el("div", `llm-tier-card${t.isCurrent ? " is-current" : ""}`);
         const tHead = el("div", "llm-tier-card__head");
@@ -981,9 +1061,9 @@ export function createLlmStatusView({
         const tWin = el("div", "llm-tier-card__win", `时段 ${t.window || "--"}`);
         const tSpecs = el("div", "llm-tier-card__specs");
         for (const [kLbl, vNum] of [
-          ["总上限", t.baseCap],
-          ["保底", t.minCap],
-          ["单机", t.perIpCap],
+          [maxKeyLbl, t.baseCap],
+          [minKeyLbl, t.minCap],
+          ["单节点", t.perIpCap],
         ]) {
           const sp = el("div", "llm-tier-spec");
           sp.append(el("span", "llm-tier-spec__k", kLbl), el("strong", "llm-tier-spec__v", String(vNum ?? "--")));
@@ -1083,6 +1163,57 @@ export function createLlmStatusView({
     return section;
   }
 
+  function buildFullDiagCard(item) {
+    const sev = item.severity || "healthy";
+    const dCard = el("article", `llm-diag-card is-${sev}`);
+
+    const dHead = el("div", "llm-diag-card__head");
+    const badgeCls =
+      sev === "critical"
+        ? "obs-badge obs-badge--danger"
+        : sev === "warning"
+          ? "obs-badge obs-badge--warn"
+          : sev === "opportunity"
+            ? "obs-badge obs-badge--accent"
+            : "obs-badge obs-badge--ok";
+    const titleLine = el("div", "llm-diag-card__badges");
+    titleLine.append(
+      el("span", badgeCls, item.statusLabel),
+      el("span", "compute-hw-chip", item.category),
+    );
+    for (const pill of item.metricPills || []) {
+      titleLine.appendChild(el("span", "obs-matcher-chip", pill));
+    }
+    const dTitle = el("h3", "llm-diag-card__title", item.title);
+    dHead.append(titleLine, dTitle);
+
+    const dBody = el("div", "llm-diag-card__rows");
+    const makeRow = (label, content) => {
+      const r = el("div", "llm-diag-row");
+      const k = el("span", "llm-diag-row__k", label);
+      const v = el("div", "llm-diag-row__v");
+      renderCodeRichText(v, content || "--");
+      r.append(k, v);
+      return r;
+    };
+    dBody.append(
+      makeRow("量化依据", item.evidence),
+      makeRow("调优建议", item.action),
+      makeRow("预期收益", item.benefit),
+    );
+
+    dCard.append(dHead, dBody);
+    return dCard;
+  }
+
+  function rebuildDiagnosticsHost() {
+    if (diagSectionHostEl && statusPayload?.snapshot) {
+      diagSectionHostEl.replaceChildren();
+      const rebuilt = renderDiagnosticsCard(statusPayload.snapshot);
+      if (rebuilt) diagSectionHostEl.appendChild(rebuilt);
+    }
+  }
+
   function renderDiagnosticsCard(snap) {
     const diag = snap.diagnostics;
     if (snap.adminRedacted || !diag || !Array.isArray(diag.items)) return null;
@@ -1094,13 +1225,22 @@ export function createLlmStatusView({
     const left = el("div", "llm-advisor-head-left");
     const h2 = el("h2", "obs-section__title", "「潜在优化空间」自动体检卡");
     const adminTag = el("span", "obs-badge obs-badge--accent", "管理员诊断 · 零 Token 规则引擎");
-    const countTag = el(
-      "span",
-      sum.actionableCount > 0 ? "obs-badge obs-badge--warn" : "obs-badge obs-badge--ok",
+    const hasUrgent = (sum.criticalCount || 0) > 0;
+    const hasWarn = (sum.warningCount || 0) > 0;
+    const countCls = hasUrgent
+      ? "obs-badge obs-badge--danger"
+      : hasWarn
+        ? "obs-badge obs-badge--warn"
+        : sum.actionableCount > 0
+          ? "obs-badge obs-badge--accent"
+          : "obs-badge obs-badge--ok";
+    const countLabel =
       sum.actionableCount > 0
-        ? `发现 ${sum.actionableCount} 项关注/调优建议 · ${sum.healthyCount || 0} 项健康`
-        : `全部 ${sum.healthyCount || diag.items.length} 项核心体检达标`,
-    );
+        ? hasUrgent || hasWarn
+          ? `待关注/可调优 ${sum.actionableCount} 项 · 已达标 ${sum.healthyCount || 0} 项`
+          : `可调优空间 ${sum.actionableCount} 项 · 已达标 ${sum.healthyCount || 0} 项`
+        : `全部 ${sum.healthyCount || diag.items.length} 项核心体检达标`;
+    const countTag = el("span", countCls, countLabel);
     left.append(h2, adminTag, countTag);
 
     const seg = el("div", "obs-seg");
@@ -1112,22 +1252,97 @@ export function createLlmStatusView({
       btn.addEventListener("click", () => {
         if (diagFilter === f.id) return;
         diagFilter = f.id;
-        if (diagSectionHostEl && statusPayload?.snapshot) {
-          diagSectionHostEl.replaceChildren();
-          const rebuilt = renderDiagnosticsCard(statusPayload.snapshot);
-          if (rebuilt) diagSectionHostEl.appendChild(rebuilt);
-        }
+        rebuildDiagnosticsHost();
       });
       seg.appendChild(btn);
     }
     head.append(left, seg);
     section.appendChild(head);
 
-    const filtered = diag.items.filter((it) => {
-      if (diagFilter === "actionable") return it.severity !== "healthy";
-      if (diagFilter === "healthy") return it.severity === "healthy";
-      return true;
-    });
+    const actionableItems = diag.items.filter((it) => it.severity !== "healthy");
+    const healthyItems = diag.items.filter((it) => it.severity === "healthy");
+
+    // Signal-first layout in "all" view when actionable findings exist:
+    // keep actionable cards front-and-center and fold passed baselines into a compact summary strip.
+    if (diagFilter === "all" && actionableItems.length > 0 && healthyItems.length > 0) {
+      const actGrid = el(
+        "div",
+        `llm-diag-grid${actionableItems.length === 3 ? " is-three-col" : actionableItems.length === 1 ? " is-single-col" : ""}`,
+      );
+      for (const item of actionableItems) {
+        actGrid.appendChild(buildFullDiagCard(item));
+      }
+      section.appendChild(actGrid);
+
+      const passTray = el("div", "llm-diag-pass-tray");
+      const passHead = el("div", "llm-diag-pass-tray__head");
+      const passTitleGrp = el("div", "llm-inline-badges");
+      passTitleGrp.append(
+        el("span", "obs-badge obs-badge--ok", `✓ ${healthyItems.length} 项核心基线达标`),
+        el("span", "obs-card__meta", "内存零盘等待、显存并发与前缀亲和均处于最优区间"),
+      );
+      const toggleBtn = el(
+        "button",
+        "opl-wb-btn llm-presence-jump",
+        showHealthyDiagDetails ? "收起达标详情 ↑" : "展开达标详情 ↓",
+      );
+      toggleBtn.type = "button";
+      toggleBtn.addEventListener("click", () => {
+        showHealthyDiagDetails = !showHealthyDiagDetails;
+        rebuildDiagnosticsHost();
+      });
+      passHead.append(passTitleGrp, toggleBtn);
+      passTray.appendChild(passHead);
+
+      if (showHealthyDiagDetails) {
+        const hGrid = el("div", `llm-diag-grid${healthyItems.length === 3 ? " is-three-col" : ""}`);
+        for (const hItem of healthyItems) {
+          hGrid.appendChild(buildFullDiagCard(hItem));
+        }
+        passTray.appendChild(hGrid);
+      } else {
+        const passColsCls =
+          healthyItems.length === 1
+            ? " is-one-col"
+            : healthyItems.length === 2 || healthyItems.length === 4
+              ? " is-two-col"
+              : "";
+        const strip = el("div", `llm-diag-pass-grid${passColsCls}`);
+        for (const hItem of healthyItems) {
+          const tile = el("button", "llm-diag-pass-tile");
+          tile.type = "button";
+          tile.title = `${hItem.evidence}\n点击展开全部达标详情`;
+          const top = el("div", "llm-diag-pass-tile__top");
+          top.append(
+            el("span", "llm-diag-pass-tile__check", "✓"),
+            el("span", "llm-diag-pass-tile__cat", hItem.category),
+          );
+          const pills = el("div", "llm-diag-pass-tile__pills");
+          for (const p of (hItem.metricPills || []).slice(0, 2)) {
+            pills.appendChild(el("span", "llm-diag-pass-pill", p));
+          }
+          top.appendChild(pills);
+          const ttl = el("div", "llm-diag-pass-tile__title", hItem.title);
+          tile.append(top, ttl);
+          tile.addEventListener("click", () => {
+            showHealthyDiagDetails = true;
+            rebuildDiagnosticsHost();
+          });
+          strip.appendChild(tile);
+        }
+        passTray.appendChild(strip);
+      }
+
+      section.appendChild(passTray);
+      return section;
+    }
+
+    const filtered =
+      diagFilter === "actionable"
+        ? actionableItems
+        : diagFilter === "healthy"
+          ? healthyItems
+          : diag.items;
 
     if (filtered.length === 0) {
       section.appendChild(
@@ -1142,50 +1357,10 @@ export function createLlmStatusView({
       return section;
     }
 
-    const grid = el("div", "llm-diag-grid");
+    const grid = el("div", `llm-diag-grid${filtered.length === 3 ? " is-three-col" : ""}`);
     for (const item of filtered) {
-      const sev = item.severity || "healthy";
-      const dCard = el("article", `llm-diag-card is-${sev}`);
-
-      const dHead = el("div", "llm-diag-card__head");
-      const badgeCls =
-        sev === "critical"
-          ? "obs-badge obs-badge--danger"
-          : sev === "warning"
-            ? "obs-badge obs-badge--warn"
-            : sev === "opportunity"
-              ? "obs-badge obs-badge--accent"
-              : "obs-badge obs-badge--ok";
-      const titleLine = el("div", "llm-diag-card__badges");
-      titleLine.append(
-        el("span", badgeCls, item.statusLabel),
-        el("span", "compute-hw-chip", item.category),
-      );
-      for (const pill of item.metricPills || []) {
-        titleLine.appendChild(el("span", "obs-matcher-chip", pill));
-      }
-      const dTitle = el("h3", "llm-diag-card__title", item.title);
-      dHead.append(titleLine, dTitle);
-
-      const dBody = el("div", "llm-diag-card__rows");
-      const makeRow = (label, content) => {
-        const r = el("div", "llm-diag-row");
-        const k = el("span", "llm-diag-row__k", label);
-        const v = el("div", "llm-diag-row__v");
-        renderCodeRichText(v, content || "--");
-        r.append(k, v);
-        return r;
-      };
-      dBody.append(
-        makeRow("量化依据", item.evidence),
-        makeRow("调优建议", item.action),
-        makeRow("预期收益", item.benefit),
-      );
-
-      dCard.append(dHead, dBody);
-      grid.appendChild(dCard);
+      grid.appendChild(buildFullDiagCard(item));
     }
-
     section.appendChild(grid);
     return section;
   }
@@ -1282,7 +1457,7 @@ export function createLlmStatusView({
       const sharePct = Number.isFinite(src.share1hPct) ? src.share1hPct : 0;
       const reqStack = el("div", "llm-req-share-cell");
       reqStack.append(
-        el("span", "", `${src.reqs5m || 0} / ${src.reqs1h || 0} (${fmtNum(sharePct, 1, "%")})`),
+        el("span", "", `${fmtInt(src.reqs5m || 0)} / ${fmtInt(src.reqs1h || 0)} (${fmtNum(sharePct, 1, "%")})`),
         createProgressMeter(sharePct, ""),
       );
       tdReq.appendChild(reqStack);
@@ -1316,7 +1491,7 @@ export function createLlmStatusView({
       const tdStatus = document.createElement("td");
       tdStatus.dataset.colLabel = "近1h状态与亲和";
       const stWrap = el("div", "llm-status-pills");
-      stWrap.appendChild(el("span", "obs-badge obs-badge--ok", `2xx ${src.status2xx1h || 0}`));
+      stWrap.appendChild(el("span", "obs-badge obs-badge--ok", `2xx ${fmtInt(src.status2xx1h || 0)}`));
       if ((src.status499_1h || 0) > 0) {
         stWrap.appendChild(el("span", "obs-badge obs-badge--warn", `499 ${src.status499_1h}`));
       }
@@ -1386,7 +1561,7 @@ export function createLlmStatusView({
     srcHead.append(titleWrap, controls);
     srcCard.appendChild(srcHead);
 
-    // Source Attribution Overview Strip (eliminates sparse 2-row visual emptiness & highlights traffic structure)
+    // Source Attribution Overview Strip
     if (sources.length > 0) {
       const prioSrcs = sources.filter((s) => s.lane === "priority");
       const batchSrcs = sources.filter((s) => s.lane !== "priority");
@@ -1413,7 +1588,7 @@ export function createLlmStatusView({
       addSumTile(
         "近 1h 车道流量比",
         prioReqs1h + batchReqs1h > 0 ? `批 ${fmtNum(batchShare, 1, "%")}` : "空闲",
-        `Batch ${batchReqs1h} · Priority ${prioReqs1h}`,
+        `Batch ${fmtInt(batchReqs1h)} · Priority ${fmtInt(prioReqs1h)}`,
       );
       addSumTile(
         "最高前缀亲和源",
@@ -1452,7 +1627,6 @@ export function createLlmStatusView({
     srcCard.appendChild(tableWrap);
     populateSourceTableRows(sources);
 
-    // Bottom status rollup bar anchored via margin-top: auto so Left card balances Right Gateway card height
     const tot2xx = sources.reduce((acc, s) => acc + (s.status2xx1h || 0), 0);
     const tot499 = sources.reduce((acc, s) => acc + (s.status499_1h || 0), 0);
     const tot429 = sources.reduce((acc, s) => acc + (s.status429_1h || 0), 0);
@@ -1463,7 +1637,7 @@ export function createLlmStatusView({
       el(
         "span",
         "llm-src-foot-bar__vals",
-        `2xx 成功 ${tot2xx} · 499 客户端断连 ${tot499} · 429 排队限流 ${tot429} · 5xx 异常 ${tot5xx}`,
+        `2xx 成功 ${fmtInt(tot2xx)} · 499 客户端断连 ${tot499} · 429 排队限流 ${tot429} · 5xx 异常 ${tot5xx}`,
       ),
     );
     srcCard.appendChild(srcFoot);
@@ -1540,19 +1714,20 @@ export function createLlmStatusView({
             el(
               "strong",
               `llm-gw-speed-box__val${lvl ? ` is-${lvl}` : ""}`,
-              Number.isFinite(primaryVal) ? `纯解码 ${fmtNum(primaryVal, 1)} tok/s` : "--",
+              Number.isFinite(primaryVal) ? `纯解码 ${fmtTpsClamp(primaryVal)}` : "--",
             ),
           );
           if (Number.isFinite(locSpd.decodeTpsP10)) {
             const p10Lvl = classifyStreamSpeedLevel(locSpd.decodeTpsP10);
+            const p10Txt = locSpd.decodeTpsP10 >= 499.95 ? "P10 ≥500" : `P10 ${fmtNum(locSpd.decodeTpsP10, 1)}`;
             main.appendChild(
-              el("span", `obs-badge${p10Lvl === "warn" || p10Lvl === "danger" ? ` obs-badge--${p10Lvl}` : ""}`, `P10 ${fmtNum(locSpd.decodeTpsP10, 1)}`),
+              el("span", `obs-badge${p10Lvl === "warn" || p10Lvl === "danger" ? ` obs-badge--${p10Lvl}` : ""}`, p10Txt),
             );
           }
           const subParts = [];
           if (Number.isFinite(locSpd.effectiveTpsP50)) subParts.push(`含首字 ${fmtNum(locSpd.effectiveTpsP50, 1)} tok/s`);
           if (Number.isFinite(locSpd.ttftP50Ms)) subParts.push(`首字 ${fmtTtftCompact(locSpd.ttftP50Ms)}`);
-          subParts.push(`${locSpd.samples} 笔流式`);
+          subParts.push(`${fmtInt(locSpd.samples)} 笔流式`);
           box.append(top, main, el("span", "llm-gw-speed-box__sub", subParts.join(" · ")));
           cmpGrid.appendChild(box);
         }
@@ -1571,7 +1746,7 @@ export function createLlmStatusView({
             el(
               "strong",
               `llm-gw-speed-box__val${lvl ? ` is-${lvl}` : ""}`,
-              Number.isFinite(primaryVal) ? `有效 ${fmtNum(primaryVal, 1)} tok/s` : "--",
+              Number.isFinite(primaryVal) ? `有效 ${fmtTpsClamp(primaryVal)}` : "--",
             ),
           );
           if (Number.isFinite(cldSpd.effectiveTpsP10)) {
@@ -1583,7 +1758,7 @@ export function createLlmStatusView({
           const subParts = [];
           if (Number.isFinite(cldSpd.ttftP50Ms)) subParts.push(`首字等待 ${fmtTtftCompact(cldSpd.ttftP50Ms)}`);
           subParts.push("含思考等待");
-          subParts.push(`${cldSpd.samples} 笔流式`);
+          subParts.push(`${fmtInt(cldSpd.samples)} 笔流式`);
           box.append(top, main, el("span", "llm-gw-speed-box__sub", subParts.join(" · ")));
           cmpGrid.appendChild(box);
         }
@@ -1640,8 +1815,8 @@ export function createLlmStatusView({
       const totalFbUsd1h = (gw.fallbackCostUsd1h || 0) + (gw.deepseekFallbackCostUsd1h || 0);
       addTile(
         "1h 第三方兜底开销",
-        hasFbMetric ? formatMetricValue(totalFbUsd1h, "currencyUSD") : "$0.00",
-        "满载或不可达时触发",
+        hasFbMetric ? fmtUsd2(totalFbUsd1h) : "$0.00",
+        "满载或回源超时触发",
         totalFbUsd1h >= 2.0 ? "warn" : "",
       );
 
@@ -1657,6 +1832,17 @@ export function createLlmStatusView({
     }
 
     return wrap;
+  }
+
+  function syncUserFilterControls() {
+    if (userChannelSegEl) {
+      for (const btn of userChannelSegEl.querySelectorAll(".obs-seg__btn")) {
+        btn.classList.toggle("is-active", btn.dataset.filterId === userFilter);
+      }
+    }
+    if (userResetBtnEl) {
+      userResetBtnEl.hidden = userFilter === "all" && !userQuery.trim();
+    }
   }
 
   function renderActiveUsersBar(snap) {
@@ -1692,20 +1878,22 @@ export function createLlmStatusView({
       for (const u of liveUsers.slice(0, 12)) {
         const chip = el("button", `llm-presence-chip${u.isExternal ? " is-external" : ""}`);
         chip.type = "button";
-        chip.title = "点击在下方用户画像表中高亮定位该用户";
+        chip.title = "点击在下方用户画像表中定位并筛选该用户";
 
         const dot = el("span", `llm-presence-dot${u.channel === "internal" ? " is-internal" : u.channel === "both" ? " is-both" : ""}`);
         const nameTxt = el("strong", "llm-presence-chip__name", u.displayName || u.userId);
-        const acc = u.account && u.account !== u.displayName ? el("span", "llm-presence-chip__acc", `(${u.account})`) : null;
+        const acc = u.account && u.account !== u.displayName ? el("span", "llm-presence-chip__acc", `@${u.account}`) : null;
         const chTag = el("span", "llm-presence-chip__ch", USER_CHANNEL_LABELS[u.channel] || u.channel);
 
         let metricStr = "";
-        if ((u.liveConnections || 0) > 0) {
-          const nd = Array.isArray(u.internalNodes) && u.internalNodes.length > 0 ? ` · ${u.internalNodes[0]}` : "";
+        const nd = Array.isArray(u.internalNodes) && u.internalNodes.length > 0 ? ` (${u.internalNodes[0]})` : "";
+        if ((u.liveConnections || 0) > 0 && (u.gatewayReqs5m || 0) > 0) {
+          metricStr = `${u.liveConnections} 并发${nd} · 网关5m ${u.gatewayReqs5m} 笔`;
+        } else if ((u.liveConnections || 0) > 0) {
           metricStr = `${u.liveConnections} 并发${nd}`;
         } else if ((u.gatewayReqs5m || 0) > 0) {
           const md = Array.isArray(u.models) && u.models.length > 0 ? ` · ${u.models[0]}` : "";
-          metricStr = `近5m ${u.gatewayReqs5m} 笔${md}`;
+          metricStr = `网关5m ${u.gatewayReqs5m} 笔${md}`;
         }
         const metaTxt = el("span", "llm-presence-chip__meta", metricStr);
 
@@ -1718,6 +1906,7 @@ export function createLlmStatusView({
           userFilter = "all";
           userQuery = u.account || u.displayName || u.userId || "";
           if (userSearchInputEl) userSearchInputEl.value = userQuery;
+          syncUserFilterControls();
           populateUserTableRows(snap.users || []);
           if (usersSectionEl) {
             usersSectionEl.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1758,8 +1947,8 @@ export function createLlmStatusView({
       if (userSort === "reqs1h") {
         return (
           (b.gatewayReqs1h || 0) +
-          (b.internalReqs1hEst || 0) -
-          ((a.gatewayReqs1h || 0) + (a.internalReqs1hEst || 0)) ||
+            (b.internalReqs1hEst || 0) -
+            ((a.gatewayReqs1h || 0) + (a.internalReqs1hEst || 0)) ||
           (b.liveConnections || 0) - (a.liveConnections || 0)
         );
       }
@@ -1768,6 +1957,9 @@ export function createLlmStatusView({
       }
       if (userSort === "tokens24h") {
         return (b.gatewayTokens24h || 0) - (a.gatewayTokens24h || 0) || (b.liveConnections || 0) - (a.liveConnections || 0);
+      }
+      if (userSort === "cost24h") {
+        return (b.gatewayCostUsd24h || 0) - (a.gatewayCostUsd24h || 0) || (b.gatewayTokens24h || 0) - (a.gatewayTokens24h || 0);
       }
       if (userSort === "speedAsc") {
         const va = Number.isFinite(a.effectiveTpsP50) && a.effectiveTpsP50 > 0 ? a.effectiveTpsP50 : Infinity;
@@ -1789,45 +1981,57 @@ export function createLlmStatusView({
   function populateUserTableRows(rawUsers = []) {
     if (!userTableBodyEl) return;
     userTableBodyEl.textContent = "";
+    const showCostCol = Boolean(statusPayload?.snapshot && !statusPayload.snapshot.adminRedacted);
+    const totalCols = showCostCol ? 7 : 6;
     const rows = getSortedFilteredUsers(rawUsers);
+    syncUserFilterControls();
+
     if (userCountMetaEl) {
       const liveCnt = rawUsers.filter((u) => u.isLive).length;
-      userCountMetaEl.textContent = `共 ${rows.length} / ${rawUsers.length} 位用户 · ${liveCnt} 人实时活跃`;
+      userCountMetaEl.textContent =
+        rows.length === rawUsers.length
+          ? `共 ${rawUsers.length} 位用户 · ${liveCnt} 人实时活跃`
+          : `筛选 ${rows.length} / ${rawUsers.length} 位用户 · ${liveCnt} 人实时活跃`;
     }
     if (rows.length === 0) {
       const tr = document.createElement("tr");
       const td = el("td", "llm-table-empty", rawUsers.length === 0 ? "近 24 小时暂无用户调用记录" : "无匹配当前筛选条件的用户");
-      td.colSpan = 6;
+      td.colSpan = totalCols;
       tr.appendChild(td);
       userTableBodyEl.appendChild(tr);
       return;
     }
 
+    const maxTokens24h = Math.max(1, ...rawUsers.map((u) => Number(u.gatewayTokens24h) || 0));
+    const engTps = statusPayload?.snapshot?.throughput?.perStreamDecodeTokPerSec;
+
     for (const u of rows) {
       const tr = document.createElement("tr");
       if (u.isLive) tr.classList.add("is-live-row");
 
-      // Col 1: Sticky Row Header (Display name + account + role)
+      // Col 1: Strict 2-line non-wrapping Identity Header (Name + uniform slim role tag over @account)
       const th = document.createElement("th");
       th.scope = "row";
       const userCell = el("div", "llm-user-cell");
       const topLine = el("div", "llm-user-cell__top");
       topLine.appendChild(el("span", `llm-presence-dot${u.isLive ? " is-active" : " is-idle"}`));
-      topLine.appendChild(el("strong", "llm-src-cell__name", u.displayName || u.userId));
+      const nameNode = el("strong", "llm-user-cell__name", u.displayName || u.userId);
+      nameNode.title = u.displayName || u.userId;
+      topLine.appendChild(nameNode);
       if (u.roleTag) {
         topLine.appendChild(
-          el("span", u.isExternal ? "obs-badge obs-badge--warn" : "compute-hw-chip", u.roleTag),
+          el("span", `llm-role-tag ${classifyUserRoleTone(u.roleTag, u.isExternal)}`, u.roleTag),
         );
       }
       userCell.appendChild(topLine);
-      if (u.account && u.account !== u.displayName) {
-        userCell.appendChild(el("div", "llm-src-cell__ip", u.account));
-      }
+      const handleStr = u.account ? `@${u.account}` : u.userId;
+      userCell.appendChild(el("div", "llm-user-cell__handle", handleStr));
       th.appendChild(userCell);
 
-      // Col 2: Channel
+      // Col 2: Access Channel Badge
       const tdCh = document.createElement("td");
       tdCh.dataset.colLabel = "访问通道";
+      tdCh.className = "llm-col-channel";
       const chBadgeCls =
         u.channel === "both"
           ? "obs-badge obs-badge--accent"
@@ -1836,102 +2040,229 @@ export function createLlmStatusView({
             : "obs-badge";
       tdCh.appendChild(el("span", chBadgeCls, USER_CHANNEL_LABELS[u.channel] || u.channel));
 
-      // Col 3: Live status & tasks (nodes + jobs / recent gateway models)
+      // Col 3: 2-Layer Cognitive Workload Cell (Layer 1: Live state or muted "X前活跃"; Layer 2: Job + Models)
       const tdTask = document.createElement("td");
-      tdTask.dataset.colLabel = "实时状态与任务";
-      const taskWrap = el("div", "llm-task-cell");
-      const taskParts = [];
+      tdTask.dataset.colLabel = "实时状态与工作负载";
+      const wlCell = el("div", "llm-workload-cell");
+
+      const stateLine = el("div", "llm-workload-cell__state");
+      let hasLiveBadge = false;
       if ((u.liveConnections || 0) > 0) {
-        const ndTxt = (u.internalNodes || []).length > 0 ? ` (${u.internalNodes.join(", ")})` : "";
-        taskParts.push(el("span", "obs-badge obs-badge--ok", `${u.liveConnections} 并发${ndTxt}`));
+        const nodes = u.internalNodes || [];
+        const ndTxt = nodes.length > 0 ? ` · ${nodes.slice(0, 2).join(", ")}${nodes.length > 2 ? ` +${nodes.length - 2}` : ""}` : "";
+        const liveIntBadge = el("span", "obs-badge obs-badge--ok", `内网 ${u.liveConnections} 并发${ndTxt}`);
+        if (nodes.length > 0) liveIntBadge.title = `活跃计算节点：${nodes.join(", ")}`;
+        stateLine.appendChild(liveIntBadge);
+        hasLiveBadge = true;
       }
       if ((u.gatewayReqs5m || 0) > 0) {
-        taskParts.push(el("span", "obs-badge obs-badge--accent", `网关近5m ${u.gatewayReqs5m} 笔`));
+        stateLine.appendChild(el("span", "obs-badge obs-badge--accent", `网关近5m ${u.gatewayReqs5m} 笔`));
+        hasLiveBadge = true;
       }
-      if (taskParts.length === 0) {
-        const agoTxt = u.lastActiveAt ? formatDurationSince(u.lastActiveAt) : "近24h活跃";
-        taskParts.push(el("span", "obs-badge", agoTxt));
+      if (!hasLiveBadge) {
+        const dur = u.lastActiveAt ? formatDurationSince(u.lastActiveAt) : "";
+        const idleTxt = dur ? `${dur}前活跃` : "近 24h 内活跃";
+        stateLine.appendChild(el("span", "llm-idle-ago", idleTxt));
       }
-      const chipsWrap = el("div", "llm-status-pills");
-      for (const p of taskParts) chipsWrap.appendChild(p);
-      for (const j of (u.internalJobs || []).slice(0, 3)) {
-        chipsWrap.appendChild(el("span", "obs-matcher-chip", j));
-      }
-      for (const m of (u.models || []).slice(0, 3)) {
-        chipsWrap.appendChild(el("span", "compute-hw-chip", m));
-      }
-      taskWrap.appendChild(chipsWrap);
-      tdTask.appendChild(taskWrap);
+      wlCell.appendChild(stateLine);
 
-      // Col 4: Single-stream speed
+      const tagsLine = el("div", "llm-workload-cell__tags");
+      const jobs = Array.isArray(u.internalJobs) ? u.internalJobs : [];
+      const models = Array.isArray(u.models) ? u.models : [];
+      const intNodes = Array.isArray(u.internalNodes) ? u.internalNodes : [];
+
+      for (const j of jobs.slice(0, 2)) {
+        const jChip = el("span", "llm-work-tag is-job");
+        jChip.title = `计算作业：${j}`;
+        jChip.append(el("span", "llm-work-tag__k", "作业"), el("span", "llm-work-tag__v", j));
+        tagsLine.appendChild(jChip);
+      }
+      if (jobs.length > 2) {
+        const moreJobs = el("span", "llm-work-tag is-more", `+${jobs.length - 2} 作业`);
+        moreJobs.title = jobs.join(", ");
+        tagsLine.appendChild(moreJobs);
+      }
+
+      if (jobs.length === 0 && (u.liveConnections || 0) === 0 && intNodes.length > 0) {
+        for (const nd of intNodes.slice(0, 2)) {
+          const nChip = el("span", "llm-work-tag is-node");
+          nChip.append(el("span", "llm-work-tag__k", "节点"), el("span", "llm-work-tag__v", nd));
+          tagsLine.appendChild(nChip);
+        }
+      }
+
+      for (const m of models.slice(0, 3)) {
+        const mChip = el("span", "llm-work-tag is-model", m);
+        mChip.title = `调用模型：${m}`;
+        tagsLine.appendChild(mChip);
+      }
+      if (models.length > 3) {
+        const moreModels = el("span", "llm-work-tag is-more", `+${models.length - 3}`);
+        moreModels.title = `全部近期模型：${models.join(", ")}`;
+        tagsLine.appendChild(moreModels);
+      }
+
+      if (tagsLine.childElementCount > 0) {
+        wlCell.appendChild(tagsLine);
+      }
+      tdTask.appendChild(wlCell);
+
+      // Col 4: Non-wrapping Cognitive Single-Stream Experience (Speed + Source/TTFT explanation)
       const tdSpd = document.createElement("td");
-      tdSpd.dataset.colLabel = "单流速度";
+      tdSpd.dataset.colLabel = "单流体验";
+      tdSpd.className = "llm-col-end";
       const spdCell = el("div", "llm-speed-cell");
-      const engTps = statusPayload?.snapshot?.throughput?.perStreamDecodeTokPerSec;
       const isPureLocalGw =
         Number.isFinite(u.localDecodeTpsP50) &&
         u.localDecodeTpsP50 > 0 &&
         (u.gatewayReqs24h || 0) > 0 &&
         (u.gatewayLocalReqs24h || 0) >= (u.gatewayReqs24h || 0);
+
       if (isPureLocalGw) {
         const lvl = classifyStreamSpeedLevel(u.localDecodeTpsP50);
-        spdCell.appendChild(
-          el("span", `llm-speed-val obs-num${lvl ? ` is-${lvl}` : ""}`, `纯解码 ${fmtNum(u.localDecodeTpsP50, 1)} tok/s`),
-        );
-        const subParts = [];
-        if (Number.isFinite(u.effectiveTpsP50)) subParts.push(`含首字 ${fmtNum(u.effectiveTpsP50, 1)}`);
-        if (Number.isFinite(u.ttftP50Ms)) subParts.push(`首字 ${fmtTtftCompact(u.ttftP50Ms)}`);
-        spdCell.appendChild(el("span", "llm-src-cell__ip", subParts.join(" · ") || `近 ${u.streamSpeedWindow || "24h"}`));
+        const mainSpd = el("span", `llm-speed-val${lvl ? ` is-${lvl}` : ""}`, fmtTpsClamp(u.localDecodeTpsP50));
+        mainSpd.title = `本地引擎纯解码中位数 · 近 ${u.streamSpeedWindow || "24h"} (${u.streamSamples || 0} 笔流式)`;
+        spdCell.appendChild(mainSpd);
+        const subTxt = Number.isFinite(u.ttftP50Ms)
+          ? `本地纯解码 · 首字 ${fmtTtftCompact(u.ttftP50Ms)}`
+          : `本地纯解码 · 近 ${u.streamSpeedWindow || "24h"}`;
+        spdCell.appendChild(el("span", "llm-metric-stack__sub", subTxt));
       } else if (Number.isFinite(u.effectiveTpsP50) && u.effectiveTpsP50 > 0) {
         const lvl = classifyStreamSpeedLevel(u.effectiveTpsP50);
-        spdCell.appendChild(
-          el("span", `llm-speed-val obs-num${lvl ? ` is-${lvl}` : ""}`, `${fmtNum(u.effectiveTpsP50, 1)} tok/s`),
-        );
-        const subParts = [];
-        if (Number.isFinite(u.ttftP50Ms)) subParts.push(`首字 ${fmtTtftCompact(u.ttftP50Ms)}`);
-        if (u.streamSpeedWindow) subParts.push(`近 ${u.streamSpeedWindow}`);
-        spdCell.appendChild(el("span", "llm-src-cell__ip", subParts.join(" · ") || `${u.streamSamples || 0} 笔流式`));
+        const mainSpd = el("span", `llm-speed-val${lvl ? ` is-${lvl}` : ""}`, fmtTpsClamp(u.effectiveTpsP50));
+        const locRatio =
+          u.streamSpeedWindow === "1h" && (u.gatewayReqs1h || 0) > 0
+            ? Math.round(((u.gatewayLocalReqs1h || 0) / u.gatewayReqs1h) * 100)
+            : (u.gatewayReqs24h || 0) > 0
+              ? Math.round(((u.gatewayLocalReqs24h || 0) / u.gatewayReqs24h) * 100)
+              : 0;
+        const tipParts = [`有效吞吐 P50 (${u.streamSamples || 0} 笔流式 · 近 ${u.streamSpeedWindow || "24h"})`];
+        if (Number.isFinite(u.localDecodeTpsP50) && u.localDecodeTpsP50 > 0) {
+          tipParts.push(`其中本地回源纯解码 ${fmtTpsClamp(u.localDecodeTpsP50)}`);
+        }
+        mainSpd.title = tipParts.join(" · ");
+        spdCell.appendChild(mainSpd);
+
+        let srcLabel = "云端含思考";
+        if (locRatio >= 100) {
+          srcLabel = "本地回源";
+        } else if (locRatio > 0) {
+          srcLabel = `含本地 ${locRatio}%`;
+        }
+        const ttftPart = Number.isFinite(u.ttftP50Ms) ? ` · 首字 ${fmtTtftCompact(u.ttftP50Ms)}` : "";
+        spdCell.appendChild(el("span", "llm-metric-stack__sub", `${srcLabel}${ttftPart}`));
       } else if (u.channel === "internal" && Number.isFinite(engTps) && engTps > 0) {
-        spdCell.appendChild(el("span", "llm-speed-val obs-num", `~${fmtNum(engTps, 1)} tok/s`));
-        spdCell.appendChild(el("span", "llm-src-cell__ip", "共享引擎"));
+        spdCell.appendChild(el("span", "llm-speed-val", `~${fmtTpsClamp(engTps)}`));
+        spdCell.appendChild(el("span", "llm-metric-stack__sub", "内网共享引擎"));
       } else {
-        spdCell.appendChild(el("span", "llm-src-cell__ip", "--"));
+        spdCell.appendChild(el("span", "llm-metric-stack__empty", "--"));
       }
       tdSpd.appendChild(spdCell);
 
-      // Col 5: 1h requests
+      // Col 5: Structured 2-Line Tabular 1h Requests
       const td1h = document.createElement("td");
       td1h.dataset.colLabel = "近 1h 请求";
-      td1h.className = "obs-num";
-      const r1hParts = [];
-      if ((u.gatewayReqs1h || 0) > 0) {
-        const loc = (u.gatewayLocalReqs1h || 0) > 0 ? ` (本地 ${u.gatewayLocalReqs1h})` : "";
-        r1hParts.push(`网关 ${u.gatewayReqs1h}${loc}`);
-      }
-      if ((u.internalReqs1hEst || 0) > 0) {
-        r1hParts.push(`内网 ~${u.internalReqs1hEst}`);
-      } else if ((u.internalActiveMins1h || 0) > 0) {
-        r1hParts.push(`内网活跃 ${u.internalActiveMins1h}m`);
-      }
-      td1h.textContent = r1hParts.length > 0 ? r1hParts.join(" · ") : "--";
+      td1h.className = "llm-col-end";
+      const stack1h = el("div", "llm-metric-stack");
+      const gw1h = u.gatewayReqs1h || 0;
+      const gwLoc1h = u.gatewayLocalReqs1h || 0;
+      const int1h = u.internalReqs1hEst || 0;
+      const tot1h = gw1h + int1h;
 
-      // Col 6: 24h usage
+      if (tot1h > 0) {
+        const prefix = int1h > 0 ? "~" : "";
+        stack1h.appendChild(el("strong", "llm-metric-stack__main", `${prefix}${fmtInt(tot1h)} 笔`));
+        let sub1h = "";
+        if (int1h > 0 && gw1h > 0) {
+          sub1h = `内网 ~${fmtInt(int1h)} · 网关 ${fmtInt(gw1h)}`;
+        } else if (gw1h > 0) {
+          if (gwLoc1h >= gw1h) {
+            sub1h = "全部本地回源";
+          } else if (gwLoc1h > 0) {
+            sub1h = `本地 ${fmtInt(gwLoc1h)} · 云端 ${fmtInt(gw1h - gwLoc1h)}`;
+          } else {
+            sub1h = "云端模型直调";
+          }
+        } else {
+          sub1h = "内网节点直连";
+        }
+        stack1h.appendChild(el("span", "llm-metric-stack__sub", sub1h));
+      } else if ((u.internalActiveMins1h || 0) > 0) {
+        stack1h.appendChild(el("strong", "llm-metric-stack__main", "内网在线"));
+        stack1h.appendChild(el("span", "llm-metric-stack__sub", `活跃 ${fmtActiveDurationMins(u.internalActiveMins1h)}`));
+      } else {
+        stack1h.appendChild(el("span", "llm-metric-stack__empty", "--"));
+      }
+      td1h.appendChild(stack1h);
+
+      // Col 6: Structured 2-Line 24h Volume + Relative Progress Bar
       const td24h = document.createElement("td");
       td24h.dataset.colLabel = "近 24h 用量";
+      td24h.className = "llm-col-end";
       const u24Wrap = el("div", "llm-usage-24h");
-      const lineParts = [];
-      if ((u.gatewayTokens24h || 0) > 0) lineParts.push(fmtCompactTokens(u.gatewayTokens24h));
-      if ((u.gatewayReqs24h || 0) > 0) lineParts.push(`网关 ${u.gatewayReqs24h} 笔`);
-      if ((u.internalActiveMins24h || 0) > 0) lineParts.push(`内网活跃 ${u.internalActiveMins24h}m`);
-      const mainRow = el("div", "llm-usage-24h__row");
-      mainRow.appendChild(el("span", "obs-num", lineParts.join(" · ") || "--"));
-      if (Number.isFinite(u.gatewayCostUsd24h) && u.gatewayCostUsd24h > 0) {
-        mainRow.appendChild(el("span", "obs-badge obs-badge--warn", formatMetricValue(u.gatewayCostUsd24h, "currencyUSD")));
+      const tok24 = u.gatewayTokens24h || 0;
+      const gw24 = u.gatewayReqs24h || 0;
+      const gwLoc24 = u.gatewayLocalReqs24h || 0;
+      const intMins24 = u.internalActiveMins24h || 0;
+
+      if (tok24 > 0) {
+        u24Wrap.appendChild(el("strong", "llm-metric-stack__main", fmtCompactTokens(tok24)));
+        const barTrack = el("div", "llm-mini-bar");
+        const barFill = el("div", "llm-mini-bar__fill");
+        const ratioPct = Math.max(3, Math.min(100, (tok24 / maxTokens24h) * 100));
+        barFill.style.inlineSize = `${ratioPct.toFixed(1)}%`;
+        barTrack.appendChild(barFill);
+        u24Wrap.appendChild(barTrack);
+
+        const subParts24 = [];
+        if (gw24 > 0) subParts24.push(`网关 ${fmtInt(gw24)} 笔`);
+        if (intMins24 > 0) {
+          subParts24.push(`内网 ${fmtActiveDurationMins(intMins24)}`);
+        } else if (gw24 > 0 && gwLoc24 > 0) {
+          subParts24.push(`本地 ${Math.round((gwLoc24 / gw24) * 100)}%`);
+        }
+        if (subParts24.length > 0) {
+          u24Wrap.appendChild(el("span", "llm-metric-stack__sub", subParts24.join(" · ")));
+        }
+      } else if (intMins24 > 0 || gw24 > 0) {
+        const headline24 = intMins24 > 0 ? `内网 ${fmtActiveDurationMins(intMins24)}` : `网关 ${fmtInt(gw24)} 笔`;
+        u24Wrap.appendChild(el("strong", "llm-metric-stack__main", headline24));
+        u24Wrap.appendChild(
+          el("span", "llm-metric-stack__sub", intMins24 > 0 && gw24 === 0 ? "内网直连免计费" : "网关调用"),
+        );
+      } else {
+        u24Wrap.appendChild(el("span", "llm-metric-stack__empty", "--"));
       }
-      u24Wrap.appendChild(mainRow);
       td24h.appendChild(u24Wrap);
 
       tr.append(th, tdCh, tdTask, tdSpd, td1h, td24h);
+
+      // Col 7 (Admin-only): Dedicated 2-Decimal Tabular Cloud Cost Column
+      if (showCostCol) {
+        const tdCost = document.createElement("td");
+        tdCost.dataset.colLabel = "24h 云端费用";
+        tdCost.className = "llm-col-end";
+        const costStack = el("div", "llm-cost-cell");
+        const usd = Number(u.gatewayCostUsd24h) || 0;
+        if (usd > 0) {
+          const costTone = usd >= 100 ? " is-high" : usd >= 15 ? " is-mid" : "";
+          costStack.appendChild(el("strong", `llm-cost-val${costTone}`, fmtUsd2(usd)));
+          const locFreePct = gw24 > 0 && gwLoc24 > 0 ? Math.round((gwLoc24 / gw24) * 100) : 0;
+          costStack.appendChild(
+            el(
+              "span",
+              "llm-metric-stack__sub",
+              locFreePct > 0 ? `本地 ${locFreePct}% 免计费` : "第三方云端",
+            ),
+          );
+        } else {
+          costStack.appendChild(el("strong", "llm-cost-val is-zero", "$0.00"));
+          costStack.appendChild(el("span", "llm-metric-stack__sub", "本地零成本"));
+        }
+        tdCost.appendChild(costStack);
+        tr.appendChild(tdCost);
+      }
+
       userTableBodyEl.appendChild(tr);
     }
   }
@@ -1939,6 +2270,10 @@ export function createLlmStatusView({
   function renderUsersUsageCard(snap) {
     const rawUsers = Array.isArray(snap.users) ? snap.users : [];
     if (rawUsers.length === 0) return null;
+    const isAdminView = !snap.adminRedacted;
+    if (!isAdminView && userSort === "cost24h") {
+      userSort = "live";
+    }
 
     const card = el("section", "obs-card llm-panel-card llm-users-card");
     const head = el("div", "obs-filter-row");
@@ -1947,8 +2282,8 @@ export function createLlmStatusView({
       el("h2", "obs-section__title", "内外网活跃与近期用户画像"),
       el(
         "span",
-        snap.adminRedacted ? "obs-badge" : "obs-badge obs-badge--accent",
-        snap.adminRedacted ? "全员可见 · 课题组成员" : "管理员视图 · 含外网全量与费用",
+        isAdminView ? "obs-badge obs-badge--accent" : "obs-badge",
+        isAdminView ? "管理员视图 · 含外网全量与费用" : "全员可见 · 课题组成员",
       ),
     );
     userCountMetaEl = el("span", "obs-card__meta", "");
@@ -1958,32 +2293,34 @@ export function createLlmStatusView({
     const seg = el("div", "obs-seg");
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "按访问通道筛选用户");
+    userChannelSegEl = seg;
     for (const f of USER_CHANNEL_FILTERS) {
       const btn = el("button", `obs-seg__btn${f.id === userFilter ? " is-active" : ""}`, f.label);
       btn.type = "button";
+      btn.dataset.filterId = f.id;
       btn.addEventListener("click", () => {
         userFilter = f.id;
-        for (const sibling of seg.querySelectorAll(".obs-seg__btn")) {
-          sibling.classList.toggle("is-active", sibling === btn);
-        }
+        syncUserFilterControls();
         populateUserTableRows(rawUsers);
       });
       seg.appendChild(btn);
     }
 
-    userSearchInputEl = el("input", "obs-input llm-search-input");
+    userSearchInputEl = el("input", "obs-input llm-search-input llm-user-search-input");
     userSearchInputEl.type = "search";
-    userSearchInputEl.placeholder = "筛选姓名、账号、节点、作业或模型…";
+    userSearchInputEl.placeholder = "搜索姓名、账号、节点或模型…";
     userSearchInputEl.value = userQuery;
     userSearchInputEl.setAttribute("aria-label", "筛选活跃用户");
     userSearchInputEl.addEventListener("input", () => {
       userQuery = userSearchInputEl.value;
+      syncUserFilterControls();
       populateUserTableRows(rawUsers);
     });
 
-    const sortSel = el("select", "obs-select");
+    const sortSel = el("select", "obs-select llm-user-sort-select");
     sortSel.setAttribute("aria-label", "用户列表排序方式");
     for (const sm of USER_SORT_MODES) {
+      if (sm.adminOnly && !isAdminView) continue;
       const opt = document.createElement("option");
       opt.value = sm.id;
       opt.textContent = `按${sm.label}`;
@@ -1995,9 +2332,90 @@ export function createLlmStatusView({
       populateUserTableRows(rawUsers);
     });
 
-    controls.append(seg, userSearchInputEl, sortSel);
+    userResetBtnEl = el("button", "opl-wb-btn llm-filter-reset-btn", "重置 ×");
+    userResetBtnEl.type = "button";
+    userResetBtnEl.hidden = userFilter === "all" && !userQuery.trim();
+    userResetBtnEl.addEventListener("click", () => {
+      userFilter = "all";
+      userQuery = "";
+      if (userSearchInputEl) userSearchInputEl.value = "";
+      syncUserFilterControls();
+      populateUserTableRows(rawUsers);
+    });
+
+    controls.append(seg, userSearchInputEl, sortSel, userResetBtnEl);
     head.append(titleGrp, controls);
     card.appendChild(head);
+
+    // 4-Tile Macro User & Workload Cognitive Summary Strip
+    const liveCnt = rawUsers.filter((u) => u.isLive).length;
+    const extCnt = rawUsers.filter((u) => u.isExternal).length;
+    const memberCnt = rawUsers.length - extCnt;
+    const bothCnt = rawUsers.filter((u) => u.channel === "both").length;
+    const intOnlyCnt = rawUsers.filter((u) => u.channel === "internal").length;
+    const gwOnlyCnt = rawUsers.filter((u) => u.channel === "gateway").length;
+    const totalLiveConns = rawUsers.reduce((acc, u) => acc + (u.liveConnections || 0), 0);
+    const totalIntReqs1h = rawUsers.reduce((acc, u) => acc + (u.internalReqs1hEst || 0), 0);
+    const totalIntMins24h = rawUsers.reduce((acc, u) => acc + (u.internalActiveMins24h || 0), 0);
+    const liveNodeSet = new Set();
+    for (const u of rawUsers) {
+      if ((u.liveConnections || 0) > 0) {
+        for (const n of u.internalNodes || []) liveNodeSet.add(n);
+      }
+    }
+    const totalGwTokens24h = rawUsers.reduce((acc, u) => acc + (u.gatewayTokens24h || 0), 0);
+    const totalGwReqs24h = rawUsers.reduce((acc, u) => acc + (u.gatewayReqs24h || 0), 0);
+    const totalGwLocalReqs24h = rawUsers.reduce((acc, u) => acc + (u.gatewayLocalReqs24h || 0), 0);
+    const totalCostUsd24h = rawUsers.reduce((acc, u) => acc + (Number(u.gatewayCostUsd24h) || 0), 0);
+    const paidUsersCnt = rawUsers.filter((u) => (Number(u.gatewayCostUsd24h) || 0) > 0).length;
+
+    const summaryStrip = el("div", "llm-user-summary-grid");
+    const addSummaryTile = (k, v, sub, toneCls = "") => {
+      const tile = el("div", "llm-src-sum-tile");
+      tile.append(
+        el("span", "llm-src-sum-tile__k", k),
+        el("strong", `llm-src-sum-tile__v${toneCls ? ` ${toneCls}` : ""}`, v),
+        el("span", "llm-src-sum-tile__sub", sub),
+      );
+      summaryStrip.appendChild(tile);
+    };
+
+    addSummaryTile(
+      "实时在线 / 近 24h 用户",
+      `${liveCnt} 在线 / ${rawUsers.length} 人`,
+      isAdminView
+        ? `组内成员 ${memberCnt} 人 · 外部网关 ${extCnt} 人`
+        : `双通道 ${bothCnt} · 内网 ${intOnlyCnt} · 网关 ${gwOnlyCnt}`,
+      liveCnt > 0 ? "is-ok" : "",
+    );
+    addSummaryTile(
+      "此刻内网零成本并发",
+      `${totalLiveConns} 路直连`,
+      totalLiveConns > 0
+        ? `活跃节点 ${Math.max(1, liveNodeSet.size)} 台 · 近1h ~${fmtInt(totalIntReqs1h)} 笔`
+        : `近 24h 累计内网活跃 ${fmtActiveDurationMins(totalIntMins24h) || "0m"}`,
+    );
+    addSummaryTile(
+      "近 24h 网关总吞吐",
+      totalGwTokens24h > 0 ? fmtCompactTokens(totalGwTokens24h) : "0 tok",
+      `网关 ${fmtInt(totalGwReqs24h)} 笔 · 本地回源 ${fmtInt(totalGwLocalReqs24h)} 笔`,
+    );
+    if (isAdminView) {
+      addSummaryTile(
+        "近 24h 外部云端账单",
+        fmtUsd2(totalCostUsd24h),
+        `本地回源免计费 · 云端计费 ${paidUsersCnt} 人`,
+      );
+    } else {
+      const locPct24 = totalGwReqs24h > 0 ? (totalGwLocalReqs24h / totalGwReqs24h) * 100 : 100;
+      addSummaryTile(
+        "网关回源本地占比",
+        fmtNum(locPct24, 1, "%"),
+        "内网算力直连与本地回源均零费用",
+        "is-ok",
+      );
+    }
+    card.appendChild(summaryStrip);
 
     const wrap = el("div", "llm-user-table-wrap");
     wrap.tabIndex = 0;
@@ -2007,14 +2425,18 @@ export function createLlmStatusView({
     const table = el("table", "obs-table llm-user-table");
     const thead = document.createElement("thead");
     const hrow = document.createElement("tr");
-    for (const [label, cls] of [
+    const headers = [
       ["用户", ""],
-      ["访问通道", ""],
-      ["实时状态与任务", ""],
-      ["单流速度", ""],
-      ["近 1h 请求", "obs-num"],
-      ["近 24h 用量", ""],
-    ]) {
+      ["访问通道", "llm-col-channel"],
+      ["实时状态与工作负载", ""],
+      ["单流体验", "llm-col-end"],
+      ["近 1h 请求", "llm-col-end"],
+      ["近 24h 用量", "llm-col-end"],
+    ];
+    if (isAdminView) {
+      headers.push(["24h 云端费用", "llm-col-end"]);
+    }
+    for (const [label, cls] of headers) {
       const th = el("th", cls, label);
       th.scope = "col";
       hrow.appendChild(th);
@@ -2029,7 +2451,7 @@ export function createLlmStatusView({
       el(
         "p",
         "llm-users-footnote",
-        "说明：外网统一网关数据为逐笔精确统计；内网直连数据基于计算节点活跃推理连接与作业实时采样，近 1h 请求数为按活跃并发占比折算的估计值。",
+        "口径说明：内网直连与网关回源本地专机均为零边际成本；「单流体验」按请求结构标注本地纯解码或外部云端含思考速率；近 1h 内网请求数为按节点并发时长占比折算的估计值。",
       ),
     );
 
@@ -2045,6 +2467,8 @@ export function createLlmStatusView({
     userTableBodyEl = null;
     userCountMetaEl = null;
     userSearchInputEl = null;
+    userChannelSegEl = null;
+    userResetBtnEl = null;
     sourceTableBodyEl = null;
     sourceCountMetaEl = null;
     syncAgeSpanEl = null;
@@ -2226,8 +2650,9 @@ export function createLlmStatusView({
       const jumpNav = el("div", "obs-section-nav");
       sections.forEach((sec, idx) => {
         if (!sec.title) return;
-        const pill = el("button", "obs-jump-pill", sec.title);
+        const pill = el("button", "obs-jump-pill", shortenSectionJumpLabel(sec.title));
         pill.type = "button";
+        pill.title = `跳转至：${sec.title}`;
         pill.addEventListener("click", () => {
           const target = sectionDomRefs[idx];
           if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });

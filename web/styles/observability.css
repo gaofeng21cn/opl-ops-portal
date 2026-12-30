@@ -2086,11 +2086,20 @@ dialog.obs-dialog::backdrop {
   .llm-diag-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .llm-diag-grid.is-single-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .llm-diag-card {
     grid-row: span 2;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
     row-gap: 8px;
+  }
+}
+
+@media (min-width: 1220px) {
+  .llm-diag-grid.is-three-col {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -2109,7 +2118,7 @@ dialog.obs-dialog::backdrop {
 
 .llm-diag-card__title {
   margin: 0;
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   font-weight: 670;
   color: var(--opl-ink-primary);
   line-height: 1.38;
@@ -2141,6 +2150,131 @@ dialog.obs-dialog::backdrop {
   color: var(--opl-ink-secondary);
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+/* Compact Passed-Baseline Summary Tray inside Diagnostics Card */
+.llm-diag-pass-tray {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-subtle);
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.llm-diag-pass-tray__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.llm-diag-pass-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+@media (min-width: 760px) and (max-width: 1119px) {
+  .llm-diag-pass-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1120px) {
+  .llm-diag-pass-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .llm-diag-pass-grid.is-two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .llm-diag-pass-grid.is-one-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.llm-diag-pass-tile {
+  appearance: none;
+  text-align: start;
+  font: inherit;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--opl-border);
+  border-inline-start: 3px solid var(--opl-ok);
+  background: var(--opl-bg-surface);
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  cursor: pointer;
+  transition: border-color 120ms var(--opl-ease), background-color 120ms var(--opl-ease);
+}
+
+.llm-diag-pass-tile:hover,
+.llm-diag-pass-tile:focus-visible {
+  border-color: var(--opl-ok-border);
+  background: color-mix(in srgb, var(--opl-ok-soft) 24%, var(--opl-bg-surface));
+  outline: none;
+}
+
+.llm-diag-pass-tile__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.llm-diag-pass-tile__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 999px;
+  background: var(--opl-ok-soft);
+  color: var(--opl-ok-ink);
+  font-size: 0.65rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.llm-diag-pass-tile__cat {
+  font-size: 0.7rem;
+  font-weight: 640;
+  color: var(--opl-ink-secondary);
+  white-space: nowrap;
+  margin-inline-end: auto;
+}
+
+.llm-diag-pass-tile__pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.llm-diag-pass-pill {
+  padding: 1px 5.5px;
+  border-radius: 4px;
+  border: 1px solid var(--opl-border-subtle);
+  background: var(--opl-bg-inset);
+  font-family: var(--opl-font-mono);
+  font-size: 0.64rem;
+  color: var(--opl-ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.llm-diag-pass-tile__title {
+  font-size: 0.75rem;
+  font-weight: 610;
+  color: var(--opl-ink-primary);
+  line-height: 1.36;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Act 5: Balanced Admin Per-Source Attribution & Cross-Ocean Gateway Split */
@@ -2208,6 +2342,10 @@ dialog.obs-dialog::backdrop {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.llm-src-sum-tile__v.is-ok {
+  color: var(--opl-ok-ink);
 }
 
 .llm-src-sum-tile__sub {
@@ -2351,16 +2489,16 @@ dialog.obs-dialog::backdrop {
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
-  gap: 6px;
-  padding: 9px 10px;
+  gap: 4px;
+  padding: 8px 9px;
   border-radius: 10px;
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-inset);
 }
 
 .llm-hop-node {
-  flex: 1 1 112px;
-  padding: 7px 9px;
+  flex: 1 1 104px;
+  padding: 6.5px 7.5px;
   border-radius: 8px;
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-surface);
@@ -2377,13 +2515,13 @@ dialog.obs-dialog::backdrop {
 .llm-hop-node__top {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4.5px;
   min-inline-size: 0;
 }
 
 .llm-hop-node__title {
-  font-size: 0.74rem;
-  font-weight: 650;
+  font-size: 0.71rem;
+  font-weight: 660;
   color: var(--opl-ink-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2392,7 +2530,7 @@ dialog.obs-dialog::backdrop {
 
 .llm-hop-node__sub {
   font-family: var(--opl-font-mono);
-  font-size: 0.68rem;
+  font-size: 0.65rem;
   color: var(--opl-ink-muted);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
@@ -2404,8 +2542,8 @@ dialog.obs-dialog::backdrop {
   display: inline-flex;
   align-items: center;
   color: var(--opl-ink-muted);
-  font-size: 0.78rem;
-  padding-inline: 1px;
+  font-size: 0.7rem;
+  padding-inline: 0;
 }
 
 .llm-gw-metrics-grid {
@@ -2531,17 +2669,19 @@ dialog.obs-dialog::backdrop {
 
 .llm-gw-speed-box__main {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 8px;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .llm-gw-speed-box__val {
   font-family: var(--opl-font-mono);
-  font-size: 0.98rem;
+  font-size: 0.88rem;
   font-weight: 700;
   color: var(--opl-ink-primary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .llm-gw-speed-box__val.is-ok,
@@ -2571,16 +2711,19 @@ dialog.obs-dialog::backdrop {
 
 .llm-speed-cell {
   display: grid;
-  gap: 2px;
+  justify-items: end;
+  gap: 2.5px;
   min-inline-size: 0;
+  white-space: nowrap;
 }
 
 .llm-speed-val {
   font-family: var(--opl-font-mono);
-  font-size: 0.78rem;
+  font-size: 0.79rem;
   font-weight: 680;
   color: var(--opl-ink-primary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .llm-ts-toolbar {
@@ -2720,16 +2863,59 @@ dialog.obs-dialog::backdrop {
 }
 
 .llm-users-card {
-  gap: 10px;
+  gap: 11px;
+}
+
+.llm-user-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 680px) {
+  .llm-user-summary-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.llm-user-search-input {
+  inline-size: 224px;
+  min-inline-size: 210px;
+}
+
+.llm-user-sort-select {
+  padding-block: 4.5px;
+  font-size: 0.76rem;
+}
+
+.llm-filter-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  block-size: 30px;
+  padding-block: 0;
+  padding-inline: 9px;
+  border-radius: 7px;
+  border-color: var(--opl-accent-border);
+  background: var(--opl-accent-soft);
+  color: var(--opl-accent);
+  font-size: 0.73rem;
+  font-weight: 620;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.llm-filter-reset-btn[hidden] {
+  display: none !important;
 }
 
 .llm-user-table-wrap {
   overflow: auto;
   max-inline-size: 100%;
-  max-block-size: min(520px, 72vh);
+  max-block-size: min(560px, 74vh);
   container-type: inline-size;
   border: 1px solid var(--opl-border);
   border-radius: 10px;
+  background: var(--opl-bg-surface);
 }
 
 .llm-user-table-wrap:focus-visible {
@@ -2746,8 +2932,21 @@ dialog.obs-dialog::backdrop {
 .llm-user-table thead {
   position: sticky;
   inset-block-start: 0;
-  z-index: 2;
+  z-index: 3;
   background: var(--opl-bg-subtle);
+}
+
+.llm-user-table th,
+.llm-user-table td {
+  padding: 9px 11px;
+  vertical-align: middle;
+}
+
+.llm-user-table thead th {
+  font-size: 0.74rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--opl-ink-secondary);
 }
 
 .llm-user-table tbody th {
@@ -2757,34 +2956,230 @@ dialog.obs-dialog::backdrop {
   background: var(--opl-bg-surface);
 }
 
+.llm-user-table th.llm-col-channel,
+.llm-user-table td.llm-col-channel {
+  white-space: nowrap;
+  inline-size: 88px;
+}
+
+.llm-user-table th.llm-col-end,
+.llm-user-table td.llm-col-end {
+  text-align: end;
+  white-space: nowrap;
+}
+
 .llm-user-table tbody tr.is-live-row th {
-  background: color-mix(in srgb, var(--opl-ok-soft) 35%, var(--opl-bg-surface));
+  background: color-mix(in srgb, var(--opl-ok-soft) 30%, var(--opl-bg-surface));
 }
 
 .llm-user-table tbody tr.is-live-row td {
-  background: color-mix(in srgb, var(--opl-ok-soft) 18%, var(--opl-bg-surface));
+  background: color-mix(in srgb, var(--opl-ok-soft) 14%, var(--opl-bg-surface));
 }
 
-.llm-user-cell,
-.llm-task-cell,
-.llm-usage-24h {
+.llm-user-table tbody tr.is-live-row:hover th,
+.llm-user-table tbody tr.is-live-row:hover td {
+  background: color-mix(in srgb, var(--opl-ok-soft) 24%, var(--opl-bg-subtle));
+}
+
+/* Col 1: Uniform 2-Line User Identity Cell */
+.llm-user-cell {
   display: grid;
-  gap: 3px;
-  min-inline-size: 0;
-}
-
-.llm-usage-24h__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 7px;
+  gap: 2.5px;
+  min-inline-size: 148px;
 }
 
 .llm-user-cell__top {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+}
+
+.llm-user-cell__name {
+  font-family: var(--opl-font-sans);
+  font-size: 0.81rem;
+  font-weight: 670;
+  color: var(--opl-ink-primary);
+  white-space: nowrap;
+}
+
+.llm-user-cell__handle {
+  font-family: var(--opl-font-mono);
+  font-size: 0.69rem;
+  color: var(--opl-ink-muted);
+  padding-inline-start: 13px;
+  white-space: nowrap;
+}
+
+.llm-role-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5.5px;
+  border-radius: 4px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-inset);
+  color: var(--opl-ink-secondary);
+  font-family: var(--opl-font-sans);
+  font-size: 0.64rem;
+  font-weight: 620;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.llm-role-tag.is-pi {
+  border-color: var(--opl-accent-border);
+  background: var(--opl-accent-soft);
+  color: var(--opl-accent);
+}
+
+.llm-role-tag.is-collab {
+  border-color: color-mix(in srgb, var(--opl-ok-border) 65%, var(--opl-border));
+  background: color-mix(in srgb, var(--opl-ok-soft) 45%, var(--opl-bg-surface));
+  color: var(--opl-ok-ink);
+}
+
+.llm-role-tag.is-external {
+  border-color: var(--opl-warn-border);
+  background: var(--opl-warn-soft);
+  color: var(--opl-warn-ink);
+}
+
+/* Col 3: 2-Layer Cognitive Workload Cell */
+.llm-workload-cell {
+  display: grid;
+  gap: 4.5px;
+  min-inline-size: 240px;
+}
+
+.llm-workload-cell__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.llm-idle-ago {
+  font-size: 0.72rem;
+  font-weight: 540;
+  color: var(--opl-ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.llm-workload-cell__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.llm-work-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  block-size: 20px;
+  padding-inline: 6.5px;
+  border-radius: 5px;
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-inset);
+  color: var(--opl-ink-secondary);
+  font-family: var(--opl-font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-inline-size: 248px;
+}
+
+.llm-work-tag.is-job {
+  border-color: color-mix(in srgb, var(--opl-accent-border) 68%, var(--opl-border));
+  background: color-mix(in srgb, var(--opl-accent-soft) 36%, var(--opl-bg-surface));
+  color: var(--opl-ink-primary);
+}
+
+.llm-work-tag__k {
+  font-family: var(--opl-font-sans);
+  font-size: 0.62rem;
+  font-weight: 660;
+  color: var(--opl-accent);
+  flex-shrink: 0;
+}
+
+.llm-work-tag.is-node .llm-work-tag__k {
+  color: var(--opl-ink-muted);
+}
+
+.llm-work-tag__v {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.llm-work-tag.is-more {
+  background: var(--opl-bg-subtle);
+  color: var(--opl-ink-muted);
+  font-weight: 640;
+}
+
+/* Cols 5, 6, 7: Right-Aligned Tabular Metric Stacks */
+.llm-metric-stack,
+.llm-usage-24h,
+.llm-cost-cell {
+  display: grid;
+  justify-items: end;
+  gap: 2.5px;
+  min-inline-size: 0;
+  white-space: nowrap;
+}
+
+.llm-metric-stack__main,
+.llm-cost-val {
+  font-family: var(--opl-font-mono);
+  font-size: 0.79rem;
+  font-weight: 680;
+  color: var(--opl-ink-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.llm-metric-stack__sub {
+  font-family: var(--opl-font-sans);
+  font-size: 0.68rem;
+  font-weight: 520;
+  color: var(--opl-ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.llm-metric-stack__empty {
+  font-family: var(--opl-font-mono);
+  font-size: 0.75rem;
+  color: var(--opl-ink-muted);
+  opacity: 0.6;
+}
+
+.llm-mini-bar {
+  inline-size: 92px;
+  block-size: 3.5px;
+  border-radius: 999px;
+  background: var(--opl-bg-inset);
+  overflow: hidden;
+}
+
+.llm-mini-bar__fill {
+  block-size: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--opl-accent) 74%, var(--opl-ok));
+}
+
+.llm-cost-val.is-high {
+  color: var(--opl-warn-ink);
+}
+
+.llm-cost-val.is-zero {
+  color: var(--opl-ink-muted);
+  font-weight: 560;
 }
 
 .llm-users-footnote {
@@ -2794,7 +3189,7 @@ dialog.obs-dialog::backdrop {
   line-height: 1.45;
 }
 
-@container (width < 700px) {
+@container (width < 760px) {
   .llm-user-table,
   .llm-user-table thead,
   .llm-user-table tbody,
@@ -2831,6 +3226,8 @@ dialog.obs-dialog::backdrop {
     gap: 6px 12px;
     padding: 7px 11px;
     text-align: end;
+    white-space: normal;
+    inline-size: auto;
     border-block-end: 1px solid var(--opl-border);
   }
 
@@ -2844,5 +3241,10 @@ dialog.obs-dialog::backdrop {
     font-weight: 600;
     color: var(--opl-ink-muted);
     text-align: start;
+  }
+
+  .llm-workload-cell {
+    min-inline-size: 0;
+    justify-items: end;
   }
 }
