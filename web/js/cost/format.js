@@ -23,7 +23,7 @@ export const SORT_COL_LABELS = {
   cost: "周期总成本",
   compute: "算力用量",
   storage: "存储用量",
-  governance: "周期与额度",
+  governance: "权限与额度",
   token: "Token 用量",
 };
 
@@ -311,7 +311,7 @@ export function getUserDisplayParts(u) {
   const displayName = rawDisplay || rawUser.replace(/\s*\(PI\)|\s*\[休眠待归档\]/g, "").trim() || userId;
   const isDormant = Boolean(u?.isDormant || rawUser.includes("休眠"));
   let roleTag = String(u?.roleTag || (rawUser.includes("(PI)") ? "PI" : isDormant ? "休眠待归档" : "")).trim();
-  if (roleTag !== "PI" && !isDormant) {
+  if (roleTag !== "PI" && roleTag !== "联合管理员" && roleTag !== "管理员" && !isDormant) {
     if (tier === "collab_trusted" || tier === "collab_ext") {
       roleTag = TIER_ROLE_LABELS[tier];
     } else if (LEGACY_ROLE_REWRITE[roleTag]) {

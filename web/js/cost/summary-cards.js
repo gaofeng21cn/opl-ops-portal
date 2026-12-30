@@ -11,7 +11,7 @@ import {
   makeSplitBar,
   renderDeltaBadge,
   svgEl,
-} from "./format.js?v=20261230v28";
+} from "./format.js?v=20261230v29";
 
 export function renderRateDrawer({ rateDrawerOpen, cloudCost, sym, onClose }) {
   if (!rateDrawerOpen || !cloudCost) return null;
@@ -492,6 +492,12 @@ export function renderPersonalCostSpotlight({
     el("span", "badge badge-neutral", `${fmtWindowLabel(activeWinKey)} #${myIdx + 1} / ${rankedAll.length}`),
   );
   if (myGov || myBud) {
+    const myAcc = myGov?.computeAccess && typeof myGov.computeAccess === "object" ? myGov.computeAccess : null;
+    const myAccLbl = myAcc?.label || myGov?.gpuCapability || "";
+    const hasTempChip = Array.isArray(myAcc?.chips) && myAcc.chips.some((c) => Boolean(c?.temp));
+    if (myAccLbl) {
+      myWho.appendChild(el("span", `badge ${hasTempChip ? "badge-accent" : "badge-neutral"}`, myAccLbl));
+    }
     const expTag = myGov?.expiryLabel || "长期";
     const budTag = myBud && Number(myBud.budgetYuan) > 0
       ? `额度 ${fmtYuan(myBud.spentYuan, sym)}/${fmtYuan(myBud.budgetYuan, sym)}${myBud.includeToken ? "" : "（不含Token）"}`
@@ -500,7 +506,7 @@ export function renderPersonalCostSpotlight({
       ? "badge-warn"
       : "badge-neutral";
     myWho.appendChild(el("span", `badge ${govTone}`, `${expTag} · ${budTag}`));
-    if (myGov?.qosBoost) {
+    if (myGov?.qosBoost && !hasTempChip) {
       myWho.appendChild(el("span", "badge badge-accent", `+提权 ${myGov.qosBoost.summary || "临时"}`));
     }
   }

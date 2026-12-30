@@ -1,4 +1,4 @@
-import { fmtWindowLabel, getUserDisplayParts } from "./format.js?v=20261230v28";
+import { fmtWindowLabel, getUserDisplayParts } from "./format.js?v=20261230v29";
 
 export function csvEscapeCell(val, protectFormula = false) {
   let s = String(val ?? "");
@@ -32,7 +32,7 @@ export function downloadLedgerCsv(rows, activeWinKey, getBilling, sym, hasTokenC
     "共享池配额上限(GiB)",
     "共享池配额使用率(%)",
     "账号周期",
-    "算力能力",
+    "算力权限",
     "预算模式",
     `预算上限(${sym})`,
     `周期已用(${sym})`,
@@ -77,7 +77,7 @@ export function downloadLedgerCsv(rows, activeWinKey, getBilling, sym, hasTokenC
       sq?.quotaGib ?? "",
       sq?.usedPct ?? "",
       csvEscapeCell(gov?.expiryLabel || "长期", true),
-      csvEscapeCell(gov?.gpuCapability || "", true),
+      csvEscapeCell(gov?.computeAccess?.label || gov?.gpuCapability || "", true),
       csvEscapeCell(bud ? (bud.blocked ? "已停单" : bud.action === "hard_stop" ? "硬上限" : "软预警") : "预算不限", true),
       bud && Number(bud.budgetYuan) > 0 ? Number(bud.budgetYuan).toFixed(2) : "",
       bud && Number(bud.budgetYuan) > 0 ? Number(bud.spentYuan).toFixed(2) : "",
