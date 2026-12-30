@@ -1,5 +1,5 @@
-import { el, fmtStorageGib, parseStorageVolumeDisplay } from "../cost/format.js?v=20261230v25";
-import { stripRedundantHostPrefix } from "./state.js?v=20261230v25";
+import { el, fmtStorageGib, parseStorageVolumeDisplay } from "../cost/format.js?v=20261230v26";
+import { stripRedundantHostPrefix } from "./state.js?v=20261230v26";
 
 const STORAGE_ELEVATED_PCT = 75;
 const STORAGE_HIGH_WATERMARK_PCT = 85;
