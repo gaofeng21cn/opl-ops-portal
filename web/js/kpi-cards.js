@@ -1,5 +1,5 @@
-import { formatMetric } from "./format.js?v=20261229v23";
-import { renderIconSvg } from "./icons.js?v=20261229v23";
+import { formatMetric } from "./format.js?v=20261230v24";
+import { renderIconSvg } from "./icons.js?v=20261230v24";
 
 export function createKpiSection({ onJumpView }) {
   const sectionEl = document.getElementById("kpi-section");

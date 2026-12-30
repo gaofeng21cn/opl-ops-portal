@@ -1,6 +1,6 @@
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261229v23";
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261229v23";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261229v23";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261230v24";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261230v24";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261230v24";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
@@ -73,6 +73,8 @@ function fmtNum(val, digits = 1, suffix = "") {
 function fmtCompactTokens(val) {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return "--";
+  if (num >= 1e9) return `${(num / 1e9).toFixed(2)}B tok`;
+  if (num >= 1e8) return `${(num / 1e6).toFixed(1)}M tok`;
   if (num >= 1e6) return `${(num / 1e6).toFixed(2)}M tok`;
   if (num >= 1e3) return `${(num / 1e3).toFixed(1)}k tok`;
   return `${Math.round(num)} tok`;
@@ -100,6 +102,100 @@ function fmtTtftCompact(ms) {
   if (!Number.isFinite(num) || num <= 0) return "--";
   if (num < 1000) return `${Math.round(num)} ms`;
   return `${(num / 1000).toFixed(1)}s`;
+}
+
+function normalizeHeroStateLabel(rawLabel) {
+  const raw = String(rawLabel || "").trim();
+  if (!raw) return "运行正常";
+  return raw
+    .replace(/\)\s*运行正常/g, ") · 运行正常")
+    .replace(/\)\s*满载运行/g, ") · 满载运行")
+    .replace(/\s*·\s*(?:8卡就绪|双半机8卡加速|闲时借道|极速护航冷却|极速护航)\s*\([^)]*\)/g, "");
+}
+
+function splitReplicaLabel(rawLabel, fallbackId) {
+  const raw = String(rawLabel || fallbackId || "").trim();
+  const parts = raw.split(/\s*·\s*/);
+  if (parts.length >= 2) {
+    return { name: parts[0], role: parts.slice(1).join(" · ") };
+  }
+  return { name: raw || "replica", role: "" };
+}
+
+function resolveHalfMachineSplit(qos) {
+  let n0Cap = Number.isFinite(qos?.n0BatchCap) ? qos.n0BatchCap : null;
+  let n1Cap = Number.isFinite(qos?.n1BatchCap) ? qos.n1BatchCap : null;
+  const n0Inf = Number.isFinite(qos?.n0BatchInflight) ? qos.n0BatchInflight : 0;
+  const n1Inf = Number.isFinite(qos?.n1BatchInflight) ? qos.n1BatchInflight : 0;
+
+  if ((!n0Cap && !n1Cap) || (n0Cap === 0 && n1Cap === 0)) {
+    const lbl = String(qos?.activeTierLabel || qos?.scheduleSummary || "");
+    const m = lbl.match(/n0\s*=\s*(\d+)(?:\/\d+)?\s*(?:\/|·)\s*n1\s*=\s*(\d+)/i);
+    if (m) {
+      n0Cap = Number(m[1]);
+      n1Cap = Number(m[2]);
+    }
+  }
+  const hasSplit = Boolean(qos?.asymmetricMode) || ((n0Cap !== null || n1Cap !== null) && ((n0Cap || 0) + (n1Cap || 0) > 0));
+  return {
+    hasSplit,
+    n0Cap: n0Cap ?? 0,
+    n1Cap: n1Cap ?? 0,
+    n0Inf,
+    n1Inf,
+  };
+}
+
+function fmtRepThroughput(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return "--";
+  if (num >= 10000) return `${(num / 1000).toFixed(1)}k`;
+  if (num >= 100) return `${Math.round(num)}`;
+  return num.toFixed(1);
+}
+
+function classifyGuideCardMeta(tipText, idx) {
+  const txt = String(tipText || "");
+  if (txt.includes("stream=True") || txt.includes("流式")) {
+    return {
+      step: "01",
+      title: "流式极速交互",
+      copyLabel: "stream=True",
+      copyValue: "stream=True",
+    };
+  }
+  if (txt.includes("X-OPL-Lane") || txt.includes("Agent")) {
+    return {
+      step: "02",
+      title: "快车道直通",
+      copyLabel: "X-OPL-Lane: priority",
+      copyValue: "X-OPL-Lane: priority",
+    };
+  }
+  if (txt.includes("timeout") || txt.includes("per_ip_cap") || txt.includes("429")) {
+    return {
+      step: "03",
+      title: "批处理容错",
+      copyLabel: "timeout=300",
+      copyValue: "timeout=300",
+    };
+  }
+  if (txt.includes("messages[0]") || txt.includes("前缀缓存") || txt.includes("Selene")) {
+    return {
+      step: "04",
+      title: "前缀缓存复用",
+      copyLabel: "messages[0]",
+      copyValue: "messages[0]",
+    };
+  }
+  const m = txt.match(/`([^`]+)`/);
+  const token = m ? m[1].trim() : "";
+  return {
+    step: String(idx + 1).padStart(2, "0"),
+    title: `调用规范 ${idx + 1}`,
+    copyLabel: token,
+    copyValue: token,
+  };
 }
 
 async function copyTextToClipboard(text) {
@@ -186,29 +282,63 @@ export function createLlmStatusView({
     chartRefs = [];
   }
 
-  function makeCopyButton(labelText, valueToCopy, titleText = "") {
-    const btn = el("button", "opl-wb-btn llm-action-btn", labelText);
+  function makeCopyCapsule(prefixLabel, displayValue, valueToCopy, titleText = "") {
+    const group = el("div", "llm-copy-capsule");
+    if (titleText) group.title = titleText;
+    const tag = el("span", "llm-copy-capsule__tag", prefixLabel);
+    const val = el("code", "llm-copy-capsule__val", displayValue);
+    const btn = el("button", "llm-copy-capsule__btn", "复制");
     btn.type = "button";
-    if (titleText) btn.title = titleText;
+    btn.setAttribute("aria-label", `${prefixLabel} ${displayValue}，点击复制`);
+    let resetTimer = null;
+    const triggerCopy = async () => {
+      const ok = await copyTextToClipboard(valueToCopy);
+      if (resetTimer) clearTimeout(resetTimer);
+      btn.textContent = ok ? "已复制 ✓" : "失败";
+      group.classList.toggle("is-copied", ok);
+      resetTimer = setTimeout(() => {
+        btn.textContent = "复制";
+        group.classList.remove("is-copied");
+      }, 1600);
+    };
+    btn.addEventListener("click", triggerCopy);
+    val.addEventListener("click", triggerCopy);
+    group.append(tag, val, btn);
+    return group;
+  }
+
+  function makeCodeCopyChip(labelText, valueToCopy, titleText = "") {
+    const btn = el("button", "llm-code-chip");
+    btn.type = "button";
+    btn.title = titleText || `点击复制 ${valueToCopy}`;
+    const codeEl = el("code", "llm-code-chip__txt", labelText);
+    const stateEl = el("span", "llm-code-chip__act", "复制");
+    btn.append(codeEl, stateEl);
     let resetTimer = null;
     btn.addEventListener("click", async () => {
       const ok = await copyTextToClipboard(valueToCopy);
       if (resetTimer) clearTimeout(resetTimer);
-      btn.textContent = ok ? "已复制 ✓" : "复制失败";
+      stateEl.textContent = ok ? "已复制 ✓" : "失败";
       btn.classList.toggle("is-copied", ok);
       resetTimer = setTimeout(() => {
-        btn.textContent = labelText;
+        stateEl.textContent = "复制";
         btn.classList.remove("is-copied");
       }, 1600);
     });
     return btn;
   }
 
-  function createProgressMeter(pct, level = "") {
+  function createProgressMeter(pct, level = "", cachedPct = 0) {
     const track = el("div", "llm-meter-track");
+    const clampedCached = Number.isFinite(cachedPct) ? Math.max(0, Math.min(100, cachedPct)) : 0;
+    const clampedActive = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+    if (clampedCached > clampedActive && clampedCached > 0) {
+      const cachedFill = el("div", "llm-meter-fill llm-meter-fill--cached");
+      cachedFill.style.inlineSize = `${Math.max(2, clampedCached)}%`;
+      track.appendChild(cachedFill);
+    }
     const fill = el("div", `llm-meter-fill${level ? ` is-${level}` : ""}`);
-    const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
-    fill.style.inlineSize = `${clamped > 0 ? Math.max(2, clamped) : 0}%`;
+    fill.style.inlineSize = `${clampedActive > 0 ? Math.max(2, clampedActive) : 0}%`;
     track.appendChild(fill);
     return track;
   }
@@ -238,7 +368,7 @@ export function createLlmStatusView({
     const stateBadge = el("span", stateBadgeCls);
     const dot = el("span", `llm-live-dot is-${state}`);
     dot.setAttribute("aria-hidden", "true");
-    stateBadge.append(dot, document.createTextNode(snap.stateLabel || "运行正常"));
+    stateBadge.append(dot, document.createTextNode(normalizeHeroStateLabel(snap.stateLabel)));
     topLine.appendChild(stateBadge);
 
     const h1 = el(
@@ -261,12 +391,12 @@ export function createLlmStatusView({
     const subLine = el("p", "obs-toolbar__sub llm-hero__sub");
     const parts = [];
     if (uiCfg.subtitle) parts.push(uiCfg.subtitle);
-    if (hw.gpuCount > 0) {
+    if (hw.gpuCount > 0 && !String(uiCfg.subtitle || "").includes(`${hw.gpuCount}×`)) {
       const modelShort = hw.gpuModel ? `${hw.gpuCount}× ${hw.gpuModel}` : `${hw.gpuCount}× GPU`;
       parts.push(modelShort);
     }
     if (Number.isFinite(hw.powerTotalWatts) && hw.powerTotalWatts > 0) {
-      parts.push(`总功耗 ${formatMetricValue(hw.powerTotalWatts, "watts")}`);
+      parts.push(`整机功耗 ${formatMetricValue(hw.powerTotalWatts, "watts")}`);
     }
     if (Number.isFinite(hw.tempAvgC)) {
       parts.push(`均温 ${fmtNum(hw.tempAvgC, 1, " °C")}`);
@@ -287,19 +417,19 @@ export function createLlmStatusView({
     const endpointRaw = String(svc.internalEndpoint || uiCfg.endpointCopyValue || "").trim();
     if (endpointRaw && !endpointRaw.includes("已隐藏")) {
       actions.appendChild(
-        makeCopyButton("复制 API 地址", endpointRaw, `复制内网推理接口地址：${endpointRaw}`),
+        makeCopyCapsule("API", endpointRaw, endpointRaw, `点击复制内网推理接口地址：${endpointRaw}`),
       );
     }
     const modelIdRaw = String(svc.modelId || uiCfg.modelId || "").trim();
     if (modelIdRaw) {
       actions.appendChild(
-        makeCopyButton(`模型 ID: ${modelIdRaw}`, modelIdRaw, `点击复制模型参数 model="${modelIdRaw}"`),
+        makeCopyCapsule("Model", modelIdRaw, modelIdRaw, `点击复制模型参数 model="${modelIdRaw}"`),
       );
     }
 
     const nodeId = String(svc.nodeId || uiCfg.infraNodeId || "").trim();
     if (nodeId && typeof onLocateInfra === "function" && canLocateInfra(nodeId)) {
-      const rackTxt = svc.rackLabel ? `机柜定位 ${svc.rackLabel}` : `定位 ${nodeId}`;
+      const rackTxt = svc.rackLabel ? `机柜 ${svc.rackLabel}` : `定位 ${nodeId}`;
       const locBtn = el("button", "opl-wb-btn llm-action-btn", rackTxt);
       locBtn.type = "button";
       locBtn.title = `在机房拓扑视图中定位 ${nodeId}`;
@@ -313,7 +443,7 @@ export function createLlmStatusView({
       docLink.href = docUrl;
       docLink.target = "_blank";
       docLink.rel = "noopener noreferrer";
-      docLink.textContent = svc.docLabel || uiCfg.docLabel || "API 调用教程";
+      docLink.textContent = `${svc.docLabel || uiCfg.docLabel || "API 调用教程"} ↗`;
       actions.appendChild(docLink);
     }
 
@@ -343,6 +473,10 @@ export function createLlmStatusView({
     );
     const c1Mid = el("div", "llm-kpi-card__mid");
     const c1Val = el("div", "llm-kpi-card__val", formatMetricValue(tp.totalTokPerSec ?? 0, "tokps"));
+    const peakRatio =
+      Number.isFinite(tp.peak24hTokPerSec) && tp.peak24hTokPerSec > 0
+        ? Math.min(100, ((tp.totalTokPerSec || 0) / tp.peak24hTokPerSec) * 100)
+        : 0;
     const c1Split = el("div", "llm-kpi-card__pills");
     c1Split.append(
       el("span", "obs-badge", `生成 ${fmtNum(tp.decodeTokPerSec ?? 0, 1)} tok/s`),
@@ -359,7 +493,7 @@ export function createLlmStatusView({
       spdBadge.title = `本地引擎单流解码速度${tpotInfo} · 来源：${tp.perStreamSource || "auto"}`;
       c1Split.appendChild(spdBadge);
     }
-    c1Mid.append(c1Val, c1Split);
+    c1Mid.append(c1Val, createProgressMeter(peakRatio, ""), c1Split);
     const c1Foot = el("div", "llm-kpi-card__foot");
     const peakTxt = Number.isFinite(tp.peak24hTokPerSec)
       ? `24h 峰值 ${formatMetricValue(tp.peak24hTokPerSec, "tokps")}`
@@ -391,6 +525,8 @@ export function createLlmStatusView({
       ttftHeadline = `整包 p50 ${fmtNum(lat.e2eP50Sec, 2, " s")}`;
     }
     const c2Val = el("div", "llm-kpi-card__val llm-kpi-card__val--compact", ttftHeadline);
+    const gpPct = Number.isFinite(goodput) ? goodput : 100;
+    const gpLvl = Number.isFinite(goodput) ? (goodput < 95 ? "danger" : goodput < 98.5 ? "warn" : "") : "";
     const c2Pills = el("div", "llm-kpi-card__pills");
     if (Number.isFinite(lat.streamingTtftTailRatio)) {
       const ratioWarn = lat.streamingTtftTailRatio >= 3.0;
@@ -411,13 +547,17 @@ export function createLlmStatusView({
         el("span", "obs-badge", `5m 流式样本 ${lat.streamingSampleCount5m || 0} · 整包 ${lat.e2eSampleCount5m || 0}`),
       );
     }
-    c2Mid.append(c2Val, c2Pills);
+    c2Mid.append(c2Val, createProgressMeter(Number.isFinite(goodput) ? gpPct : 0, gpLvl), c2Pills);
     const c2Foot = el("div", "llm-kpi-card__foot");
     c2Foot.textContent = `近1h 异常统计：499 断连 ${lat.disconnect499Count1h || 0} · 429 限流 ${lat.throttle429Count1h || 0} · 5xx 错误 ${lat.error5xxCount1h || 0}`;
     c2.append(c2Head, c2Mid, c2Foot);
 
     // Card 3: GPU KV Cache Pool, Prefix Cache Affinity & CPU ZKV1 Lossless Pool
     const kvPct = cm.kvUsageAvgPct ?? 0;
+    const kvCachedPct =
+      cm.kvTokensTotal > 0 && cm.kvTokensCached > 0
+        ? Math.min(100, (cm.kvTokensCached / cm.kvTokensTotal) * 100)
+        : 0;
     const kvLevel = kvPct >= 85 ? "danger" : kvPct >= 70 ? "warn" : "";
     const c3 = el("article", "llm-kpi-card is-ok");
     const c3Head = el("div", "llm-kpi-card__head");
@@ -431,8 +571,11 @@ export function createLlmStatusView({
       ),
     );
     const c3Mid = el("div", "llm-kpi-card__mid");
-    const kvCapTxt = cm.kvTokensTotal > 0 ? ` / ${fmtCompactTokens(cm.kvTokensTotal)}` : "";
-    const c3Val = el("div", `llm-kpi-card__val${kvLevel ? ` is-${kvLevel}` : ""}`, `${fmtNum(kvPct, 2, "%")}${kvCapTxt}`);
+    const kvHeadline =
+      kvPct <= 0.01 && kvCachedPct > 0
+        ? `驻留 ${fmtNum(kvCachedPct, 1, "%")} · ${fmtCompactTokens(cm.kvTokensCached)}`
+        : `${fmtNum(kvPct, 2, "%")} / ${fmtCompactTokens(cm.kvTokensTotal)}`;
+    const c3Val = el("div", `llm-kpi-card__val llm-kpi-card__val--compact${kvLevel ? ` is-${kvLevel}` : ""}`, kvHeadline);
     const c3Pills = el("div", "llm-kpi-card__pills");
     const hasReqHit = Number.isFinite(cm.prefixRequestHitPct);
     if (hasReqHit) {
@@ -440,20 +583,20 @@ export function createLlmStatusView({
       c3Pills.appendChild(el("span", reqCls, `请求命中 ${fmtNum(cm.prefixRequestHitPct, 1, "%")}`));
     }
     if (Number.isFinite(cm.prefixHitPct)) {
-      const tokLabel = hasReqHit ? "Token 复用" : "引擎前缀命中";
+      const tokLabel = hasReqHit ? "Token 复用" : "前缀命中";
       c3Pills.appendChild(el("span", "obs-badge obs-badge--accent", `${tokLabel} ${fmtNum(cm.prefixHitPct, 1, "%")}`));
     }
     if (Number.isFinite(cm.routerCacheHitPct)) {
       c3Pills.appendChild(el("span", "obs-badge", `路由亲和 ${fmtNum(cm.routerCacheHitPct, 1, "%")}`));
     }
-    c3Mid.append(c3Val, createProgressMeter(kvPct, kvLevel), c3Pills);
+    c3Mid.append(c3Val, createProgressMeter(kvPct, kvLevel, kvCachedPct), c3Pills);
     const c3Foot = el("div", "llm-kpi-card__foot");
     const zkvParts = [];
-    if (Number.isFinite(cm.hostKvDramGib)) zkvParts.push(`主机 KV 缓存 ${fmtNum(cm.hostKvDramGib, 1, " GiB")}`);
+    if (cm.kvTokensTotal > 0) zkvParts.push(`总池 ${fmtCompactTokens(cm.kvTokensTotal)} (活跃 ${fmtNum(kvPct, 2, "%")})`);
+    if (Number.isFinite(cm.hostKvDramGib)) zkvParts.push(`DRAM ${fmtNum(cm.hostKvDramGib, 1, " GiB")}`);
     if (Number.isFinite(cm.zkvCompressionRatio) && cm.zkvCompressionRatio > 0) {
-      zkvParts.push(`ZKV1 无损压缩 ${fmtNum(cm.zkvCompressionRatio, 2, "×")}`);
+      zkvParts.push(`ZKV1 ${fmtNum(cm.zkvCompressionRatio, 2, "×")}`);
     }
-    if (cm.kvTokensCached > 0) zkvParts.push(`已驻留 ${fmtCompactTokens(cm.kvTokensCached)}`);
     c3Foot.textContent = zkvParts.join(" · ") || "双实例独立 TP4 显存块与主机 DRAM 二级缓存协同";
     c3.append(c3Head, c3Mid, c3Foot);
 
@@ -461,6 +604,10 @@ export function createLlmStatusView({
     const diskWaitPct = cm.engramDiskWaitRatioPct ?? 0;
     const diskWaitLevel = diskWaitPct >= 0.5 ? "danger" : diskWaitPct > 0.05 ? "warn" : "";
     const seleneErr = cm.selenePutsError1h || 0;
+    const seleneDramPct =
+      Number.isFinite(cm.seleneMemoryUsedGib) && cm.seleneMemoryCapGib > 0
+        ? Math.min(100, (cm.seleneMemoryUsedGib / cm.seleneMemoryCapGib) * 100)
+        : 0;
     const c4 = el("article", "llm-kpi-card is-neutral");
     const c4Head = el("div", "llm-kpi-card__head");
     const seleneOk = cm.seleneReady !== false && seleneErr === 0;
@@ -475,7 +622,7 @@ export function createLlmStatusView({
     const c4Mid = el("div", "llm-kpi-card__mid");
     const c4Val = el(
       "div",
-      `llm-kpi-card__val${diskWaitLevel ? ` is-${diskWaitLevel}` : ""}`,
+      `llm-kpi-card__val llm-kpi-card__val--compact${diskWaitLevel ? ` is-${diskWaitLevel}` : ""}`,
       `盘等待 ${fmtNum(diskWaitPct, 3, "%")}`,
     );
     const c4Pills = el("div", "llm-kpi-card__pills");
@@ -490,13 +637,13 @@ export function createLlmStatusView({
     if (seleneErr > 0) {
       c4Pills.appendChild(el("span", "obs-badge obs-badge--danger", `写入错误 ${seleneErr}`));
     }
-    c4Mid.append(c4Val, c4Pills);
+    c4Mid.append(c4Val, createProgressMeter( diskWaitPct > 0 ? diskWaitPct : 0, diskWaitLevel, seleneDramPct ), c4Pills);
     const c4Foot = el("div", "llm-kpi-card__foot");
     const shmTxt = Number.isFinite(hw.shmUsedPct)
       ? `/dev/shm ${fmtNum(hw.shmUsedPct, 1, "%")} (${fmtNum(hw.shmUsedGib, 0)}/${fmtNum(hw.shmTotalGib, 0)} GiB)`
       : "/dev/shm 正常";
     const memAvailTxt = Number.isFinite(hw.hostMemAvailGib)
-      ? `主机可用 RAM ${fmtNum(hw.hostMemAvailGib, 0, " GiB")}`
+      ? `可用 RAM ${fmtNum(hw.hostMemAvailGib, 0, " GiB")}`
       : "";
     c4Foot.textContent = [shmTxt, memAvailTxt, `TTL ${cm.seleneTtlHours || 24}h`].filter(Boolean).join(" · ");
     c4.append(c4Head, c4Mid, c4Foot);
@@ -508,133 +655,237 @@ export function createLlmStatusView({
   function renderReplicasAndHardwareCard(snap) {
     const hw = snap.hardware || {};
     const replicas = Array.isArray(snap.replicas) ? snap.replicas : [];
-    const card = el("section", "obs-card llm-panel-card");
+    const upCount = replicas.filter((r) => r.up).length;
+    const allUp = replicas.length > 0 && upCount === replicas.length;
 
-    const head = el("div", "obs-section__head");
-    const h2 = el("h2", "obs-section__title", "双 NUMA 推理实例与 8 卡硬件背板");
-    const vramMeta = Number.isFinite(hw.vramUsedGib) && Number.isFinite(hw.vramTotalGib)
-      ? `显存 ${fmtNum(hw.vramUsedGib, 0)} / ${fmtNum(hw.vramTotalGib, 0)} GiB (${fmtNum(hw.vramUsedPct, 1, "%")})`
-      : `${replicas.length} 实例`;
-    head.append(h2, el("span", "obs-card__meta", vramMeta));
+    const card = el("section", "obs-card llm-panel-card llm-stage-card");
+
+    // Track 1: 2-line aligned stage header
+    const head = el("div", "llm-stage-head");
+    const headTop = el("div", "llm-stage-head__top");
+    headTop.append(
+      el("h2", "obs-section__title llm-stage-head__title", "双 NUMA 推理实例与 8 卡硬件背板"),
+      el(
+        "span",
+        allUp ? "obs-badge obs-badge--ok" : upCount > 0 ? "obs-badge obs-badge--warn" : "obs-badge obs-badge--danger",
+        replicas.length > 0
+          ? `${upCount}/${replicas.length} 实例在线${Number.isFinite(hw.vramUsedPct) ? ` · 显存 ${fmtNum(hw.vramUsedPct, 1, "%")}` : ""}`
+          : "实例状态加载中",
+      ),
+    );
+    const subParts = [];
+    if (Number.isFinite(hw.vramUsedGib) && Number.isFinite(hw.vramTotalGib)) {
+      subParts.push(`显存已分配 ${fmtNum(hw.vramUsedGib, 0)} / ${fmtNum(hw.vramTotalGib, 0)} GiB`);
+    }
+    subParts.push("NUMA 0 极速半机 (GPU 0–3) ⇄ NUMA 1 重卡半机 (GPU 4–7)");
+    head.append(headTop, el("div", "llm-stage-head__sub", subParts.join(" · ")));
     card.appendChild(head);
 
-    if (replicas.length > 0) {
-      const repGrid = el("div", "llm-replica-grid");
-      for (const rep of replicas) {
-        const rc = el("article", `llm-replica-card${rep.up ? "" : " is-down"}`);
-        const rTop = el("div", "llm-replica-card__top");
-        const titleWrap = el("div", "llm-replica-card__title-wrap");
-        const led = el("span", `compute-slot-led ${rep.up ? "is-up" : "is-warn"}`);
-        titleWrap.append(led, el("strong", "llm-replica-card__name", rep.label || rep.id));
-        if (rep.numaNode) titleWrap.appendChild(el("span", "compute-hw-chip", rep.numaNode));
-        if (rep.gpuRange) titleWrap.appendChild(el("span", "compute-hw-chip", rep.gpuRange));
-        rTop.append(
-          titleWrap,
-          el(
-            "span",
-            rep.up ? "obs-badge obs-badge--ok" : "obs-badge obs-badge--danger",
-            rep.up ? "Engine 在线" : "离线",
-          ),
-        );
+    // Track 2: 2-column symmetric Replica Cards
+    const repGrid = el("div", "llm-replica-grid");
+    for (const rep of replicas) {
+      const rc = el("article", `llm-replica-card${rep.up ? "" : " is-down"}`);
 
-        const rStats = el("div", "llm-replica-card__stats");
-        rStats.append(
-          el("span", "", `生成 ${fmtNum(rep.decodeTokPerSec, 1)} tok/s`),
-          el("span", "", `预填 ${fmtNum(rep.prefillTokPerSec, 1)} tok/s`),
-          el("span", "", `运行 ${rep.runningRequests} / 排队 ${rep.waitingRequests}`),
-        );
-        if (Number.isFinite(rep.perStreamDecodeTokPerSec) && rep.perStreamDecodeTokPerSec > 0) {
-          rStats.appendChild(el("span", "", `单流 ${fmtNum(rep.perStreamDecodeTokPerSec, 1)} tok/s`));
-        }
-
-        const rKv = el("div", "llm-replica-card__kv");
-        const kvLine = el("div", "llm-replica-card__kv-meta");
-        kvLine.append(
-          el("span", "", `GPU KV ${fmtNum(rep.kvUsagePct, 2, "%")} (${fmtCompactTokens(rep.kvTokensCached)} / ${fmtCompactTokens(rep.kvTokensTotal)})`),
-          el("span", "", `前缀命中 ${fmtNum(rep.prefixHitPct, 1, "%")}`),
-        );
-        rKv.append(kvLine, createProgressMeter(rep.kvUsagePct, rep.kvUsagePct >= 80 ? "warn" : ""));
-
-        const rFoot = el("div", "llm-replica-card__foot");
-        const hostGib = Number.isFinite(rep.hostCacheGib) ? `DRAM 缓存 ${fmtNum(rep.hostCacheGib, 1, " GiB")} · ` : "";
-        rFoot.textContent = `${hostGib}路由分发：亲和 ${rep.routeCacheHits} · 均衡 ${rep.routeLeastLoad} · 溢出 ${rep.routeSpillover}`;
-
-        rc.append(rTop, rStats, rKv, rFoot);
-        repGrid.appendChild(rc);
+      // Row A: Clean non-wrapping header + hardware nameplate strip
+      const rHead = el("div", "llm-replica-card__header");
+      const rTop = el("div", "llm-replica-card__top");
+      const parsed = splitReplicaLabel(rep.label, rep.id);
+      const titleWrap = el("div", "llm-replica-card__title-wrap");
+      titleWrap.append(
+        el("span", `compute-slot-led ${rep.up ? "is-up" : "is-warn"}`),
+        el("strong", "llm-replica-card__name", parsed.name),
+      );
+      if (parsed.role) {
+        titleWrap.appendChild(el("span", "llm-replica-card__role", parsed.role));
       }
-      card.appendChild(repGrid);
-    }
-
-    const gpus = Array.isArray(hw.gpus) ? hw.gpus : [];
-    if (gpus.length > 0) {
-      const tray = el("div", "compute-gpu-block llm-gpu-tray");
-      const trayHead = el("div", "compute-gpu-head");
-      trayHead.append(
-        el("span", "obs-card__title", "加速器物理槽位实时工况（常驻推理专机）"),
+      rTop.append(
+        titleWrap,
         el(
           "span",
-          "obs-card__meta",
-          `算力均值 ${fmtNum(hw.gpuUtilAvgPct ?? 0, 1, "%")} · 峰值 ${fmtNum(hw.gpuUtilMaxPct ?? 0, 1, "%")} · 最高温 ${fmtNum(hw.tempMaxC ?? 0, 1, "°C")}`,
+          rep.up ? "obs-badge obs-badge--ok" : "obs-badge obs-badge--danger",
+          rep.up ? "在线" : "离线",
         ),
       );
-      const slotGrid = el("div", "llm-gpu-slot-grid");
-      for (const g of gpus) {
-        const busy = g.utilPct >= 12;
-        const hot = (g.tempC ?? 0) >= 78;
-        const tile = el("div", `compute-slot-tile ${hot ? "is-hold" : busy ? "is-busy" : "is-service"}`);
-        const top = el("div", "compute-slot-top");
-        const idWrap = el("span", "compute-slot-id-wrap");
-        idWrap.append(
-          el("span", `compute-slot-led ${hot ? "is-warn" : busy ? "is-busy" : "is-up"}`),
-          el("span", "compute-slot-id", `GPU ${g.index}`),
-        );
-        const utilSpan = el(
-          "span",
-          `compute-slot-util ${hot ? "is-hold" : busy ? "is-busy" : ""}`,
-          `${fmtNum(g.utilPct, 0, "%")}`,
-        );
-        top.append(idWrap, utilSpan);
 
-        const mid = el(
-          "div",
-          "compute-slot-owner",
-          `VRAM ${fmtNum(g.vramUsedGib, 1)}/${fmtNum(g.vramTotalGib, 0)}G`,
-        );
-        const bot = el("div", "compute-slot-metrics");
-        bot.append(
-          el("span", "", Number.isFinite(g.tempC) ? `${fmtNum(g.tempC, 0, "°C")}` : "--"),
-          el("span", "", Number.isFinite(g.powerWatts) ? `${fmtNum(g.powerWatts, 0, "W")}` : "--"),
-        );
-        tile.append(top, mid, bot);
-        slotGrid.appendChild(tile);
+      const chipRow = el("div", "llm-replica-card__chips");
+      const chipLeft = el("div", "llm-replica-card__chips-left");
+      if (rep.numaNode) chipLeft.appendChild(el("span", "compute-hw-chip", rep.numaNode));
+      if (rep.gpuRange) chipLeft.appendChild(el("span", "compute-hw-chip", rep.gpuRange));
+      chipLeft.appendChild(el("span", "compute-hw-chip", "TP4"));
+      chipRow.appendChild(chipLeft);
+      if (Number.isFinite(rep.hostCacheGib)) {
+        chipRow.appendChild(el("span", "llm-replica-card__dram", `DRAM ${fmtNum(rep.hostCacheGib, 1, " GiB")}`));
       }
-      tray.append(trayHead, slotGrid);
-      card.appendChild(tray);
+      rHead.append(rTop, chipRow);
+
+      // Row B: 2x2 Structured Swiss-Grid Metric Cells
+      const rMetrics = el("div", "llm-rep-kpi-grid");
+      const addMetricCell = (kText, vText, extraCls = "", titleTxt = "") => {
+        const cell = el("div", "llm-rep-kpi-cell");
+        if (titleTxt) cell.title = titleTxt;
+        cell.append(
+          el("span", "llm-rep-kpi-cell__k", kText),
+          el("strong", `llm-rep-kpi-cell__v${extraCls ? ` ${extraCls}` : ""}`, vText),
+        );
+        rMetrics.appendChild(cell);
+      };
+      addMetricCell(
+        "生成 / 预填 (tok/s)",
+        `${fmtRepThroughput(rep.decodeTokPerSec)} / ${fmtRepThroughput(rep.prefillTokPerSec)}`,
+        "",
+        `实时解码 ${fmtNum(rep.decodeTokPerSec, 1)} tok/s / 预填 ${fmtNum(rep.prefillTokPerSec, 1)} tok/s`,
+      );
+      const streamSpd = Number.isFinite(rep.perStreamDecodeTokPerSec) && rep.perStreamDecodeTokPerSec > 0
+        ? `${fmtNum(rep.perStreamDecodeTokPerSec, 1)} tok/s`
+        : "待采样";
+      const spdLvl = classifyStreamSpeedLevel(rep.perStreamDecodeTokPerSec);
+      addMetricCell(
+        "单流解码速率",
+        streamSpd,
+        spdLvl ? `is-${spdLvl}` : "",
+        Number.isFinite(rep.tpotAvgMs) ? `平均步进 TPOT ${fmtNum(rep.tpotAvgMs, 1, " ms/tok")}` : "",
+      );
+      addMetricCell(
+        "实例并发队列",
+        `${rep.runningRequests || 0} 运行 / ${rep.waitingRequests || 0} 排队`,
+        rep.waitingRequests > 0 ? "is-warn" : "",
+      );
+      addMetricCell(
+        "引擎前缀命中",
+        fmtNum(rep.prefixHitPct, 1, "%"),
+        rep.prefixHitPct >= 75 ? "is-ok" : "",
+      );
+
+      // Row C: Dual-layer KV VRAM Meter (active + warm cached tokens)
+      const cachedPct =
+        rep.kvTokensTotal > 0 && rep.kvTokensCached > 0
+          ? Math.min(100, (rep.kvTokensCached / rep.kvTokensTotal) * 100)
+          : 0;
+      const rKv = el("div", "llm-replica-card__kv");
+      const kvLine = el("div", "llm-replica-card__kv-meta");
+      kvLine.append(
+        el("span", "", `KV 活跃 ${fmtNum(rep.kvUsagePct, 2, "%")}`),
+        el(
+          "span",
+          "",
+          rep.kvTokensTotal > 0
+            ? `驻留 ${fmtCompactTokens(rep.kvTokensCached)} / ${fmtCompactTokens(rep.kvTokensTotal)}`
+            : "KV 容量统计中",
+        ),
+      );
+      rKv.append(kvLine, createProgressMeter(rep.kvUsagePct, rep.kvUsagePct >= 80 ? "warn" : "", cachedPct));
+
+      // Row D: Non-breaking route distribution pill bar
+      const rFoot = el("div", "llm-replica-card__foot");
+      rFoot.appendChild(el("span", "llm-replica-card__foot-lbl", "路由分发"));
+      const routePills = el("div", "llm-route-pills");
+      routePills.append(
+        el("span", "llm-route-pill", `亲和 ${rep.routeCacheHits || 0}`),
+        el("span", "llm-route-pill", `均衡 ${rep.routeLeastLoad || 0}`),
+        el("span", "llm-route-pill", `溢出 ${rep.routeSpillover || 0}`),
+      );
+      rFoot.appendChild(routePills);
+
+      rc.append(rHead, rMetrics, rKv, rFoot);
+      repGrid.appendChild(rc);
     }
+    card.appendChild(repGrid);
+
+    // Track 3: Recessed 8-GPU Hardware Backplane Tray
+    const gpus = Array.isArray(hw.gpus) ? hw.gpus : [];
+    const tray = el("div", "compute-gpu-block llm-gpu-tray llm-stage-tray");
+    const trayHead = el("div", "compute-gpu-head");
+    const pwrPart = Number.isFinite(hw.powerTotalWatts) && hw.powerTotalWatts > 0
+      ? ` · 整机 ${formatMetricValue(hw.powerTotalWatts, "watts")}`
+      : "";
+    trayHead.append(
+      el("span", "obs-card__title", "加速器物理槽位实时工况（常驻推理专机）"),
+      el(
+        "span",
+        "obs-card__meta",
+        `均值 ${fmtNum(hw.gpuUtilAvgPct ?? 0, 1, "%")} · 峰值 ${fmtNum(hw.gpuUtilMaxPct ?? 0, 1, "%")} · 最高温 ${fmtNum(hw.tempMaxC ?? 0, 1, "°C")}${pwrPart}`,
+      ),
+    );
+    const slotGrid = el("div", "llm-gpu-slot-grid");
+    for (const g of gpus) {
+      const busy = g.utilPct >= 12;
+      const hot = (g.tempC ?? 0) >= 78;
+      const tile = el("div", `compute-slot-tile ${hot ? "is-hold" : busy ? "is-busy" : "is-service"}`);
+      const top = el("div", "compute-slot-top");
+      const idWrap = el("span", "compute-slot-id-wrap");
+      idWrap.append(
+        el("span", `compute-slot-led ${hot ? "is-warn" : busy ? "is-busy" : "is-up"}`),
+        el("span", "compute-slot-id", `GPU ${g.index}`),
+        el("span", "llm-gpu-numa-tag", g.index < 4 ? "N0" : "N1"),
+      );
+      const utilSpan = el(
+        "span",
+        `compute-slot-util ${hot ? "is-hold" : busy ? "is-busy" : ""}`,
+        `${fmtNum(g.utilPct, 0, "%")}`,
+      );
+      top.append(idWrap, utilSpan);
+
+      const mid = el(
+        "div",
+        "compute-slot-owner",
+        `VRAM ${fmtNum(g.vramUsedGib, 1)}/${fmtNum(g.vramTotalGib, 0)}G`,
+      );
+      const bot = el("div", "compute-slot-metrics");
+      bot.append(
+        el("span", "", Number.isFinite(g.tempC) ? `${fmtNum(g.tempC, 0, "°C")}` : "--"),
+        el("span", "", Number.isFinite(g.powerWatts) ? `${fmtNum(g.powerWatts, 0, "W")}` : "--"),
+      );
+      tile.append(top, mid, bot);
+      slotGrid.appendChild(tile);
+    }
+    tray.append(trayHead, slotGrid);
+    card.appendChild(tray);
 
     return card;
   }
 
   function renderQosGovernorCard(snap) {
     const qos = snap.qos || {};
-    const card = el("section", "obs-card llm-panel-card");
+    const split = resolveHalfMachineSplit(qos);
+    const card = el("section", "obs-card llm-panel-card llm-stage-card");
 
-    const head = el("div", "obs-section__head");
-    const h2 = el("h2", "obs-section__title", "QoS 双车道并发治理与时段配额");
-    const headBadges = el("div", "llm-inline-badges");
-    if (qos.activeTierLabel) {
-      headBadges.appendChild(
-        el("span", "obs-badge obs-badge--accent", `${qos.activeTierLabel} · 上限 ${qos.batchEffectiveCap || 0}`),
-      );
+    // Track 1: 2-line aligned stage header (single non-wrapping title + single status badge)
+    const head = el("div", "llm-stage-head");
+    const headTop = el("div", "llm-stage-head__top");
+    let modeBadgeText = "双车道隔离护航";
+    let modeBadgeCls = "obs-badge obs-badge--accent";
+    if ((qos.n1PriorityInflight || 0) > 0) {
+      modeBadgeText = "双半机 8 卡加速中";
+      modeBadgeCls = "obs-badge obs-badge--accent";
+    } else if (qos.workConservingActive || (qos.batchEffectiveCap > qos.batchBaseCap && qos.batchBaseCap > 0)) {
+      modeBadgeText = "空闲借道已激活";
+      modeBadgeCls = "obs-badge obs-badge--ok";
+    } else if (qos.priorityBorrowN1Ready) {
+      modeBadgeText = "8 卡双向弹性就绪";
+      modeBadgeCls = "obs-badge obs-badge--ok";
     }
-    if (qos.workConservingActive || (qos.batchEffectiveCap > qos.batchBaseCap && qos.batchBaseCap > 0)) {
-      headBadges.appendChild(el("span", "obs-badge obs-badge--ok", "空闲借用快车道已激活"));
-    }
-    head.append(h2, headBadges);
+    headTop.append(
+      el("h2", "obs-section__title llm-stage-head__title", "QoS 双车道并发治理与时段配额"),
+      el("span", modeBadgeCls, modeBadgeText),
+    );
+    const subParts = [];
+    if (qos.activeTierLabel) subParts.push(`当前：${qos.activeTierLabel}`);
+    subParts.push(`动态总上限 ${qos.batchEffectiveCap || 0}`);
+    if (qos.batchPerIpCap) subParts.push(`单节点上限 ${qos.batchPerIpCap}`);
+    head.append(headTop, el("div", "llm-stage-head__sub", subParts.join(" · ")));
     card.appendChild(head);
 
-    // Dual-lane gauges
+    // Track 2: Dual-lane structured telemetry cards (stretching symmetrically to match Replica cards)
     const lanesWrap = el("div", "llm-lanes-stack");
+
+    const makeLaneMetric = (k, v, cls = "") => {
+      const cell = el("div", "llm-lane-metric");
+      cell.append(
+        el("span", "llm-lane-metric__k", k),
+        el("strong", `llm-lane-metric__v${cls ? ` ${cls}` : ""}`, v),
+      );
+      return cell;
+    };
 
     // Lane 1: Priority Fast Lane
     const pBox = el("div", "llm-lane-box is-priority");
@@ -642,16 +893,29 @@ export function createLlmStatusView({
     const pTitle = el("div", "llm-lane-box__title");
     pTitle.append(
       el("span", "obs-badge obs-badge--accent", "Priority 快车道"),
-      el("span", "llm-lane-box__sub", "交互终端 / Web 工作台 / 网关回源 · 零排队直通"),
+      el("span", "llm-lane-box__sub", "交互终端 / 工作台 / 网关回源 · 零排队直通"),
     );
     pTop.append(
       pTitle,
       el("strong", "llm-lane-box__num", `${qos.priorityInflight || 0} 并发`),
     );
     const pPct = Math.min(100, ((qos.priorityInflight || 0) / Math.max(16, (qos.priorityInflight || 0) + 8)) * 100);
-    const pMeta = el("div", "llm-lane-box__meta");
-    pMeta.textContent = `近 5 分钟完成 ${qos.priorityReqs5m || 0} 次交互请求 · 活跃时自动收缩批处理上限保障首字毫秒响应`;
-    pBox.append(pTop, createProgressMeter(pPct, ""), pMeta);
+    const pMetrics = el("div", "llm-lane-metrics");
+    pMetrics.append(
+      makeLaneMetric("近 5m 请求", `${qos.priorityReqs5m || 0} 笔`),
+      makeLaneMetric("主护航半机", (qos.n1PriorityInflight || 0) > 0 ? "n0 + n1 (8卡)" : "n0 极速专享"),
+      makeLaneMetric(
+        "空闲反借 n1",
+        (qos.n1PriorityInflight || 0) > 0
+          ? `活跃 ${qos.n1PriorityInflight} 路`
+          : qos.priorityBorrowN1Ready
+            ? `就绪 (1h ${qos.priorityBorrowN1Reqs1h || 0}笔)`
+            : "自动待命",
+        qos.priorityBorrowN1Ready ? "is-ok" : "",
+      ),
+      makeLaneMetric("抢占保护", "0ms 瞬时撤离"),
+    );
+    pBox.append(pTop, createProgressMeter(pPct, ""), pMetrics);
 
     // Lane 2: Batch Work-Conserving Lane
     const effCap = Math.max(1, qos.batchEffectiveCap || qos.batchBaseCap || 32);
@@ -672,14 +936,34 @@ export function createLlmStatusView({
       bTitle,
       el("strong", "llm-lane-box__num", `${bInflight} / ${qos.batchEffectiveCap || effCap}`),
     );
-    const bMeta = el("div", "llm-lane-box__meta");
-    bMeta.textContent = `队列深度 ${bQueued} / ${bMaxQ}（最大等待 ${qos.queueTimeoutSec || 240}s） · 活跃节点 ${qos.batchActiveIps || 0} · 单节点上限 ${qos.batchPerIpCap || "--"} · 近1h 排队节流 ${qos.batchThrottled1h || 0} / 拒收 ${qos.batchRejected1h || 0}`;
-    bBox.append(bTop, createProgressMeter(bPct, bLevel), bMeta);
+    const bMetrics = el("div", "llm-lane-metrics");
+    bMetrics.append(
+      makeLaneMetric("队列深度", `${bQueued} / ${bMaxQ}`, bQueued > 0 ? "is-warn" : ""),
+      makeLaneMetric("活跃节点", `${qos.batchActiveIps || 0} 台 (≤${qos.batchPerIpCap || "--"})`),
+      makeLaneMetric(
+        "半机批配额",
+        split.hasSplit ? `n0=${split.n0Cap} · n1=${split.n1Cap}` : `近5m ${qos.batchReqs5m || 0} 笔`,
+      ),
+      makeLaneMetric(
+        "近1h 节流/拒收",
+        `${qos.batchThrottled1h || 0} / ${qos.batchRejected1h || 0}`,
+        (qos.batchRejected1h || 0) > 0 ? "is-danger" : (qos.batchThrottled1h || 0) > 0 ? "is-warn" : "",
+      ),
+    );
+    bBox.append(bTop, createProgressMeter(bPct, bLevel), bMetrics);
 
     lanesWrap.append(pBox, bBox);
     card.appendChild(lanesWrap);
 
-    // 3-Tier Time-of-Day Schedule Strip
+    // Track 3: Recessed 3-Tier Schedule & Half-Machine Elastic Split Tray (mirrors .llm-gpu-tray)
+    const qosTray = el("div", "compute-gpu-block llm-qos-tray llm-stage-tray");
+    const trayHead = el("div", "compute-gpu-head");
+    trayHead.append(
+      el("span", "obs-card__title", "昼夜三档动态配额与双半机弹性分流"),
+      el("span", "obs-card__meta", `Asia/Shanghai 自动切换 · 排队上限 ${qos.queueTimeoutSec || 240}s`),
+    );
+    qosTray.appendChild(trayHead);
+
     const tiers = Array.isArray(qos.scheduleTiers) ? qos.scheduleTiers : [];
     if (tiers.length > 0) {
       const tierGrid = el("div", "llm-tier-grid");
@@ -688,42 +972,115 @@ export function createLlmStatusView({
         const tHead = el("div", "llm-tier-card__head");
         tHead.append(
           el("strong", "llm-tier-card__name", t.label),
-          t.isCurrent ? el("span", "obs-badge obs-badge--accent", "当前生效") : el("span", "llm-tier-card__win", t.window),
+          el(
+            "span",
+            t.isCurrent ? "obs-badge obs-badge--accent" : "llm-tier-card__standby",
+            t.isCurrent ? "当前生效" : "待命",
+          ),
         );
-        const tWin = t.isCurrent && t.window ? el("div", "llm-tier-card__win", `时段 ${t.window}`) : null;
-        const tCap = el(
-          "div",
-          "llm-tier-card__caps",
-          `上限 ${t.baseCap} · 保底 ${t.minCap} · 单节点 ${t.perIpCap}`,
-        );
-        tc.append(tHead);
-        if (tWin) tc.appendChild(tWin);
-        tc.appendChild(tCap);
+        const tWin = el("div", "llm-tier-card__win", `时段 ${t.window || "--"}`);
+        const tSpecs = el("div", "llm-tier-card__specs");
+        for (const [kLbl, vNum] of [
+          ["总上限", t.baseCap],
+          ["保底", t.minCap],
+          ["单机", t.perIpCap],
+        ]) {
+          const sp = el("div", "llm-tier-spec");
+          sp.append(el("span", "llm-tier-spec__k", kLbl), el("strong", "llm-tier-spec__v", String(vNum ?? "--")));
+          tSpecs.appendChild(sp);
+        }
+        tc.append(tHead, tWin, tSpecs);
         tierGrid.appendChild(tc);
       }
-      card.appendChild(tierGrid);
+      qosTray.appendChild(tierGrid);
     }
 
-    // Member Calling Best-Practice Tips
+    // Compact dual-half-machine elastic routing summary bar inside Track 3 tray
+    const splitBar = el("div", "llm-half-split-bar");
+    const n0Pill = el("div", "llm-half-pill");
+    n0Pill.append(
+      el("span", "compute-slot-led is-up"),
+      el("strong", "llm-half-pill__tag", "n0 极速半机"),
+      el(
+        "span",
+        "llm-half-pill__desc",
+        split.hasSplit
+          ? split.n0Cap > 0
+            ? `快车道主护航 · 闲时借道 ${split.n0Inf}/${split.n0Cap}`
+            : "快车道零干扰护航 (批配额 0)"
+          : "交互快车道优先亲和",
+      ),
+    );
+    const n1Pill = el("div", "llm-half-pill");
+    n1Pill.append(
+      el("span", "compute-slot-led is-busy"),
+      el("strong", "llm-half-pill__tag", "n1 重卡半机"),
+      el(
+        "span",
+        "llm-half-pill__desc",
+        split.hasSplit
+          ? `批处理主力 ${split.n1Inf}/${split.n1Cap} · 空闲反借 8 卡`
+          : `连续批处理主力池 · 上限 ${qos.batchEffectiveCap || 0}`,
+      ),
+    );
+    splitBar.append(n0Pill, n1Pill);
+    qosTray.appendChild(splitBar);
+
+    card.appendChild(qosTray);
+    return card;
+  }
+
+  function renderMemberCallingGuide(snap) {
+    const qos = snap.qos || {};
+    const svc = snap.service || {};
     const tips = Array.isArray(qos.memberTips) && qos.memberTips.length > 0
       ? qos.memberTips
       : Array.isArray(uiCfg.memberTips)
         ? uiCfg.memberTips
         : [];
-    if (tips.length > 0) {
-      const tipsBox = el("div", "llm-tips-box");
-      tipsBox.appendChild(el("div", "llm-tips-box__title", "课题组成员高效调用建议"));
-      const ul = el("ul", "llm-tips-list");
-      for (const tip of tips) {
-        const li = document.createElement("li");
-        renderCodeRichText(li, tip);
-        ul.appendChild(li);
-      }
-      tipsBox.appendChild(ul);
-      card.appendChild(tipsBox);
-    }
+    if (tips.length === 0) return null;
 
-    return card;
+    const section = el("section", "obs-card llm-panel-card llm-guide-section");
+    const head = el("div", "obs-filter-row");
+    const titleGrp = el("div", "llm-inline-badges");
+    titleGrp.append(
+      el("h2", "obs-section__title", "课题组成员高效调用指南"),
+      el("span", "obs-badge obs-badge--accent", "直连与并发最佳实践"),
+      el("span", "obs-card__meta", "点击右上角参数胶囊即可一键复制"),
+    );
+    head.appendChild(titleGrp);
+
+    const docUrl = String(svc.docUrl || uiCfg.docUrl || "").trim();
+    if (isSafeDocUrl(docUrl)) {
+      const link = el("a", "opl-wb-btn llm-presence-jump", "查看完整代码示例 ↗");
+      link.href = docUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      head.appendChild(link);
+    }
+    section.appendChild(head);
+
+    const grid = el("div", "llm-guide-grid");
+    tips.forEach((tip, idx) => {
+      const meta = classifyGuideCardMeta(tip, idx);
+      const item = el("article", "llm-guide-card");
+      const itemHead = el("div", "llm-guide-card__head");
+      const leftTitle = el("div", "llm-guide-card__title-wrap");
+      leftTitle.append(
+        el("span", "llm-guide-card__step", meta.step),
+        el("strong", "llm-guide-card__title", meta.title),
+      );
+      itemHead.appendChild(leftTitle);
+      if (meta.copyValue) {
+        itemHead.appendChild(makeCodeCopyChip(meta.copyLabel, meta.copyValue));
+      }
+      const body = el("div", "llm-guide-card__body");
+      renderCodeRichText(body, tip);
+      item.append(itemHead, body);
+      grid.appendChild(item);
+    });
+    section.appendChild(grid);
+    return section;
   }
 
   function renderDiagnosticsCard(snap) {
@@ -869,7 +1226,7 @@ export function createLlmStatusView({
     if (rows.length === 0) {
       const tr = document.createElement("tr");
       const td = el("td", "llm-table-empty", rawSources.length === 0 ? "近 1 小时暂无推理请求记录" : "无匹配该筛选词的来源节点");
-      td.colSpan = 7;
+      td.colSpan = 6;
       tr.appendChild(td);
       sourceTableBodyEl.appendChild(tr);
       return;
@@ -917,32 +1274,47 @@ export function createLlmStatusView({
       );
 
       const tdInf = el("td", "obs-num", String(src.liveInflight || 0));
-      tdInf.dataset.colLabel = "实时并发";
+      tdInf.dataset.colLabel = "并发";
       if (src.liveInflight > 0) tdInf.classList.add("is-active-num");
 
-      const tdReq = el(
-        "td",
-        "obs-num",
-        `${src.reqs5m || 0} / ${src.reqs1h || 0} (${fmtNum(src.share1hPct ?? 0, 1, "%")})`,
-      );
+      const tdReq = el("td", "obs-num");
       tdReq.dataset.colLabel = "请求量 (5m/1h)";
+      const sharePct = Number.isFinite(src.share1hPct) ? src.share1hPct : 0;
+      const reqStack = el("div", "llm-req-share-cell");
+      reqStack.append(
+        el("span", "", `${src.reqs5m || 0} / ${src.reqs1h || 0} (${fmtNum(sharePct, 1, "%")})`),
+        createProgressMeter(sharePct, ""),
+      );
+      tdReq.appendChild(reqStack);
 
-      const ttftTxt =
-        Number.isFinite(src.streamingTtftP50Ms) || Number.isFinite(src.streamingTtftP95Ms)
-          ? `${formatMetricValue(src.streamingTtftP50Ms, "ms")} / ${formatMetricValue(src.streamingTtftP95Ms, "ms")}`
-          : "--";
-      const tdTtft = el("td", "obs-num", ttftTxt);
-      tdTtft.dataset.colLabel = "流式首字 (p50/p95)";
-
-      const e2eTxt =
-        Number.isFinite(src.e2eP50Sec) || Number.isFinite(src.e2eP95Sec)
-          ? `${fmtNum(src.e2eP50Sec, 2, "s")} / ${fmtNum(src.e2eP95Sec, 2, "s")}`
-          : "--";
-      const tdE2e = el("td", "obs-num", e2eTxt);
-      tdE2e.dataset.colLabel = "整包耗时 (p50/p95)";
+      const tdLat = el("td", "obs-num");
+      tdLat.dataset.colLabel = "延迟 (p50 / p95)";
+      const latStack = el("div", "llm-lat-stack");
+      const hasTtft = Number.isFinite(src.streamingTtftP50Ms) || Number.isFinite(src.streamingTtftP95Ms);
+      const hasE2e = Number.isFinite(src.e2eP50Sec) || Number.isFinite(src.e2eP95Sec);
+      if (hasTtft) {
+        const row = el("div", "llm-lat-row");
+        row.append(
+          el("span", "llm-lat-tag", "首字"),
+          el("span", "", `${fmtTtftCompact(src.streamingTtftP50Ms)} / ${fmtTtftCompact(src.streamingTtftP95Ms)}`),
+        );
+        latStack.appendChild(row);
+      }
+      if (hasE2e) {
+        const row = el("div", "llm-lat-row");
+        row.append(
+          el("span", "llm-lat-tag", "整包"),
+          el("span", "", `${fmtNum(src.e2eP50Sec, 1, "s")} / ${fmtNum(src.e2eP95Sec, 1, "s")}`),
+        );
+        latStack.appendChild(row);
+      }
+      if (!hasTtft && !hasE2e) {
+        latStack.appendChild(el("span", "llm-src-cell__ip", "--"));
+      }
+      tdLat.appendChild(latStack);
 
       const tdStatus = document.createElement("td");
-      tdStatus.dataset.colLabel = "近1h状态分布";
+      tdStatus.dataset.colLabel = "近1h状态与亲和";
       const stWrap = el("div", "llm-status-pills");
       stWrap.appendChild(el("span", "obs-badge obs-badge--ok", `2xx ${src.status2xx1h || 0}`));
       if ((src.status499_1h || 0) > 0) {
@@ -959,7 +1331,7 @@ export function createLlmStatusView({
       }
       tdStatus.appendChild(stWrap);
 
-      tr.append(th, tdLane, tdInf, tdReq, tdTtft, tdE2e, tdStatus);
+      tr.append(th, tdLane, tdInf, tdReq, tdLat, tdStatus);
       sourceTableBodyEl.appendChild(tr);
     }
   }
@@ -972,8 +1344,8 @@ export function createLlmStatusView({
 
     const wrap = el("div", gw ? "llm-admin-split" : "llm-admin-single");
 
-    // Left: Per-Source Node Attribution Table
-    const srcCard = el("section", "obs-card llm-panel-card");
+    // Left: Per-Source Node Attribution Card (flex-column with summary strip + table + bottom rollup)
+    const srcCard = el("section", "obs-card llm-panel-card llm-admin-flex-card");
     const srcHead = el("div", "obs-filter-row");
     const titleWrap = el("div", "llm-inline-badges");
     titleWrap.append(
@@ -1014,17 +1386,58 @@ export function createLlmStatusView({
     srcHead.append(titleWrap, controls);
     srcCard.appendChild(srcHead);
 
-    const tableWrap = el("div", "obs-table-wrap");
+    // Source Attribution Overview Strip (eliminates sparse 2-row visual emptiness & highlights traffic structure)
+    if (sources.length > 0) {
+      const prioSrcs = sources.filter((s) => s.lane === "priority");
+      const batchSrcs = sources.filter((s) => s.lane !== "priority");
+      const prioReqs1h = prioSrcs.reduce((acc, s) => acc + (s.reqs1h || 0), 0);
+      const batchReqs1h = batchSrcs.reduce((acc, s) => acc + (s.reqs1h || 0), 0);
+      const totReqs1h = Math.max(1, prioReqs1h + batchReqs1h);
+      const batchShare = (batchReqs1h / totReqs1h) * 100;
+      const topCacheSrc = sources
+        .filter((s) => Number.isFinite(s.cacheHitPct1h))
+        .sort((a, b) => (b.cacheHitPct1h || 0) - (a.cacheHitPct1h || 0))[0];
+      const heaviestSrc = [...sources].sort((a, b) => (b.avgReqBytes || 0) - (a.avgReqBytes || 0))[0];
+
+      const sumStrip = el("div", "llm-src-summary-grid");
+      const addSumTile = (k, v, sub) => {
+        const t = el("div", "llm-src-sum-tile");
+        t.append(
+          el("span", "llm-src-sum-tile__k", k),
+          el("strong", "llm-src-sum-tile__v", v),
+          el("span", "llm-src-sum-tile__sub", sub),
+        );
+        sumStrip.appendChild(t);
+      };
+      addSumTile("活跃调用源", `${sources.length} 节点`, `快车道 ${prioSrcs.length} · 批处理 ${batchSrcs.length}`);
+      addSumTile(
+        "近 1h 车道流量比",
+        prioReqs1h + batchReqs1h > 0 ? `批 ${fmtNum(batchShare, 1, "%")}` : "空闲",
+        `Batch ${batchReqs1h} · Priority ${prioReqs1h}`,
+      );
+      addSumTile(
+        "最高前缀亲和源",
+        topCacheSrc ? fmtNum(topCacheSrc.cacheHitPct1h, 1, "%") : "--",
+        topCacheSrc ? topCacheSrc.displayName || topCacheSrc.sourceId : "等待采样",
+      );
+      addSumTile(
+        "最大平均请求体",
+        heaviestSrc && heaviestSrc.avgReqBytes > 0 ? fmtCompactBytes(heaviestSrc.avgReqBytes) : "--",
+        heaviestSrc && heaviestSrc.avgReqBytes > 0 ? `${heaviestSrc.displayName || heaviestSrc.sourceId} (上下文体积)` : "标准短上下文",
+      );
+      srcCard.appendChild(sumStrip);
+    }
+
+    const tableWrap = el("div", "obs-table-wrap llm-src-table-wrap");
     const table = el("table", "obs-table llm-source-table");
     const thead = document.createElement("thead");
     const htr = document.createElement("tr");
     const cols = [
       { label: "来源节点 / 角色", num: false },
       { label: "车道", num: false },
-      { label: "实时并发", num: true },
+      { label: "并发", num: true },
       { label: "请求量 (5m / 1h)", num: true },
-      { label: "流式首字 (p50 / p95)", num: true },
-      { label: "整包耗时 (p50 / p95)", num: true },
+      { label: "延迟 (p50 / p95)", num: true },
       { label: "近1h状态与亲和", num: false },
     ];
     for (const col of cols) {
@@ -1038,11 +1451,28 @@ export function createLlmStatusView({
     tableWrap.appendChild(table);
     srcCard.appendChild(tableWrap);
     populateSourceTableRows(sources);
+
+    // Bottom status rollup bar anchored via margin-top: auto so Left card balances Right Gateway card height
+    const tot2xx = sources.reduce((acc, s) => acc + (s.status2xx1h || 0), 0);
+    const tot499 = sources.reduce((acc, s) => acc + (s.status499_1h || 0), 0);
+    const tot429 = sources.reduce((acc, s) => acc + (s.status429_1h || 0), 0);
+    const tot5xx = sources.reduce((acc, s) => acc + (s.status5xx1h || 0), 0);
+    const srcFoot = el("div", "llm-src-foot-bar");
+    srcFoot.append(
+      el("span", "llm-src-foot-bar__lbl", "近 1h 全源响应汇总"),
+      el(
+        "span",
+        "llm-src-foot-bar__vals",
+        `2xx 成功 ${tot2xx} · 499 客户端断连 ${tot499} · 429 排队限流 ${tot429} · 5xx 异常 ${tot5xx}`,
+      ),
+    );
+    srcCard.appendChild(srcFoot);
+
     wrap.appendChild(srcCard);
 
     // Right: Cross-Ocean WSS Tunnel & OPL Gateway Linkage
     if (gw) {
-      const gwCard = el("section", "obs-card llm-panel-card");
+      const gwCard = el("section", "obs-card llm-panel-card llm-admin-flex-card");
       const gwHead = el("div", "obs-section__head");
       const gwHealthy = gw.up !== false && gw.wstunnelUp !== false && (gw.errorAccounts || 0) === 0;
       gwHead.append(
@@ -1100,7 +1530,7 @@ export function createLlmStatusView({
           const box = el("div", "llm-gw-speed-box");
           const top = el("div", "llm-gw-speed-box__top");
           top.append(
-            el("span", "llm-gw-speed-box__name", "网关 → 本地 DeepSeek"),
+            el("span", "llm-gw-speed-box__name", "网关 → 本地推理引擎"),
             el("span", "obs-badge", `近 ${locSpd.window || "24h"}`),
           );
           const primaryVal = locSpd.decodeTpsP50 ?? locSpd.effectiveTpsP50;
@@ -1176,7 +1606,7 @@ export function createLlmStatusView({
       const hitPct = gw.deepseekLocalHitPct1h;
       const hitLevel = Number.isFinite(hitPct) && hitPct < 95 ? "warn" : "";
       addTile(
-        "近 1h 本地直连命中率",
+        "1h 本地直连命中",
         Number.isFinite(hitPct) ? fmtNum(hitPct, 1, "%") : "--",
         Number.isFinite(gw.deepseekFallbackPct1h) ? `外部兜底 ${fmtNum(gw.deepseekFallbackPct1h, 1, "%")}` : "优先回源本地专机",
         hitLevel,
@@ -1193,28 +1623,30 @@ export function createLlmStatusView({
       const q7d = gw.openaiProMax7dUsedPct;
       const qLevel = Number.isFinite(q7d) ? (q7d >= 90 ? "danger" : q7d >= 80 ? "warn" : "") : "";
       addTile(
-        "单号最高 7d 配额水位",
+        "最高 7d 配额水位",
         Number.isFinite(q7d) ? fmtNum(q7d, 1, "%") : "--",
-        "滚动 7 天窗口峰值占用",
+        "滚动 7 天峰值占用",
         qLevel,
       );
 
       addTile(
-        "反向 WSS 回源延迟",
+        "反向 WSS 延迟",
         Number.isFinite(gw.wstunnelLatencyMs) ? fmtNum(gw.wstunnelLatencyMs, 1, " ms") : gw.wstunnelUp ? "在线" : "离线",
-        Number.isFinite(gw.httpsLatencyMs) ? `公网 HTTPS 探针 ${fmtNum(gw.httpsLatencyMs, 0, " ms")}` : "边缘主动维持长连接",
+        Number.isFinite(gw.httpsLatencyMs) ? `公网探针 ${fmtNum(gw.httpsLatencyMs, 0, " ms")}` : "边缘出站长连接",
         gw.wstunnelUp === false ? "danger" : "",
       );
 
+      const hasFbMetric = Number.isFinite(gw.fallbackCostUsd1h) || Number.isFinite(gw.deepseekFallbackCostUsd1h);
+      const totalFbUsd1h = (gw.fallbackCostUsd1h || 0) + (gw.deepseekFallbackCostUsd1h || 0);
       addTile(
-        "近 1h 第三方兜底开销",
-        Number.isFinite(gw.fallbackCostUsd1h) ? formatMetricValue(gw.fallbackCostUsd1h, "currencyUSD") : "$0.00",
-        "本地满载或不可达时触发",
-        (gw.fallbackCostUsd1h || 0) >= 2.0 ? "warn" : "",
+        "1h 第三方兜底开销",
+        hasFbMetric ? formatMetricValue(totalFbUsd1h, "currencyUSD") : "$0.00",
+        "满载或不可达时触发",
+        totalFbUsd1h >= 2.0 ? "warn" : "",
       );
 
       addTile(
-        "近 1h 会话粘滞逃逸",
+        "1h 会话粘滞逃逸",
         `${gw.stickyEscapes1h || 0} 次`,
         "跨账号会话漂移计数",
         (gw.stickyEscapes1h || 0) >= 5 ? "warn" : "",
@@ -1431,7 +1863,7 @@ export function createLlmStatusView({
       taskWrap.appendChild(chipsWrap);
       tdTask.appendChild(taskWrap);
 
-      // Col 4: Single-stream speed (real streaming rate for gateway users; shared engine hint for internal)
+      // Col 4: Single-stream speed
       const tdSpd = document.createElement("td");
       tdSpd.dataset.colLabel = "单流速度";
       const spdCell = el("div", "llm-speed-cell");
@@ -1491,10 +1923,12 @@ export function createLlmStatusView({
       if ((u.gatewayTokens24h || 0) > 0) lineParts.push(fmtCompactTokens(u.gatewayTokens24h));
       if ((u.gatewayReqs24h || 0) > 0) lineParts.push(`网关 ${u.gatewayReqs24h} 笔`);
       if ((u.internalActiveMins24h || 0) > 0) lineParts.push(`内网活跃 ${u.internalActiveMins24h}m`);
-      u24Wrap.appendChild(el("span", "obs-num", lineParts.join(" · ") || "--"));
+      const mainRow = el("div", "llm-usage-24h__row");
+      mainRow.appendChild(el("span", "obs-num", lineParts.join(" · ") || "--"));
       if (Number.isFinite(u.gatewayCostUsd24h) && u.gatewayCostUsd24h > 0) {
-        u24Wrap.appendChild(el("span", "obs-badge obs-badge--warn", formatMetricValue(u.gatewayCostUsd24h, "currencyUSD")));
+        mainRow.appendChild(el("span", "obs-badge obs-badge--warn", formatMetricValue(u.gatewayCostUsd24h, "currencyUSD")));
       }
+      u24Wrap.appendChild(mainRow);
       td24h.appendChild(u24Wrap);
 
       tr.append(th, tdCh, tdTask, tdSpd, td1h, td24h);
@@ -1595,7 +2029,7 @@ export function createLlmStatusView({
       el(
         "p",
         "llm-users-footnote",
-        "说明：外网网关（OPL Gateway）数据为逐笔精确统计；内网直连数据基于计算节点活跃 `:8001` 连接 + Slurm 作业实时采样，近 1h 请求数为按活跃并发占比折算的估计值。",
+        "说明：外网统一网关数据为逐笔精确统计；内网直连数据基于计算节点活跃推理连接与作业实时采样，近 1h 请求数为按活跃并发占比折算的估计值。",
       ),
     );
 
@@ -1641,6 +2075,9 @@ export function createLlmStatusView({
     const stageGrid = el("div", "llm-stage-grid");
     stageGrid.append(renderReplicasAndHardwareCard(snap), renderQosGovernorCard(snap));
     snapshotHostEl.appendChild(stageGrid);
+
+    const guideSection = renderMemberCallingGuide(snap);
+    if (guideSection) snapshotHostEl.appendChild(guideSection);
 
     const usersCard = renderUsersUsageCard(snap);
     if (usersCard) {
@@ -1761,6 +2198,9 @@ export function createLlmStatusView({
     destroyCharts();
     dashboardHostEl.textContent = "";
 
+    const sections = Array.isArray(dashboardPayload?.sections) ? dashboardPayload.sections : [];
+    const sectionDomRefs = [];
+
     const bar = el("div", "obs-toolbar llm-ts-toolbar");
     const tg = el("div", "obs-toolbar__title-group");
     tg.appendChild(el("h2", "obs-section__title", "历史趋势与时序监控曲线"));
@@ -1779,6 +2219,22 @@ export function createLlmStatusView({
       tg.appendChild(el("p", "obs-toolbar__sub", dashboardError));
     } else {
       tg.appendChild(el("p", "obs-toolbar__sub", "正在加载 Prometheus 历史趋势曲线…"));
+    }
+
+    const rightControls = el("div", "obs-toolbar__controls");
+    if (sections.length > 1) {
+      const jumpNav = el("div", "obs-section-nav");
+      sections.forEach((sec, idx) => {
+        if (!sec.title) return;
+        const pill = el("button", "obs-jump-pill", sec.title);
+        pill.type = "button";
+        pill.addEventListener("click", () => {
+          const target = sectionDomRefs[idx];
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+        jumpNav.appendChild(pill);
+      });
+      rightControls.appendChild(jumpNav);
     }
 
     const availRanges = Array.isArray(dashboardPayload?.availableRanges)
@@ -1801,7 +2257,8 @@ export function createLlmStatusView({
       });
       seg.appendChild(btn);
     }
-    bar.append(tg, seg);
+    rightControls.appendChild(seg);
+    bar.append(tg, rightControls);
     dashboardHostEl.appendChild(bar);
 
     if (dashboardError && !dashboardPayload) {
@@ -1810,7 +2267,6 @@ export function createLlmStatusView({
     }
     if (!dashboardPayload) return;
 
-    const sections = Array.isArray(dashboardPayload.sections) ? dashboardPayload.sections : [];
     for (const sec of sections) {
       const secEl = el("section", "obs-section");
       if (sec.title) {
@@ -1823,6 +2279,7 @@ export function createLlmStatusView({
         grid.appendChild(renderPanelCard(pan));
       }
       secEl.appendChild(grid);
+      sectionDomRefs.push(secEl);
       dashboardHostEl.appendChild(secEl);
     }
   }
