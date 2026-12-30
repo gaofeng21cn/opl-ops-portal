@@ -3772,6 +3772,25 @@ class PortalEngineTests(unittest.TestCase):
                                 "prefixRequestHitPct": 99.2,
                                 "routerCacheHitPct": 88.4,
                             },
+                            "qos": {
+                                "routerUp": True,
+                                "activeTier": "normal",
+                                "activeTierLabel": "工作日常规档 · 8卡就绪 (n0=0 / n1=64)",
+                                "asymmetricMode": True,
+                                "borrowState": "active",
+                                "n0BatchCap": 0,
+                                "n0BatchInflight": 0,
+                                "n1BatchCap": 64,
+                                "n1BatchInflight": 12,
+                                "priorityInflight": 1,
+                                "batchInflight": 12,
+                                "batchEffectiveCap": 64,
+                                "batchBaseCap": 64,
+                                "batchPerIpCap": 80,
+                                "priorityBorrowN1Ready": True,
+                                "n1PriorityInflight": 2,
+                                "priorityBorrowN1Reqs1h": 19,
+                            },
                             "diagnostics": {
                                 "items": [
                                     {
@@ -3980,6 +3999,14 @@ class PortalEngineTests(unittest.TestCase):
                         ["bob", "alice", "ext-guest"],
                     )
                     self.assertEqual(adm_body["snapshot"]["users"][1]["gatewayCostUsd24h"], 1.25)
+                    self.assertTrue(adm_body["snapshot"]["qos"]["asymmetricMode"])
+                    self.assertEqual(adm_body["snapshot"]["qos"]["borrowState"], "active")
+                    self.assertEqual(adm_body["snapshot"]["qos"]["n0BatchCap"], 0)
+                    self.assertEqual(adm_body["snapshot"]["qos"]["n1BatchCap"], 64)
+                    self.assertEqual(adm_body["snapshot"]["qos"]["n1BatchInflight"], 12)
+                    self.assertTrue(adm_body["snapshot"]["qos"]["priorityBorrowN1Ready"])
+                    self.assertEqual(adm_body["snapshot"]["qos"]["n1PriorityInflight"], 2)
+                    self.assertEqual(adm_body["snapshot"]["qos"]["priorityBorrowN1Reqs1h"], 19)
                     self.assertTrue(adm_body["snapshot"]["users"][2]["isExternal"])
                     self.assertIsNotNone(adm_body["snapshot"]["diagnostics"])
                     self.assertIsNotNone(adm_body["snapshot"]["gateway"])
