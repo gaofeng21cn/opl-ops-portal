@@ -13,13 +13,13 @@ import {
   VALID_FILTERS,
   VALID_SORTS,
   VALID_WINDOWS,
-} from "./cost/format.js?v=20261230v26";
-import { appendLedgerGovernanceAndTable } from "./cost/ledger-table.js?v=20261230v26";
+} from "./cost/format.js?v=20261230v27";
+import { appendLedgerGovernanceAndTable } from "./cost/ledger-table.js?v=20261230v27";
 import {
   appendCostOverviewBlocks,
   renderPersonalCostSpotlight,
   renderRateDrawer,
-} from "./cost/summary-cards.js?v=20261230v26";
+} from "./cost/summary-cards.js?v=20261230v27";
 
 export {
   compactVolumeLabel,
@@ -203,7 +203,14 @@ export function createCostLedgerRenderer() {
     };
     const isUserIdleHold = (u) =>
       (Number(getBilling(u)?.idleGpuWasteYuan) || 0) >= 50 || (Number(u?.liveHoldCards) || 0) > 0;
-    const isUserQuotaWarn = (u) => (Number(u?.storageQuota?.usedPct) || 0) >= 80;
+    const isUserQuotaWarn = (u) => {
+      if ((Number(u?.storageQuota?.usedPct) || 0) >= 80) return true;
+      const g = u?.governance && typeof u.governance === "object" ? u.governance : null;
+      const b = (g?.budget && typeof g.budget === "object" ? g.budget : null) || (u?.budget && typeof u.budget === "object" ? u.budget : null);
+      if (b && (b.blocked === true || ["warn", "exceeded", "expired"].includes(String(b.state || "")))) return true;
+      if (g && typeof g.daysLeft === "number" && Number.isFinite(g.daysLeft) && g.daysLeft <= 30) return true;
+      return false;
+    };
 
     const activeCount = users.filter(
       (u) => (u.aiCardCount || 0) > 0 || (u.aiVramUsedGib || 0) > 0 || (u.cpuCoresUsed || 0) >= 0.05,

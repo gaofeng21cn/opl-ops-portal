@@ -1008,3 +1008,78 @@ button.cost-kpi-action.is-active {
   border-block-start-color: var(--opl-cost-token, #6d4aff);
 }
 
+/* Governance & periodic budget column (/cost/) */
+.cost-gov-cell {
+  min-inline-size: 168px;
+  vertical-align: top;
+}
+.cost-gov-budget-row {
+  margin-top: 0;
+}
+.cost-gov-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cost-gov-mode {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--opl-r-pill);
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-subtle);
+  color: var(--opl-ink-secondary);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cost-gov-mode.is-warn {
+  border-color: color-mix(in srgb, var(--opl-warn) 55%, var(--opl-border));
+  background: color-mix(in srgb, var(--opl-warn) 14%, var(--opl-bg-surface));
+  color: var(--opl-warn);
+}
+.cost-gov-mode.is-crit {
+  border-color: color-mix(in srgb, var(--opl-danger, #dc2626) 60%, var(--opl-border));
+  background: color-mix(in srgb, var(--opl-danger, #dc2626) 14%, var(--opl-bg-surface));
+  color: var(--opl-danger, #dc2626);
+}
+.cost-gov-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.cost-gov-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--opl-r-pill);
+  border: 1px solid var(--opl-border);
+  background: var(--opl-bg-subtle);
+  color: var(--opl-ink-secondary);
+  font-size: 0.7rem;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.cost-gov-pill.is-muted {
+  color: var(--opl-ink-muted, var(--opl-ink-secondary));
+  background: transparent;
+}
+.cost-gov-pill.is-warn {
+  border-color: color-mix(in srgb, var(--opl-warn) 55%, var(--opl-border));
+  background: color-mix(in srgb, var(--opl-warn) 12%, var(--opl-bg-surface));
+  color: var(--opl-warn);
+}
+.cost-gov-pill.is-crit {
+  border-color: color-mix(in srgb, var(--opl-danger, #dc2626) 60%, var(--opl-border));
+  background: color-mix(in srgb, var(--opl-danger, #dc2626) 12%, var(--opl-bg-surface));
+  color: var(--opl-danger, #dc2626);
+}
+.cost-gov-pill.is-boost {
+  border-color: var(--opl-accent-border);
+  background: var(--opl-accent-soft);
+  color: var(--opl-accent);
+  font-weight: 620;
+}
+

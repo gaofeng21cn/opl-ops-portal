@@ -1,4 +1,4 @@
-import { downloadLedgerCsv } from "./export-csv.js?v=20261230v26";
+import { downloadLedgerCsv } from "./export-csv.js?v=20261230v27";
 import {
   compactVolumeLabel,
   el,
@@ -17,7 +17,7 @@ import {
   renderDeltaBadge,
   SORT_COL_LABELS,
   zhCollator,
-} from "./format.js?v=20261230v26";
+} from "./format.js?v=20261230v27";
 
 export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, hasCost, hasTokenCost, colCount) {
   const trDet = el("tr", "cost-detail-row");
@@ -138,7 +138,40 @@ export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, h
   wrap.appendChild(p2);
 
   const p3 = el("div", "cost-detail-col");
+  const gov = u?.governance && typeof u.governance === "object" ? u.governance : null;
+  const govBudget = (gov?.budget && typeof gov.budget === "object" ? gov.budget : null) || (u?.budget && typeof u.budget === "object" ? u.budget : null);
+  if (gov || govBudget) {
+    const gHead = el("div", "cost-detail-head");
+    gHead.appendChild(el("span", "compute-legend-dot is-compute"));
+    gHead.appendChild(el("strong", "", "周期、额度与临时提权"));
+    p3.appendChild(gHead);
+    const kvGov = el("div", "cost-detail-kv");
+    const expTxt = gov?.expiryLabel || (gov?.expiresAt ? `至 ${gov.expiresAt}` : "长期");
+    const expWarn = typeof gov?.daysLeft === "number" && gov.daysLeft <= 30;
+    addKv(kvGov, "账号周期", expTxt + (typeof gov?.daysLeft === "number" ? `（${gov.daysLeft < 0 ? "已过期" : `剩 ${gov.daysLeft} 天`}）` : ""), expWarn);
+    if (govBudget && Number(govBudget.budgetYuan) > 0) {
+      const modeLbl = govBudget.blocked ? "硬上限 · 已停新单" : govBudget.action === "hard_stop" ? "硬上限" : "软预警";
+      const tokNote = govBudget.includeToken ? "含网关 Token" : "不含网关 Token";
+      addKv(
+        kvGov,
+        `预算额度（${modeLbl}）`,
+        `${fmtYuan(govBudget.spentYuan, sym)} / ${fmtYuan(govBudget.budgetYuan, sym)} (${Number(govBudget.usedPct || 0).toFixed(1)}%) · ${tokNote}`,
+        Boolean(govBudget.blocked || ["warn", "exceeded", "expired"].includes(String(govBudget.state || ""))),
+      );
+      if (govBudget.periodLabel) addKv(kvGov, "当前计费周期", String(govBudget.periodLabel));
+    } else {
+      addKv(kvGov, "预算额度", "预算不限（仅公开透明计量）");
+    }
+    const boost = gov?.qosBoost && typeof gov.qosBoost === "object" ? gov.qosBoost : null;
+    if (boost) {
+      const bExp = boost.expiresAt ? String(boost.expiresAt).slice(0, 10) : "";
+      addKv(kvGov, "临时提权叠加", `${boost.summary || boost.qos || "已启用"}${bExp ? ` · 至 ${bExp}` : ""}`);
+      if (boost.reason) addKv(kvGov, "提权原因", String(boost.reason));
+    }
+    p3.appendChild(kvGov);
+  }
   const p3Head = el("div", "cost-detail-head");
+  if (gov || govBudget) p3Head.style.marginTop = "12px";
   p3Head.appendChild(el("span", `compute-legend-dot ${hasTokenCost ? "is-token" : "is-compute"}`));
   p3Head.appendChild(el("strong", "", "实时卡槽状态与大模型调用"));
   p3.appendChild(p3Head);
@@ -360,6 +393,8 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
     if (!q) return true;
     const ub = getBilling(u);
     const gpuModels = ub?.gpuHoursByModel ? Object.keys(ub.gpuHoursByModel) : [];
+    const govObj = u.governance && typeof u.governance === "object" ? u.governance : null;
+    const govBud = (govObj?.budget && typeof govObj.budget === "object" ? govObj.budget : null) || (u.budget && typeof u.budget === "object" ? u.budget : null);
     const hay = [
       parts.displayName,
       parts.userId,
@@ -367,6 +402,12 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
       parts.tier,
       u.user || "",
       u.topCommand || "",
+      govObj?.expiryLabel || "",
+      govObj?.budgetLabel || "",
+      govObj?.qosBoost?.summary || "",
+      govObj?.qosBoost ? "提权" : "",
+      govBud?.label || "",
+      govBud ? (govBud.action === "hard_stop" ? "硬上限" : "软预警") : "不限",
       ...(u.activeHosts || []),
       ...gpuModels,
       ...((u.storageBreakdown || []).flatMap((b) => {
@@ -413,6 +454,27 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
       cmp =
         (a.storageUsedGib ?? -1) - (b.storageUsedGib ?? -1) ||
         (Number(ba?.storageYuan) || 0) - (Number(bb?.storageYuan) || 0);
+    } else if (effectiveSortBy === "governance") {
+      const govScore = (u) => {
+        const g = u?.governance && typeof u.governance === "object" ? u.governance : null;
+        const b = (g?.budget && typeof g.budget === "object" ? g.budget : null) || (u?.budget && typeof u.budget === "object" ? u.budget : null);
+        if (b?.blocked) return 3;
+        const st = String(b?.state || "");
+        if (st === "expired" || st === "exceeded") return 2;
+        if (st === "warn") return 1;
+        if (b && Number(b.budgetYuan) > 0) return 0;
+        return -1;
+      };
+      const pctVal = (u) => {
+        const b = u?.governance?.budget || u?.budget;
+        return Number(b?.usedPct) || 0;
+      };
+      const dlVal = (u) => {
+        const d = u?.governance?.daysLeft;
+        return typeof d === "number" && Number.isFinite(d) ? -d : -99999;
+      };
+      const hasBoost = (u) => (u?.governance?.qosBoost ? 1 : 0);
+      cmp = govScore(a) - govScore(b) || pctVal(a) - pctVal(b) || dlVal(a) - dlVal(b) || hasBoost(a) - hasBoost(b);
     } else if (effectiveSortBy === "token") {
       const ba = getBilling(a);
       const bb = getBilling(b);
@@ -460,11 +522,13 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
   const thead = el("thead");
   const hr = el("tr");
   const winLbl = fmtWindowLabel(activeWinKey);
+  const hasGovernance = users.some((u) => Boolean((u?.governance && typeof u.governance === "object") || (u?.budget && typeof u.budget === "object")));
   const colDefs = [
     { id: "user", label: "成员（排名 · 姓名 / ID）", sortable: true },
     ...(hasCost ? [{ id: "cost", label: `${winLbl}总成本`, sortable: true }] : []),
     { id: "compute", label: hasCost ? `${winLbl}算力用量` : "当前算力占用", sortable: true },
     { id: "storage", label: "在盘存储用量", sortable: true },
+    ...(hasGovernance ? [{ id: "governance", label: "周期与额度", sortable: true }] : []),
     ...(hasTokenCost ? [{ id: "token", label: `${winLbl} Token 用量`, sortable: true }] : []),
   ];
   for (const col of colDefs) {
@@ -731,6 +795,73 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
         tdStor.appendChild(el("span", "compute-muted", "待统计"));
       }
       trEl.appendChild(tdStor);
+
+      if (hasGovernance) {
+        const tdGov = el("td", "compute-td-metric cost-gov-cell");
+        const gov = u?.governance && typeof u.governance === "object" ? u.governance : null;
+        const bud = (gov?.budget && typeof gov.budget === "object" ? gov.budget : null) || (u?.budget && typeof u.budget === "object" ? u.budget : null);
+        if (bud && Number(bud.budgetYuan) > 0) {
+          const bPct = Math.max(0, Number(bud.usedPct) || 0);
+          const bSt = String(bud.state || "ok");
+          const bTone = bud.blocked || bSt === "exceeded" || bSt === "expired" ? "is-crit" : bSt === "warn" || bPct >= 80 ? "is-warn" : "is-ok";
+          const modeText = bud.blocked
+            ? (bSt === "expired" ? "已到期" : "已停单")
+            : bud.action === "hard_stop"
+              ? "硬上限"
+              : "软预警";
+          const qRow = el("div", "compute-quota-row cost-gov-budget-row");
+          const tokNote = bud.includeToken ? "含网关 Token" : "不含外部网关 Token";
+          qRow.title = `${bud.periodLabel || "当前周期"} · ${modeText} · ${tokNote}`;
+          const metaRow = el("div", "cost-gov-meta-row");
+          metaRow.appendChild(
+            el("span", "compute-quota-meta compute-mono", `${fmtYuan(bud.spentYuan, sym)} / ${fmtYuan(bud.budgetYuan, sym)} (${bPct.toFixed(0)}%)`),
+          );
+          const badgeTone = bTone === "is-crit" ? "badge-warn" : bTone === "is-warn" ? "badge-warn" : "badge-neutral";
+          metaRow.appendChild(el("span", `cost-gov-mode ${badgeTone === "badge-warn" ? bTone : ""}`.trim(), modeText));
+          qRow.appendChild(metaRow);
+          const prog = document.createElement("progress");
+          prog.className = `compute-quota-meter ${bTone}`;
+          prog.max = 100;
+          prog.value = Math.min(100, bPct);
+          prog.setAttribute("aria-label", `周期预算使用率 ${bPct.toFixed(1)}%`);
+          qRow.appendChild(prog);
+          tdGov.appendChild(qRow);
+        } else {
+          const unlim = el("span", "cost-gov-pill is-muted", "预算不限");
+          unlim.title = "仅公开透明计量，不设周期金额上限";
+          tdGov.appendChild(unlim);
+        }
+
+        const pills = el("div", "cost-gov-pills");
+        const expLbl = gov?.expiryLabel || "长期";
+        const expDays = gov?.daysLeft;
+        const expCls =
+          typeof expDays === "number" && Number.isFinite(expDays)
+            ? expDays < 0
+              ? "is-crit"
+              : expDays <= 30
+                ? "is-warn"
+                : ""
+            : "is-muted";
+        const expPill = el("span", `cost-gov-pill ${expCls}`.trim(), expLbl);
+        if (typeof expDays === "number" && Number.isFinite(expDays)) {
+          expPill.title = expDays < 0 ? `已到期 ${Math.abs(expDays)} 天` : `距复核/到期剩 ${expDays} 天`;
+        } else {
+          expPill.title = "长期有效账号";
+        }
+        pills.appendChild(expPill);
+
+        const boost = gov?.qosBoost && typeof gov.qosBoost === "object" ? gov.qosBoost : null;
+        if (boost) {
+          const shortExp = boost.expiresAt ? String(boost.expiresAt).slice(5, 10) : "";
+          const bLbl = `+提权 ${boost.summary || "临时"}${shortExp ? ` · 至${shortExp}` : ""}`;
+          const bPill = el("span", "cost-gov-pill is-boost", bLbl);
+          bPill.title = `${boost.reason || "临时提权"}${boost.expiresAt ? `（到期：${String(boost.expiresAt).slice(0, 10)}）` : ""}`;
+          pills.appendChild(bPill);
+        }
+        tdGov.appendChild(pills);
+        trEl.appendChild(tdGov);
+      }
 
       if (hasTokenCost) {
         const tdTok = el("td", "compute-td-metric compute-td-token compute-mono");

@@ -38,7 +38,15 @@ def classify_storage_capacity_state(
     return "healthy"
 
 _IPV4_PORT_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
-_LIVE_EXCLUDED_USER_KEYS = frozenset({"billing", "storageBreakdown", "storageQuota", "storageQuotaGib", "storageQuotaPct"})
+_LIVE_EXCLUDED_USER_KEYS = frozenset({
+    "billing",
+    "storageBreakdown",
+    "storageQuota",
+    "storageQuotaGib",
+    "storageQuotaPct",
+    "budget",
+    "governance",
+})
 
 HARDWARE_GROUP_SPECS = (
     ("hw-accel", "AI 加速服务器", "accelerator"),
