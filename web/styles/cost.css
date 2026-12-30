@@ -1044,6 +1044,12 @@ button.cost-kpi-action.is-active {
   background: color-mix(in srgb, var(--opl-danger, #dc2626) 14%, var(--opl-bg-surface));
   color: var(--opl-danger, #dc2626);
 }
+.cost-gov-cap-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+}
 .cost-gov-pills {
   display: flex;
   flex-wrap: wrap;
@@ -1061,6 +1067,18 @@ button.cost-kpi-action.is-active {
   font-size: 0.7rem;
   font-weight: 560;
   white-space: nowrap;
+}
+.cost-gov-pill.is-cap-gpu {
+  border-color: var(--opl-border-strong, var(--opl-border));
+  background: var(--opl-bg-surface);
+  color: var(--opl-ink-primary, var(--opl-ink));
+  font-weight: 600;
+}
+.cost-gov-pill.is-cap-unlimited {
+  border-color: var(--opl-accent-border);
+  background: var(--opl-bg-surface);
+  color: var(--opl-accent);
+  font-weight: 640;
 }
 .cost-gov-pill.is-muted {
   color: var(--opl-ink-muted, var(--opl-ink-secondary));
