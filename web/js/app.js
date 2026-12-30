@@ -1,12 +1,12 @@
-import { createAlertsDrawer } from "./alerts-drawer.js?v=20261230v27";
-import { renderCodeRichText } from "./format.js?v=20261230v27";
-import { createFrameRouter } from "./frame-router.js?v=20261230v27";
-import { createKpiSection } from "./kpi-cards.js?v=20261230v27";
-import { createServiceNavigation } from "./service-cards.js?v=20261230v27";
-import { onThemeChange, toggleTheme } from "./theme.js?v=20261230v27";
+import { createAlertsDrawer } from "./alerts-drawer.js?v=20261230v28";
+import { renderCodeRichText } from "./format.js?v=20261230v28";
+import { createFrameRouter } from "./frame-router.js?v=20261230v28";
+import { createKpiSection } from "./kpi-cards.js?v=20261230v28";
+import { createServiceNavigation } from "./service-cards.js?v=20261230v28";
+import { onThemeChange, toggleTheme } from "./theme.js?v=20261230v28";
 
-const INFRA_CSS_HREF = "web/styles/infra.css?v=20261230v27";
-const OBS_CSS_HREF = "web/styles/observability.css?v=20261230v27";
+const INFRA_CSS_HREF = "web/styles/infra.css?v=20261230v28";
+const OBS_CSS_HREF = "web/styles/observability.css?v=20261230v28";
 const POST_LOGIN_HASH_KEY = "opl_post_login_hash";
 
 let portalConfig = null;
@@ -127,7 +127,7 @@ async function ensureInfraView() {
   infraModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureInfraStylesheet(),
-      import("./infra-map.js?v=20261230v27"),
+      import("./infra-map.js?v=20261230v28"),
     ]);
     const view = mod.createInfraMapView();
     if (portalConfig) {
@@ -163,7 +163,7 @@ async function ensureComputeView() {
   if (computeView) return computeView;
   if (computeModulePromise) return computeModulePromise;
   computeModulePromise = (async () => {
-    const mod = await import("./compute-status.js?v=20261230v27");
+    const mod = await import("./compute-status.js?v=20261230v28");
     const view = mod.createComputeStatusView({
       canLocateInfra: (nodeId) => canLocateInfraEntity(nodeId),
       onLocateInfra: async (nodeId) => {
@@ -250,7 +250,7 @@ async function ensureMetricsView() {
   metricsModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./metrics-dashboard.js?v=20261230v27"),
+      import("./metrics-dashboard.js?v=20261230v28"),
     ]);
     const view = mod.createMetricsDashboardView({
       onRangeChange: (viewId, nextRange) => {
@@ -304,7 +304,7 @@ async function ensureLlmView() {
   llmModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./llm-status.js?v=20261230v27"),
+      import("./llm-status.js?v=20261230v28"),
     ]);
     const view = mod.createLlmStatusView({
       canLocateInfra: (nodeId) => canLocateInfraEntity(nodeId),
@@ -362,7 +362,7 @@ async function ensureAlertsConsoleView() {
   alertsConsoleModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./alerts-console.js?v=20261230v27"),
+      import("./alerts-console.js?v=20261230v28"),
     ]);
     const view = mod.createAlertsConsoleView({
       onSilencesChanged: async () => {
@@ -390,7 +390,7 @@ async function ensurePromqlView() {
   promqlModulePromise = (async () => {
     const [, mod] = await Promise.all([
       ensureObsStylesheet(),
-      import("./promql-console.js?v=20261230v27"),
+      import("./promql-console.js?v=20261230v28"),
     ]);
     const view = mod.createPromqlConsoleView();
     const promCfg = activeViewsList.find((v) => v.kind === "promql-console") || {};

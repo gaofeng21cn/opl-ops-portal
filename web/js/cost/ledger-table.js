@@ -1,4 +1,4 @@
-import { downloadLedgerCsv } from "./export-csv.js?v=20261230v27";
+import { downloadLedgerCsv } from "./export-csv.js?v=20261230v28";
 import {
   compactVolumeLabel,
   el,
@@ -17,7 +17,7 @@ import {
   renderDeltaBadge,
   SORT_COL_LABELS,
   zhCollator,
-} from "./format.js?v=20261230v27";
+} from "./format.js?v=20261230v28";
 
 export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, hasCost, hasTokenCost, colCount) {
   const trDet = el("tr", "cost-detail-row");
@@ -149,6 +149,9 @@ export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, h
     const expTxt = gov?.expiryLabel || (gov?.expiresAt ? `至 ${gov.expiresAt}` : "长期");
     const expWarn = typeof gov?.daysLeft === "number" && gov.daysLeft <= 30;
     addKv(kvGov, "账号周期", expTxt + (typeof gov?.daysLeft === "number" ? `（${gov.daysLeft < 0 ? "已过期" : `剩 ${gov.daysLeft} 天`}）` : ""), expWarn);
+    if (gov?.gpuCapability) {
+      addKv(kvGov, "算力能力", String(gov.gpuCapability));
+    }
     if (govBudget && Number(govBudget.budgetYuan) > 0) {
       const modeLbl = govBudget.blocked ? "硬上限 · 已停新单" : govBudget.action === "hard_stop" ? "硬上限" : "软预警";
       const tokNote = govBudget.includeToken ? "含网关 Token" : "不含网关 Token";
@@ -403,6 +406,7 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
       u.user || "",
       u.topCommand || "",
       govObj?.expiryLabel || "",
+      govObj?.gpuCapability || "",
       govObj?.budgetLabel || "",
       govObj?.qosBoost?.summary || "",
       govObj?.qosBoost ? "提权" : "",
