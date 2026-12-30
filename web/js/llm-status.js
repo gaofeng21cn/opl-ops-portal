@@ -1,6 +1,6 @@
-import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261230v25";
-import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261230v25";
-import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261230v25";
+import { formatDurationSince, renderCodeRichText } from "./format.js?v=20261230v26";
+import { formatMetricValue, resolveThresholdLevel } from "./metrics/formatters.js?v=20261230v26";
+import { createTimeSeriesChart } from "./metrics/ts-chart.js?v=20261230v26";
 
 const RANGE_LABELS = {
   "15m": "15分钟",
@@ -97,7 +97,6 @@ function fmtActiveDurationMins(mins) {
 function fmtTpsClamp(val, digits = 1) {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return "--";
-  if (num >= 499.95) return "≥500 tok/s";
   return `${num.toFixed(digits)} tok/s`;
 }
 
@@ -1719,7 +1718,7 @@ export function createLlmStatusView({
           );
           if (Number.isFinite(locSpd.decodeTpsP10)) {
             const p10Lvl = classifyStreamSpeedLevel(locSpd.decodeTpsP10);
-            const p10Txt = locSpd.decodeTpsP10 >= 499.95 ? "P10 ≥500" : `P10 ${fmtNum(locSpd.decodeTpsP10, 1)}`;
+            const p10Txt = `P10 ${fmtNum(locSpd.decodeTpsP10, 1)}`;
             main.appendChild(
               el("span", `obs-badge${p10Lvl === "warn" || p10Lvl === "danger" ? ` obs-badge--${p10Lvl}` : ""}`, p10Txt),
             );
