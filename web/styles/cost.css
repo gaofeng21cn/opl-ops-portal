@@ -3,7 +3,7 @@
  */
 
 /* ==========================================================================
- * Swiss-Grid FinOps Cost Ledger Experience (/cost/ v2)
+ * Swiss-Grid FinOps Cost Ledger Experience (/cost/ v3)
  * ========================================================================== */
 
 main.cost-stage {
@@ -22,12 +22,12 @@ main.cost-stage {
   block-size: auto;
   flex: 1 0 auto;
   overflow: visible;
-  padding: clamp(16px, 2vw, 26px) clamp(12px, 2.4vw, 32px) 20px;
+  padding: clamp(16px, 2vw, 24px) clamp(12px, 2.2vw, 28px) 20px;
 }
 
 .cost-container {
   grid-template-columns: minmax(0, 1fr);
-  max-inline-size: 1380px;
+  max-inline-size: 1600px;
   gap: 14px;
 }
 
@@ -40,7 +40,7 @@ main.cost-stage {
 }
 
 .cost-footer {
-  inline-size: min(1380px, calc(100% - 40px));
+  inline-size: min(1600px, calc(100% - 40px));
   margin: 0 auto;
   padding: 12px 2px 28px;
   border-block-start: 1px solid var(--opl-border-subtle);
@@ -61,7 +61,7 @@ main.cost-stage {
   letter-spacing: -0.022em;
 }
 .cost-hero-sub {
-  max-inline-size: 82ch;
+  max-inline-size: 86ch;
   line-height: 1.55;
   margin-top: 5px;
 }
@@ -115,7 +115,11 @@ main.cost-stage {
   padding: 15px 18px 17px;
   box-shadow: var(--opl-shadow-card);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: clip;
   animation: opl-popover-in 150ms var(--opl-ease) both;
 }
 .cost-rate-head {
@@ -146,6 +150,7 @@ main.cost-stage {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+  min-inline-size: 0;
 }
 @media (max-width: 980px) {
   .cost-rate-grid {
@@ -160,6 +165,7 @@ main.cost-stage {
   display: grid;
   align-content: start;
   gap: 8px;
+  min-inline-size: 0;
 }
 .cost-rate-col-head {
   display: flex;
@@ -209,13 +215,23 @@ main.cost-stage {
   color: var(--opl-ink-muted);
 }
 
-/* Main Cost Card Surface */
+/* Main Cost Card Surface — overflow-x: clip guarantees 0px border escape while preserving sticky thead */
 .cost-main-card {
   padding: 18px 20px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
 }
-@media (min-width: 1360px) {
-  .cost-main-card {
-    overflow: visible;
+.cost-main-card > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+@media (max-width: 600px) {
+  .cost-hero-card,
+  .cost-main-card,
+  .cost-rate-drawer {
+    padding: 14px 14px;
   }
 }
 
@@ -233,6 +249,8 @@ main.cost-stage {
       color-mix(in srgb, var(--opl-accent-soft) 22%, var(--opl-bg-surface)) 100%
     );
   gap: 10px;
+  min-inline-size: 0;
+  overflow-x: clip;
 }
 .cost-my-name {
   font-size: 0.9rem;
@@ -252,6 +270,7 @@ main.cost-stage {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 9px;
+  min-inline-size: 0;
 }
 @media (max-width: 920px) {
   .cost-my-grid {
@@ -264,26 +283,30 @@ main.cost-stage {
   }
 }
 .cost-my-tile {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: 9px;
   border: 1px solid color-mix(in srgb, var(--opl-accent-border) 55%, var(--opl-border));
-  background: color-mix(in srgb, var(--opl-bg-surface) 88%, transparent);
+  background: color-mix(in srgb, var(--opl-bg-surface) 90%, transparent);
   display: grid;
-  gap: 3px;
+  gap: 4px;
   min-inline-size: 0;
+  overflow: hidden;
 }
 .cost-my-tile-lbl {
-  font-size: 0.7rem;
-  font-weight: 600;
+  font-size: 0.71rem;
+  font-weight: 620;
   color: var(--opl-ink-muted);
 }
 .cost-my-tile-val {
-  font-size: 1rem;
+  font-size: 1.04rem;
   font-weight: 700;
+  letter-spacing: -0.018em;
   color: var(--opl-ink-primary);
 }
 .cost-my-bar {
+  inline-size: 100%;
   max-inline-size: 100%;
+  block-size: 4.5px;
   margin-top: 2px;
 }
 .cost-my-tile-sub {
@@ -322,6 +345,7 @@ main.cost-stage {
   font-weight: 640;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .cost-delta-pill.is-down {
   background: var(--opl-ok-soft);
@@ -339,6 +363,7 @@ main.cost-stage {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 11px;
   margin-bottom: 14px;
+  min-inline-size: 0;
 }
 @media (max-width: 1080px) {
   .cost-bento-strip {
@@ -353,8 +378,10 @@ main.cost-stage {
 .cost-bento-kpi {
   padding: 13px 15px;
   border-radius: 11px;
-  gap: 5px;
+  gap: 6px;
   align-content: start;
+  min-inline-size: 0;
+  overflow: hidden;
   transition: border-color 140ms var(--opl-ease), background-color 140ms var(--opl-ease);
 }
 button.cost-kpi-action {
@@ -384,9 +411,19 @@ button.cost-kpi-action.is-active {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 8px;
+  min-inline-size: 0;
+}
+.cost-bento-kpi .compute-cost-kpi-val {
+  font-size: clamp(1.14rem, 1.38vw, 1.36rem);
+  letter-spacing: -0.024em;
+  line-height: 1.22;
+}
+.cost-bento-kpi .compute-cost-kpi-val.is-dual-metric {
+  font-size: clamp(1.04rem, 1.22vw, 1.22rem);
+  letter-spacing: -0.02em;
 }
 .cost-kpi-hero-val {
-  font-size: clamp(1.22rem, 1.48vw, 1.42rem);
+  font-size: clamp(1.2rem, 1.45vw, 1.4rem);
   letter-spacing: -0.025em;
 }
 .cost-kpi-pill {
@@ -398,6 +435,7 @@ button.cost-kpi-action.is-active {
   font-weight: 600;
   color: var(--opl-ink-secondary);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .cost-kpi-pill.is-warn {
   background: var(--opl-warn-soft);
@@ -413,7 +451,10 @@ button.cost-kpi-action.is-active {
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-app);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-inline-size: 0;
+  overflow: hidden;
 }
 .cost-trend-head {
   display: flex;
@@ -421,15 +462,17 @@ button.cost-kpi-action.is-active {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px 12px;
+  min-inline-size: 0;
 }
 .cost-trend-title-group {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 14px;
+  min-inline-size: 0;
 }
 .cost-trend-title {
-  font-size: 0.78rem;
+  font-size: 0.79rem;
   font-weight: 660;
   color: var(--opl-ink-primary);
 }
@@ -451,7 +494,7 @@ button.cost-kpi-action.is-active {
 .cost-trend-readout {
   font-size: 0.71rem;
   color: var(--opl-ink-muted);
-  padding: 2px 8px;
+  padding: 2.5px 8.5px;
   border-radius: 6px;
   background: var(--opl-bg-surface);
   border: 1px solid var(--opl-border-subtle);
@@ -465,9 +508,9 @@ button.cost-kpi-action.is-active {
 }
 .cost-trend-svg {
   inline-size: 100%;
+  max-inline-size: 100%;
   block-size: auto;
   display: block;
-  overflow: visible;
 }
 .cost-trend-grid {
   stroke: var(--opl-border-subtle);
@@ -480,8 +523,8 @@ button.cost-kpi-action.is-active {
 }
 .cost-trend-avg-line {
   stroke: var(--opl-accent);
-  stroke-opacity: 0.58;
-  stroke-width: 1.25;
+  stroke-opacity: 0.62;
+  stroke-width: 1.3;
   stroke-dasharray: 5 4;
 }
 .cost-trend-tick,
@@ -504,7 +547,7 @@ button.cost-kpi-action.is-active {
   fill: var(--opl-cost-token);
 }
 .cost-trend-col.is-partial .cost-trend-seg {
-  fill-opacity: 0.7;
+  fill-opacity: 0.72;
 }
 .cost-trend-col-bg {
   fill: transparent;
@@ -540,6 +583,7 @@ button.cost-kpi-action.is-active {
   padding: 9px 12px;
   border-radius: 10px;
   text-align: left;
+  min-inline-size: 0;
   transition: border-color 130ms var(--opl-ease), background-color 130ms var(--opl-ease);
 }
 .cost-main-card .compute-tier-chip:hover {
@@ -549,7 +593,8 @@ button.cost-kpi-action.is-active {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  inline-size: 100%;
+  min-inline-size: 0;
 }
 .cost-tier-pct {
   margin-inline-start: auto;
@@ -568,6 +613,7 @@ button.cost-kpi-action.is-active {
   padding: 12px 0;
   margin-top: 2px;
   border-block-start: 1px solid var(--opl-border-subtle);
+  min-inline-size: 0;
 }
 .cost-gov-left {
   display: flex;
@@ -583,6 +629,7 @@ button.cost-kpi-action.is-active {
   gap: 8px;
   margin-inline-start: auto;
   flex-shrink: 0;
+  max-inline-size: 100%;
 }
 .cost-gov-right .compute-search-wrap {
   inline-size: 248px;
@@ -596,7 +643,7 @@ button.cost-kpi-action.is-active {
     margin-inline-start: 0;
   }
   .cost-gov-right .compute-search-wrap {
-    flex: 1 1 180px;
+    flex: 1 1 160px;
     inline-size: auto;
   }
 }
@@ -617,10 +664,70 @@ button.cost-kpi-action.is-active {
   border-color: var(--opl-accent);
 }
 
-/* Sticky FinOps Ledger Table & Mobile/Tablet Sticky Column */
+/* ==========================================================================
+ * Swiss 6-Column FinOps Ledger Table — Zero Overflow & Structured Cells
+ * ========================================================================== */
+
+.cost-ledger-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+.cost-ledger-table th {
+  padding: 9px 11px;
+}
+.cost-ledger-table td,
+.cost-ledger-table tbody th {
+  padding: 12px 11px;
+  vertical-align: top;
+}
+
+/* Override generic nowrap/min-width from portal.css so 6 columns fit 1240px+ with 0px overflow */
+.cost-ledger-table .compute-td-node,
+.cost-ledger-table .compute-td-metric,
+.cost-ledger-table .compute-td-cost,
+.cost-ledger-table .compute-td-compute,
+.cost-ledger-table .compute-td-storage,
+.cost-ledger-table .cost-gov-cell,
+.cost-ledger-table .compute-td-token {
+  white-space: normal;
+  min-inline-size: 0;
+}
+
+.cost-ledger-table .compute-cost-main,
+.cost-ledger-table .compute-usage-main {
+  white-space: nowrap;
+  display: inline-block;
+  max-inline-size: 100%;
+}
+
+/* Atomic dot-separated metadata spans: wrap cleanly at · boundaries, never mid-number */
+.cost-meta-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 5px;
+  margin-top: 3px;
+  line-height: 1.42;
+  min-inline-size: 0;
+}
+.cost-meta-item {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.cost-meta-item:not(:last-child)::after {
+  content: "·";
+  margin-inline-start: 5px;
+  color: var(--opl-border-strong);
+  font-weight: 400;
+}
+
 @media (min-width: 1360px) {
   .cost-table-scroll {
     overflow: visible;
+  }
+  .cost-ledger-table {
+    table-layout: fixed;
   }
   .cost-ledger-table thead th {
     position: sticky;
@@ -631,12 +738,20 @@ button.cost-kpi-action.is-active {
     box-shadow: 0 1px 0 var(--opl-border);
   }
 }
+
 @media (max-width: 1359px) {
   .cost-table-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     max-inline-size: 100%;
   }
+  .cost-ledger-table {
+    min-inline-size: 1180px;
+    table-layout: fixed;
+  }
+}
+
+@media (max-width: 1220px) {
   .cost-ledger-table .compute-th-sticky-col,
   .cost-ledger-table .cost-td-sticky-col {
     position: sticky;
@@ -650,12 +765,60 @@ button.cost-kpi-action.is-active {
   }
 }
 
-.cost-ledger-table th {
-  padding: 9px 10px;
+/* 2-Column Structured Member Identity Cell (Left Rank Rail + Unified Right Text Axis) */
+.cost-member-layout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  min-inline-size: 0;
 }
-.cost-ledger-table td,
-.cost-ledger-table tbody th {
-  padding: 11px 10px;
+.cost-member-rail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding-block-start: 1px;
+}
+.cost-member-body {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+}
+.cost-member-primary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-inline-size: 0;
+  line-height: 1.3;
+}
+.cost-member-primary .compute-user-zh {
+  white-space: nowrap;
+}
+.cost-member-primary .badge {
+  padding: 1px 6.5px;
+  font-size: 0.675rem;
+}
+.cost-member-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px 0;
+  font-family: var(--opl-font-mono);
+  font-size: 0.7rem;
+  line-height: 1.38;
+  color: var(--opl-ink-muted);
+  font-variant-numeric: tabular-nums;
+  min-inline-size: 0;
+}
+.cost-member-meta .compute-user-id {
+  font-size: 0.71rem;
+  color: var(--opl-ink-secondary);
+  white-space: nowrap;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cost-member-row {
@@ -686,7 +849,7 @@ button.cost-kpi-action.is-active {
   border: 0;
   background: transparent;
   color: var(--opl-ink-muted);
-  inline-size: 18px;
+  inline-size: 17px;
   block-size: 18px;
   padding: 0;
   border-radius: 4px;
@@ -712,11 +875,11 @@ button.cost-kpi-action.is-active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-inline-size: 24px;
+  min-inline-size: 26px;
   padding: 1px 5px;
   border-radius: 5px;
-  font-size: 0.68rem;
-  font-weight: 640;
+  font-size: 0.675rem;
+  font-weight: 650;
   background: var(--opl-bg-subtle);
   border: 1px solid var(--opl-border-subtle);
   color: var(--opl-ink-muted);
@@ -737,15 +900,36 @@ button.cost-kpi-action.is-active {
   color: var(--opl-ink-primary);
 }
 
-.cost-member-sub {
-  padding-inline-start: 24px;
-  margin-top: 2px;
-}
-
 .cost-cell-headline {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-inline-size: 0;
+}
+
+.cost-ledger-table .compute-live-row {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.cost-ledger-table .compute-live-pill {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cost-ledger-table .compute-live-pill > span:last-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cost-ledger-table .compute-mini-tag {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cost-ledger-table .compute-mini-bar {
+  inline-size: 100%;
+  max-inline-size: 176px;
 }
 
 .compute-live-pill.is-hold {
@@ -765,7 +949,7 @@ button.cost-kpi-action.is-active {
   background: transparent !important;
 }
 .cost-detail-row > td {
-  padding: 0 10px 14px !important;
+  padding: 0 11px 14px !important;
   background: color-mix(in srgb, var(--opl-bg-subtle) 55%, var(--opl-bg-surface));
 }
 .cost-detail-panel {
@@ -777,6 +961,7 @@ button.cost-kpi-action.is-active {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
   box-shadow: inset 0 1px 0 var(--opl-border-subtle);
+  min-inline-size: 0;
 }
 @media (max-width: 940px) {
   .cost-detail-panel {
@@ -822,19 +1007,23 @@ button.cost-kpi-action.is-active {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   font-size: 0.73rem;
+  min-inline-size: 0;
 }
 .cost-detail-kv-row.is-warn .cost-detail-v {
   color: var(--opl-warn-ink);
 }
 .cost-detail-k {
   color: var(--opl-ink-muted);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .cost-detail-v {
   color: var(--opl-ink-primary);
   font-weight: 640;
   text-align: right;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 .cost-detail-vols {
@@ -913,7 +1102,7 @@ button.cost-kpi-action.is-active {
     grid-row: span 4;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
-    row-gap: 3px;
+    row-gap: 4px;
   }
   .cost-my-tile > .cost-my-tile-lbl,
   .cost-my-tile > .cost-my-tile-val {
@@ -935,16 +1124,16 @@ button.cost-kpi-action.is-active {
     grid-row: span 4;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: subgrid;
-    row-gap: 5px;
+    row-gap: 6px;
     margin: 0;
   }
   .cost-bento-kpi > .cost-kpi-top {
     min-block-size: 22px;
-    align-self: start;
+    align-self: center;
   }
   .cost-bento-kpi > .cost-kpi-val-row,
   .cost-bento-kpi > .compute-cost-kpi-val {
-    align-self: start;
+    align-self: baseline;
   }
   .cost-bento-kpi > .compute-kpi-bar {
     margin-top: 0;
@@ -1010,17 +1199,18 @@ button.cost-kpi-action.is-active {
 
 /* Governance & periodic budget column (/cost/) */
 .cost-gov-cell {
-  min-inline-size: 168px;
   vertical-align: top;
 }
 .cost-gov-budget-row {
   margin-top: 0;
+  max-inline-size: 100%;
 }
 .cost-gov-meta-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-inline-size: 0;
 }
 .cost-gov-mode {
   display: inline-flex;
@@ -1030,19 +1220,20 @@ button.cost-kpi-action.is-active {
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-subtle);
   color: var(--opl-ink-secondary);
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   font-weight: 600;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .cost-gov-mode.is-warn {
   border-color: color-mix(in srgb, var(--opl-warn) 55%, var(--opl-border));
   background: color-mix(in srgb, var(--opl-warn) 14%, var(--opl-bg-surface));
-  color: var(--opl-warn);
+  color: var(--opl-warn-ink);
 }
 .cost-gov-mode.is-crit {
   border-color: color-mix(in srgb, var(--opl-danger, #dc2626) 60%, var(--opl-border));
   background: color-mix(in srgb, var(--opl-danger, #dc2626) 14%, var(--opl-bg-surface));
-  color: var(--opl-danger, #dc2626);
+  color: var(--opl-danger-ink);
 }
 .cost-gov-cap-pills {
   display: flex;
@@ -1059,14 +1250,17 @@ button.cost-kpi-action.is-active {
 .cost-gov-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: 1px 6.5px;
   border-radius: var(--opl-r-pill);
   border: 1px solid var(--opl-border);
   background: var(--opl-bg-subtle);
   color: var(--opl-ink-secondary);
-  font-size: 0.7rem;
+  font-size: 0.685rem;
   font-weight: 560;
   white-space: nowrap;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cost-gov-pill.is-cap-gpu {
   border-color: var(--opl-border-strong, var(--opl-border));
@@ -1087,12 +1281,12 @@ button.cost-kpi-action.is-active {
 .cost-gov-pill.is-warn {
   border-color: color-mix(in srgb, var(--opl-warn) 55%, var(--opl-border));
   background: color-mix(in srgb, var(--opl-warn) 12%, var(--opl-bg-surface));
-  color: var(--opl-warn);
+  color: var(--opl-warn-ink);
 }
 .cost-gov-pill.is-crit {
   border-color: color-mix(in srgb, var(--opl-danger, #dc2626) 60%, var(--opl-border));
   background: color-mix(in srgb, var(--opl-danger, #dc2626) 12%, var(--opl-bg-surface));
-  color: var(--opl-danger, #dc2626);
+  color: var(--opl-danger-ink);
 }
 .cost-gov-pill.is-boost {
   border-color: var(--opl-accent-border);
@@ -1100,4 +1294,3 @@ button.cost-kpi-action.is-active {
   color: var(--opl-accent);
   font-weight: 620;
 }
-

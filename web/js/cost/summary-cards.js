@@ -3,6 +3,7 @@ import {
   el,
   fmtCompactCount,
   fmtHours,
+  fmtQuotaPair,
   fmtStorageGib,
   fmtTokenCount,
   fmtWindowLabel,
@@ -11,7 +12,17 @@ import {
   makeSplitBar,
   renderDeltaBadge,
   svgEl,
-} from "./format.js?v=20261230v29";
+} from "./format.js?v=20261231v30";
+
+function makeSingleFillBar(pct, fillClass, trackClass = "cap-bar") {
+  const bar = el("div", trackClass);
+  bar.setAttribute("aria-hidden", "true");
+  const fill = el("div", `cap-fill ${fillClass}`.trim());
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  fill.style.width = `${clamped > 0 ? Math.max(4, clamped) : 0}%`;
+  bar.appendChild(fill);
+  return bar;
+}
 
 export function renderRateDrawer({ rateDrawerOpen, cloudCost, sym, onClose }) {
   if (!rateDrawerOpen || !cloudCost) return null;
@@ -84,9 +95,18 @@ export function renderRateDrawer({ rateDrawerOpen, cloudCost, sym, onClose }) {
   c2Head.appendChild(el("span", "badge badge-ok", `冷归档省 ~${Math.round((1 - rCold / rHot) * 100)}%`));
   c2.appendChild(c2Head);
   const l2 = el("ul", "cost-rate-list");
-  addRateRow(l2, "本地高速盘 / NVMe 暂存", `${sym}${rLocal.toFixed(2)} / GiB·月 (≈${sym}${Math.round(rLocal * 1024)}/TiB·月)`);
+  addRateRow(
+    l2,
+    "本地高速盘 / NVMe 暂存",
+    `${sym}${rLocal.toFixed(2)} / GiB·月 (≈${sym}${Math.round(rLocal * 1024)}/TiB·月)`,
+  );
   addRateRow(l2, "共享热存储池", `${sym}${rHot.toFixed(2)} / GiB·月 (≈${sym}${Math.round(rHot * 1024)}/TiB·月)`);
-  addRateRow(l2, "只读冷归档池", `${sym}${rCold.toFixed(3)} / GiB·月 (≈${sym}${Math.round(rCold * 1024)}/TiB·月)`, true);
+  addRateRow(
+    l2,
+    "只读冷归档池",
+    `${sym}${rCold.toFixed(3)} / GiB·月 (≈${sym}${Math.round(rCold * 1024)}/TiB·月)`,
+    true,
+  );
   c2.appendChild(l2);
   c2.appendChild(
     el(
@@ -126,8 +146,7 @@ export function renderDailyTrendCard(dailyTrend, sym, hasTokenCost) {
   const maxTotal = Math.max(10, ...days.map((d) => Number(d.totalYuan) || 0));
   const fullDays = days.filter((d) => !d.isPartial);
   const avgBase = fullDays.length > 0 ? fullDays : days;
-  const avgDaily =
-    avgBase.reduce((acc, d) => acc + (Number(d.totalYuan) || 0), 0) / Math.max(1, avgBase.length);
+  const avgDaily = avgBase.reduce((acc, d) => acc + (Number(d.totalYuan) || 0), 0) / Math.max(1, avgBase.length);
   const peakDay = [...days].sort((a, b) => (Number(b.totalYuan) || 0) - (Number(a.totalYuan) || 0))[0];
 
   const card = el("div", "cost-trend-card");
@@ -158,12 +177,14 @@ export function renderDailyTrendCard(dailyTrend, sym, hasTokenCost) {
 
   const mag = 10 ** Math.floor(Math.log10(maxTotal));
   const norm = maxTotal / mag;
-  const niceMult = norm <= 1.2 ? 1.2 : norm <= 1.5 ? 1.5 : norm <= 2 ? 2 : norm <= 3 ? 3 : norm <= 5 ? 5 : norm <= 8 ? 8 : 10;
+  const niceMult =
+    norm <= 1.2 ? 1.2 : norm <= 1.5 ? 1.5 : norm <= 2 ? 2 : norm <= 3 ? 3 : norm <= 4 ? 4 : norm <= 6 ? 6 : norm <= 8 ? 8 : 10;
   const yMax = Math.max(10, niceMult * mag);
+  const gridFracs = niceMult % 3 === 0 ? [0, 1 / 3, 2 / 3, 1] : [0, 0.5, 1];
 
-  const W = 1240;
-  const H = 152;
-  const padL = 50;
+  const W = 1320;
+  const H = 156;
+  const padL = 52;
   const padR = 14;
   const padT = 12;
   const padB = 26;
@@ -173,8 +194,8 @@ export function renderDailyTrendCard(dailyTrend, sym, hasTokenCost) {
 
   const fmtAxisY = (v) => {
     if (v <= 0) return `${sym}0`;
-    if (v >= 10000) return `${sym}${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k`;
-    if (v >= 1000) return `${sym}${(v / 1000).toFixed(1)}k`;
+    if (v >= 10000) return `${sym}${(v / 1000).toFixed(Math.round(v) % 1000 === 0 ? 0 : 1)}k`;
+    if (v >= 1000) return `${sym}${(v / 1000).toFixed(Math.round(v) % 1000 === 0 ? 0 : 1)}k`;
     return `${sym}${Math.round(v)}`;
   };
 
@@ -185,7 +206,7 @@ export function renderDailyTrendCard(dailyTrend, sym, hasTokenCost) {
     "aria-label": `近 ${days.length} 天日成本堆叠柱状趋势图`,
   });
 
-  for (const frac of [0, 0.5, 1]) {
+  for (const frac of gridFracs) {
     const gy = baseY - frac * plotH;
     svg.appendChild(
       svgEl("line", {
@@ -220,7 +241,7 @@ export function renderDailyTrendCard(dailyTrend, sym, hasTokenCost) {
   }
 
   const slotW = plotW / days.length;
-  const barW = Math.min(44, Math.max(14, slotW * 0.54));
+  const barW = Math.min(46, Math.max(14, slotW * 0.54));
 
   const formatDayReadout = (d) => {
     const parts = [
@@ -241,9 +262,9 @@ export function renderDailyTrendCard(dailyTrend, sym, hasTokenCost) {
 
     g.appendChild(
       svgEl("rect", {
-        x: (padL + slotW * idx + 1).toFixed(1),
+        x: (padL + slotW * idx + 2).toFixed(1),
         y: padT,
-        width: Math.max(4, slotW - 2).toFixed(1),
+        width: Math.max(4, slotW - 4).toFixed(1),
         height: plotH,
         rx: 5,
         class: "cost-trend-col-bg",
@@ -259,8 +280,10 @@ export function renderDailyTrendCard(dailyTrend, sym, hasTokenCost) {
     let curBottom = baseY;
     segs.forEach((seg, sIdx) => {
       const rawH = (seg.val / yMax) * plotH;
-      const h = Math.max(1.8, Math.min(curBottom - padT, rawH));
-      const y = curBottom - h;
+      const gap = sIdx > 0 && rawH > 3.5 && curBottom - padT > 5 ? 0.9 : 0;
+      const topEdge = curBottom - gap;
+      const h = Math.max(1.8, Math.min(topEdge - padT, rawH - gap));
+      const y = topEdge - h;
       const isTop = sIdx === segs.length - 1;
       g.appendChild(
         svgEl("rect", {
@@ -481,7 +504,9 @@ export function renderPersonalCostSpotlight({
   const sq = me.storageQuota && typeof me.storageQuota === "object" ? me.storageQuota : null;
   const sqPct = Number(sq?.usedPct) || 0;
   const myGov = me.governance && typeof me.governance === "object" ? me.governance : null;
-  const myBud = (myGov?.budget && typeof myGov.budget === "object" ? myGov.budget : null) || (me.budget && typeof me.budget === "object" ? me.budget : null);
+  const myBud =
+    (myGov?.budget && typeof myGov.budget === "object" ? myGov.budget : null) ||
+    (me.budget && typeof me.budget === "object" ? me.budget : null);
 
   const myCard = el("div", "compute-my-card cost-my-spotlight");
   const myTop = el("div", "compute-my-top");
@@ -499,12 +524,14 @@ export function renderPersonalCostSpotlight({
       myWho.appendChild(el("span", `badge ${hasTempChip ? "badge-accent" : "badge-neutral"}`, myAccLbl));
     }
     const expTag = myGov?.expiryLabel || "长期";
-    const budTag = myBud && Number(myBud.budgetYuan) > 0
-      ? `额度 ${fmtYuan(myBud.spentYuan, sym)}/${fmtYuan(myBud.budgetYuan, sym)}${myBud.includeToken ? "" : "（不含Token）"}`
-      : "预算不限";
-    const govTone = myBud && (myBud.blocked || ["warn", "exceeded", "expired"].includes(String(myBud.state || "")))
-      ? "badge-warn"
-      : "badge-neutral";
+    const budTag =
+      myBud && Number(myBud.budgetYuan) > 0
+        ? `额度 ${fmtYuan(myBud.spentYuan, sym)}/${fmtYuan(myBud.budgetYuan, sym)}${myBud.includeToken ? "" : "（不含Token）"}`
+        : "预算不限";
+    const govTone =
+      myBud && (myBud.blocked || ["warn", "exceeded", "expired"].includes(String(myBud.state || "")))
+        ? "badge-warn"
+        : "badge-neutral";
     myWho.appendChild(el("span", `badge ${govTone}`, `${expTag} · ${budTag}`));
     if (myGov?.qosBoost && !hasTempChip) {
       myWho.appendChild(el("span", "badge badge-accent", `+提权 ${myGov.qosBoost.summary || "临时"}`));
@@ -524,6 +551,7 @@ export function renderPersonalCostSpotlight({
 
   const myGrid = el("div", "cost-my-grid");
 
+  // Tile 1: Total Cost + 3-way Split Bar
   const t1 = el("div", "cost-my-tile");
   t1.appendChild(el("span", "cost-my-tile-lbl", `${fmtWindowLabel(activeWinKey)}总成本`));
   t1.appendChild(el("strong", "cost-my-tile-val compute-mono", fmtYuan(myTot, sym)));
@@ -540,9 +568,12 @@ export function renderPersonalCostSpotlight({
   t1.appendChild(el("span", "cost-my-tile-sub compute-mono", `日均 ${fmtYuan(myDaily, sym)}/天`));
   myGrid.appendChild(t1);
 
+  // Tile 2: Compute Cost + Share Bar
   const t2 = el("div", "cost-my-tile");
   t2.appendChild(el("span", "cost-my-tile-lbl", "算力折算与卡时"));
   t2.appendChild(el("strong", "cost-my-tile-val compute-mono", fmtYuan(myComp, sym)));
+  const compSharePct = myTot > 0 ? (myComp / myTot) * 100 : 0;
+  t2.appendChild(makeSingleFillBar(compSharePct, "is-compute", "cap-bar cost-my-bar"));
   const compSub =
     myGpuH > 0 && myCpuH > 0
       ? `${fmtHours(myGpuH)} 卡时 · ${fmtHours(myCpuH)} 核时`
@@ -554,24 +585,37 @@ export function renderPersonalCostSpotlight({
   t2.appendChild(el("span", "cost-my-tile-sub compute-mono", compSub));
   myGrid.appendChild(t2);
 
+  // Tile 3: Storage Footprint + Quota/Share Bar
   const t3 = el("div", "cost-my-tile");
   t3.appendChild(el("span", "cost-my-tile-lbl", "在盘容量与月折算"));
   t3.appendChild(el("strong", "cost-my-tile-val compute-mono", fmtStorageGib(me.storageUsedGib ?? 0)));
+  const storBarPct = sq && Number(sq.quotaGib) > 0 ? sqPct : myTot > 0 ? (myStor / myTot) * 100 : 0;
+  const storBarTone = sqPct >= 95 ? "is-danger" : sqPct >= 80 ? "is-warn" : "is-storage";
+  t3.appendChild(makeSingleFillBar(storBarPct, storBarTone, "cap-bar cost-my-bar"));
   t3.appendChild(
     el(
       "span",
       "cost-my-tile-sub compute-mono",
       sq && Number(sq.quotaGib) > 0
-        ? `配额 ${sqPct.toFixed(1)}% (${fmtStorageGib(sq.usedGib)}/${fmtStorageGib(sq.quotaGib)})`
+        ? `配额 ${sqPct.toFixed(1)}% (${fmtQuotaPair(sq.usedGib, sq.quotaGib)})`
         : `月折算 ≈${fmtYuan(myStorMo, sym)}/月`,
     ),
   );
   myGrid.appendChild(t3);
 
+  // Tile 4: Token Cost & Compute Health + Share Bar
   const t4 = el("div", "cost-my-tile");
   if (hasTokenCost) {
     t4.appendChild(el("span", "cost-my-tile-lbl", "大模型 Token 与健康"));
     t4.appendChild(el("strong", "cost-my-tile-val compute-mono", fmtYuan(myTok, sym)));
+    const tokSharePct = myTot > 0 ? (myTok / myTot) * 100 : 0;
+    t4.appendChild(
+      makeSingleFillBar(
+        myTok > 0 ? tokSharePct : myWaste >= 20 ? 35 : 100,
+        myTok > 0 ? "is-token" : myWaste >= 20 ? "is-warn" : "is-ok",
+        "cap-bar cost-my-bar",
+      ),
+    );
     const tokSub =
       myTokVol > 0
         ? `${fmtTokenCount(myTokVol)} tok · ${fmtCompactCount(myTokReqs)} 次`
@@ -584,6 +628,7 @@ export function renderPersonalCostSpotlight({
     t4.appendChild(
       el("strong", "cost-my-tile-val compute-mono", myWaste >= 20 ? `空占 ${myWasteH.toFixed(1)}h` : "节奏良好 ✓"),
     );
+    t4.appendChild(makeSingleFillBar(myWaste >= 20 ? 40 : 100, myWaste >= 20 ? "is-warn" : "is-ok", "cap-bar cost-my-bar"));
     t4.appendChild(
       el("span", "cost-my-tile-sub", myWaste >= 20 ? `折算 ${fmtYuan(myWaste, sym)} 可优化` : "无显著低算力空占卡"),
     );
@@ -618,22 +663,25 @@ export function renderPersonalCostSpotlight({
   return myCard;
 }
 
-export function appendCostOverviewBlocks(sec, {
-  users,
-  activeWin,
-  activeWinKey,
-  cloudCost,
-  sym,
-  hasTokenCost,
-  activeCount,
-  idleWasteCount,
-  userFilter,
-  publicPoolsOpen,
-  getBilling,
-  classifyTierBucket,
-  onSetFilter,
-  onTogglePublicPools,
-}) {
+export function appendCostOverviewBlocks(
+  sec,
+  {
+    users,
+    activeWin,
+    activeWinKey,
+    cloudCost,
+    sym,
+    hasTokenCost,
+    activeCount,
+    idleWasteCount,
+    userFilter,
+    publicPoolsOpen,
+    getBilling,
+    classifyTierBucket,
+    onSetFilter,
+    onTogglePublicPools,
+  },
+) {
   const sum = activeWin?.summary;
   if (!sum) return;
 
@@ -643,20 +691,18 @@ export function appendCostOverviewBlocks(sec, {
   const storCost = Number(sum.storageYuan) || 0;
   const tokCost = Number(sum.tokenYuan) || 0;
   const totGpuH =
-    Number(sum.gpuHoursTotal) ||
-    users.reduce((acc, u) => acc + (Number(getBilling(u)?.gpuHoursTotal) || 0), 0);
+    Number(sum.gpuHoursTotal) || users.reduce((acc, u) => acc + (Number(getBilling(u)?.gpuHoursTotal) || 0), 0);
   const totCpuH =
-    Number(sum.cpuCoreHours) ||
-    users.reduce((acc, u) => acc + (Number(getBilling(u)?.cpuCoreHours) || 0), 0);
+    Number(sum.cpuCoreHours) || users.reduce((acc, u) => acc + (Number(getBilling(u)?.cpuCoreHours) || 0), 0);
   const totStorGib = users.reduce((acc, u) => acc + (Number(u?.storageUsedGib) || 0), 0);
   const totTokVol =
-    Number(sum.tokenTotalTokens) ||
-    users.reduce((acc, u) => acc + (Number(getBilling(u)?.tokenTotalTokens) || 0), 0);
+    Number(sum.tokenTotalTokens) || users.reduce((acc, u) => acc + (Number(getBilling(u)?.tokenTotalTokens) || 0), 0);
   const totTokReqs = Number(sum.tokenRequests) || 0;
   const effDays = Math.max(0.25, Number(activeWin.activeSpanDays || activeWin.effectiveDays) || 7);
   const dailyAvg = Number(sum.dailyAvgYuan) || grandCost / effDays;
   const sharePct = (v) => (grandCost > 0 ? `${Math.round((v / grandCost) * 100)}%` : "0%");
 
+  // Bento Card 1: Total Cost
   const k1 = el("div", "compute-cost-kpi cost-bento-kpi");
   const k1Top = el("div", "cost-kpi-top");
   k1Top.appendChild(el("div", "compute-cost-kpi-label", `${fmtWindowLabel(activeWinKey)}全员总成本`));
@@ -694,6 +740,7 @@ export function appendCostOverviewBlocks(sec, {
   k1.appendChild(k1Sub);
   strip.appendChild(k1);
 
+  // Bento Card 2: Compute & Model Throughput (symmetric 4-row subgrid with split bar)
   const k2 = el("div", "compute-cost-kpi cost-bento-kpi");
   const k2Top = el("div", "cost-kpi-top");
   k2Top.appendChild(el("div", "compute-cost-kpi-label", `${fmtWindowLabel(activeWinKey)}算力与模型吞吐`));
@@ -703,7 +750,21 @@ export function appendCostOverviewBlocks(sec, {
     hasTokenCost && totTokVol > 0
       ? `${fmtHours(totGpuH)} 卡时 · ${fmtTokenCount(totTokVol)} tok`
       : `${fmtHours(totGpuH)} 卡时 · ${fmtHours(totCpuH)} 核时`;
-  k2.appendChild(el("div", "compute-cost-kpi-val compute-kpi-val-sm", k2Main));
+  k2.appendChild(el("div", "compute-cost-kpi-val is-dual-metric", k2Main));
+  k2.appendChild(
+    makeSplitBar(
+      hasTokenCost
+        ? [
+            { value: Math.max(1, compCost), cls: "is-compute", title: "算力消耗" },
+            { value: Math.max(0, tokCost), cls: "is-token", title: "模型调用" },
+          ]
+        : [
+            { value: Math.max(1, Number(sum.gpuYuan) || 0), cls: "is-compute", title: "GPU/PPU" },
+            { value: Math.max(0, Number(sum.cpuYuan) || 0), cls: "is-ok", title: "CPU" },
+          ],
+      "compute-split-bar compute-kpi-bar",
+    ),
+  );
   k2.appendChild(
     el(
       "div",
@@ -715,6 +776,7 @@ export function appendCostOverviewBlocks(sec, {
   );
   strip.appendChild(k2);
 
+  // Bento Card 3: Low-Util GPU Hold Reminder (symmetric 4-row subgrid with proportion bar)
   const wasteYuan = Number(sum.idleGpuWasteYuan) || 0;
   const wasteHours = Number(sum.idleGpuHours) || 0;
   const gpuYuanTotal = Math.max(1, Number(sum.gpuYuan) || 0);
@@ -741,9 +803,14 @@ export function appendCostOverviewBlocks(sec, {
         `占卡费 ${wasteSharePct.toFixed(0)}%`,
       ),
     );
+  } else {
+    k3Top.appendChild(el("span", "cost-kpi-pill compute-mono", "健康"));
   }
   k3.appendChild(k3Top);
   k3.appendChild(el("div", "compute-cost-kpi-val", fmtYuan(wasteYuan, sym)));
+  k3.appendChild(
+    makeSingleFillBar(wasteHours > 0 ? wasteSharePct : 0, wasteSharePct >= 15 ? "is-warn" : "is-storage", "cap-bar compute-kpi-bar"),
+  );
   k3.appendChild(
     el(
       "div",
@@ -755,6 +822,7 @@ export function appendCostOverviewBlocks(sec, {
   );
   strip.appendChild(k3);
 
+  // Bento Card 4: Personal Storage Scale & Monthly Run-Rate (symmetric 4-row subgrid with tracking bar)
   const k4 = el("div", "compute-cost-kpi cost-bento-kpi");
   const k4Top = el("div", "cost-kpi-top");
   k4Top.appendChild(el("div", "compute-cost-kpi-label", "个人在盘规模与月折算"));
@@ -762,12 +830,14 @@ export function appendCostOverviewBlocks(sec, {
   k4.appendChild(k4Top);
   k4.appendChild(el("div", "compute-cost-kpi-val", `${fmtYuan(sum.storageMonthlyYuan || 0, sym)}/月`));
   const trkDays = Number(activeWin.storageTrackedDays) || 0;
-  const winEffDays = Number(activeWin.effectiveDays) || 0;
+  const winEffDays = Math.max(0.1, Number(activeWin.effectiveDays) || 1);
+  const trackedPct = Math.min(100, (trkDays / winEffDays) * 100);
+  k4.appendChild(makeSingleFillBar(trackedPct, "is-storage", "cap-bar compute-kpi-bar"));
   k4.appendChild(
     el(
       "div",
       "compute-cost-kpi-sub",
-      `在册计费 ${sum.totalBilledUsers || users.length} 人 · 实采 ${trkDays.toFixed(1)} / ${winEffDays.toFixed(1)} 天`,
+      `在册计费 ${sum.totalBilledUsers || users.length} 人 · 实采 ${trkDays.toFixed(1)} / ${Number(activeWin.effectiveDays || 0).toFixed(1)} 天`,
     ),
   );
   strip.appendChild(k4);
@@ -799,7 +869,7 @@ export function appendCostOverviewBlocks(sec, {
       const pct = (ts.total / tierGrand) * 100;
       if (pct > 0) {
         const seg = el("span", `compute-tier-seg ${ts.cls}`);
-        seg.style.width = `${Math.max(1.5, pct).toFixed(2)}%`;
+        seg.style.flex = `${Math.max(1.5, pct).toFixed(2)} 1 0%`;
         seg.title = `${ts.label}：${fmtYuan(ts.total, sym)} (${pct.toFixed(1)}%)`;
         barTrack.appendChild(seg);
       }

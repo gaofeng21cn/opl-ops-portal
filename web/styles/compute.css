@@ -164,7 +164,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 8px;
   min-inline-size: 0;
 }
 .compute-slot-id {
@@ -176,8 +176,10 @@
 }
 .compute-slot-owner {
   font-family: var(--opl-font-mono);
-  font-size: 0.67rem;
+  font-size: 0.665rem;
   color: var(--opl-ink-secondary);
+  max-inline-size: 60%;
+  text-align: right;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -369,11 +371,23 @@
   display: flex;
   align-items: center;
   min-block-size: 28px;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: 7px;
   background: var(--opl-bg-surface);
   border: 1px solid var(--opl-border-subtle);
   min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.compute-occupant-strip > .compute-chip-wrap {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.compute-occupant-strip .badge {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.35;
+  padding-block: 2px;
 }
 .compute-occupant-idle {
   font-size: 0.72rem;
@@ -599,7 +613,7 @@
   align-content: start;
   min-inline-size: 0;
 }
-@media (min-width: 960px) {
+@media (min-width: 1320px) {
   .compute-cpu-part-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -633,8 +647,17 @@
 }
 .compute-compact-node-table th,
 .compute-compact-node-table td {
-  padding: 6px 8px;
-  font-size: 0.74rem;
+  padding: 5px 5.5px;
+  font-size: 0.715rem;
+  white-space: nowrap;
+}
+.compute-compact-node-table .compute-node-top {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.compute-compact-node-table .compute-inline-btn {
+  padding: 1px 5px;
+  font-size: 0.67rem;
 }
 
 /* Sibling alignment #4: Writable Shared Storage Hero Grid + Compact RO Archive Strip */
@@ -816,6 +839,7 @@
   align-items: center;
   gap: 5px;
   min-inline-size: 0;
+  flex-shrink: 0;
 }
 
 .compute-slot-led {

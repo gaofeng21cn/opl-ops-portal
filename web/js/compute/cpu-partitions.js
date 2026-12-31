@@ -1,11 +1,11 @@
-import { el, getUserDisplayParts } from "../cost/format.js?v=20261230v29";
+import { el, getUserDisplayParts } from "../cost/format.js?v=20261231v30";
 import {
   buildQuickLaunchRow,
   formatScopedCores,
   getUserScopeUsage,
   ROOT_VOLUME_LABEL,
   stateDotTone,
-} from "./state.js?v=20261230v29";
+} from "./state.js?v=20261231v30";
 
 function buildPartitionEntries(stats) {
   const cpuRows = stats.hostRows.filter((r) => r.discrete.length === 0);
@@ -332,7 +332,7 @@ export function renderCpuPartitionsSection(stats, { cfg, filterMode, bindPersist
     const tbl = el("table", "compute-table compute-compact-node-table");
     const thead = el("thead");
     const hr = el("tr");
-    for (const col of ["节点", "队列已分配", "物理 CPU 利用率", "可用内存", "本地盘最高水位"]) {
+    for (const col of ["节点", "队列已分配", "物理 CPU", "可用内存", "本地盘水位"]) {
       hr.appendChild(el("th", "", col));
     }
     thead.appendChild(hr);

@@ -256,17 +256,40 @@ export function cleanPublicItemLabel(rawItemOrLabel) {
     .trim();
 }
 
-export function formatGpuModelMix(byModel) {
-  if (!byModel || typeof byModel !== "object") return "";
+export function formatGpuModelMixList(byModel) {
+  if (!byModel || typeof byModel !== "object") return [];
   const entries = Object.entries(byModel)
     .map(([k, v]) => [k, Number(v) || 0])
     .filter(([, v]) => v >= 0.05)
     .sort((a, b) => b[1] - a[1]);
-  if (entries.length === 0) return "";
+  if (entries.length === 0) return [];
   return entries
     .slice(0, 3)
-    .map(([k, v]) => `${GPU_MODEL_LABELS[k] || k.toUpperCase()} ${fmtHours(v)}h`)
-    .join(" · ");
+    .map(([k, v]) => `${GPU_MODEL_LABELS[k] || k.toUpperCase()} ${fmtHours(v)}h`);
+}
+
+export function formatGpuModelMix(byModel) {
+  return formatGpuModelMixList(byModel).join(" · ");
+}
+
+export function fmtQuotaPair(usedGib, quotaGib) {
+  const usedStr = fmtStorageGib(usedGib);
+  const quotaStr = fmtStorageGib(quotaGib);
+  const uParts = usedStr.split(" ");
+  const qParts = quotaStr.split(" ");
+  if (uParts.length === 2 && qParts.length === 2 && uParts[1] === qParts[1]) {
+    return `${uParts[0]} / ${quotaStr}`;
+  }
+  return `${usedStr} / ${quotaStr}`;
+}
+
+export function makeMetaInlineList(items, className = "compute-cost-split cost-meta-flow") {
+  const clean = (items || []).map((x) => String(x || "").trim()).filter(Boolean);
+  const wrap = el("div", className);
+  clean.forEach((txt) => {
+    wrap.appendChild(el("span", "cost-meta-item", txt));
+  });
+  return wrap;
 }
 
 export function makeSplitBar(parts, className = "compute-split-bar", ariaLabel = "") {
@@ -284,7 +307,8 @@ export function makeSplitBar(parts, className = "compute-split-bar", ariaLabel =
     if (val <= 0) continue;
     const pct = (val / total) * 100;
     const seg = el("span", `compute-split-seg ${p.cls}`);
-    seg.style.width = `${Math.max(2, pct).toFixed(2)}%`;
+    seg.style.flex = `${Math.max(2, pct).toFixed(2)} 1 0%`;
+    seg.style.minInlineSize = "3px";
     if (p.title) seg.title = `${p.title}：${pct.toFixed(1)}%`;
     bar.appendChild(seg);
   }

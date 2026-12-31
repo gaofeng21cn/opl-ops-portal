@@ -1,23 +1,33 @@
-import { downloadLedgerCsv } from "./export-csv.js?v=20261230v29";
+import { downloadLedgerCsv } from "./export-csv.js?v=20261231v30";
 import {
   compactVolumeLabel,
   el,
   fmtCompactCount,
   fmtHours,
+  fmtQuotaPair,
   fmtStorageGib,
   fmtTokenCount,
   fmtUsd,
   fmtWindowLabel,
   fmtYuan,
-  formatGpuModelMix,
+  formatGpuModelMixList,
   getUserDisplayParts,
   GPU_MODEL_LABELS,
+  makeMetaInlineList,
   makeSplitBar,
   parseStorageVolumeDisplay,
   renderDeltaBadge,
   SORT_COL_LABELS,
   zhCollator,
-} from "./format.js?v=20261230v29";
+} from "./format.js?v=20261231v30";
+
+const IGNORED_TOP_COMMANDS = new Set(["cgroup", "systemd", "init", "-"]);
+
+function cleanProcessName(rawCmd) {
+  const s = String(rawCmd || "").trim();
+  if (!s || IGNORED_TOP_COMMANDS.has(s.toLowerCase())) return "";
+  return s;
+}
 
 export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, hasCost, hasTokenCost, colCount) {
   const trDet = el("tr", "cost-detail-row");
@@ -71,7 +81,7 @@ export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, h
       `${fmtHours(cpuH)} 核时${extraMemH >= 1 ? ` (+${fmtHours(extraMemH)}G·h超配内存)` : ""} · ${fmtYuan(cpuY, sym)}`,
     );
   }
-  addKv(kv1, `${winLbl}计量作业数`, `${Number(ub?.jobsCount) || 0} 笔`);
+  addKv(kv1, `${winLbl}计量作业数`, `${(Number(ub?.jobsCount) || 0).toLocaleString("en-US")} 笔`);
   if ((Number(ub?.idleGpuHours) || 0) >= 0.2) {
     addKv(
       kv1,
@@ -139,7 +149,9 @@ export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, h
 
   const p3 = el("div", "cost-detail-col");
   const gov = u?.governance && typeof u.governance === "object" ? u.governance : null;
-  const govBudget = (gov?.budget && typeof gov.budget === "object" ? gov.budget : null) || (u?.budget && typeof u.budget === "object" ? u.budget : null);
+  const govBudget =
+    (gov?.budget && typeof gov.budget === "object" ? gov.budget : null) ||
+    (u?.budget && typeof u.budget === "object" ? u.budget : null);
   if (gov || govBudget) {
     const gHead = el("div", "cost-detail-head");
     gHead.appendChild(el("span", "compute-legend-dot is-compute"));
@@ -159,7 +171,12 @@ export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, h
     }
     const expTxt = gov?.expiryLabel || (gov?.expiresAt ? `至 ${gov.expiresAt}` : "长期");
     const expWarn = typeof gov?.daysLeft === "number" && gov.daysLeft <= 30;
-    addKv(kvGov, "账号周期", expTxt + (typeof gov?.daysLeft === "number" ? `（${gov.daysLeft < 0 ? "已过期" : `剩 ${gov.daysLeft} 天`}）` : ""), expWarn);
+    addKv(
+      kvGov,
+      "账号周期",
+      expTxt + (typeof gov?.daysLeft === "number" ? `（${gov.daysLeft < 0 ? "已过期" : `剩 ${gov.daysLeft} 天`}）` : ""),
+      expWarn,
+    );
     if (govBudget && Number(govBudget.budgetYuan) > 0) {
       const modeLbl = govBudget.blocked ? "硬上限 · 已停新单" : govBudget.action === "hard_stop" ? "硬上限" : "软预警";
       const tokNote = govBudget.includeToken ? "含网关 Token" : "不含网关 Token";
@@ -183,13 +200,14 @@ export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, h
     p3.appendChild(kvGov);
   }
   const p3Head = el("div", "cost-detail-head");
-  if (gov || govBudget) p3Head.style.marginTop = "12px";
+  if (gov || govBudget) p3Head.style.marginTop = "10px";
   p3Head.appendChild(el("span", `compute-legend-dot ${hasTokenCost ? "is-token" : "is-compute"}`));
   p3Head.appendChild(el("strong", "", "实时卡槽状态与大模型调用"));
   p3.appendChild(p3Head);
 
   const liveSlots = Array.isArray(u.liveGpuSlots) ? u.liveGpuSlots : [];
   const activeHosts = Array.isArray(u.activeHosts) ? u.activeHosts : [];
+  const topCmdClean = cleanProcessName(u.topCommand);
   if (liveSlots.length > 0) {
     const slotList = el("div", "cost-detail-slots");
     for (const sl of liveSlots.slice(0, 6)) {
@@ -211,7 +229,7 @@ export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, h
   } else if (activeHosts.length > 0) {
     const kvLive = el("div", "cost-detail-kv");
     addKv(kvLive, "当前活跃节点", activeHosts.join("、"));
-    if (u.topCommand) addKv(kvLive, "当前主进程", String(u.topCommand));
+    if (topCmdClean) addKv(kvLive, "当前主进程", topCmdClean);
     if ((u.cpuCoresUsed || 0) >= 0.1) {
       addKv(kvLive, "实时 CPU / 内存", `${Number(u.cpuCoresUsed || 0).toFixed(1)} 核 / ${Number(u.memUsedGib || 0).toFixed(1)} GiB`);
     }
@@ -249,6 +267,15 @@ export function renderMemberDetailDrawer(u, ub, parts, winLbl, sym, cloudCost, h
   trDet.appendChild(tdDet);
   return trDet;
 }
+
+const COL_WEIGHTS = {
+  user: 17.5,
+  cost: 16.5,
+  compute: 21.5,
+  storage: 18.5,
+  governance: 13.0,
+  token: 13.0,
+};
 
 export function appendLedgerGovernanceAndTable(sec, ctx) {
   const {
@@ -406,14 +433,16 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
     const ub = getBilling(u);
     const gpuModels = ub?.gpuHoursByModel ? Object.keys(ub.gpuHoursByModel) : [];
     const govObj = u.governance && typeof u.governance === "object" ? u.governance : null;
-    const govBud = (govObj?.budget && typeof govObj.budget === "object" ? govObj.budget : null) || (u.budget && typeof u.budget === "object" ? u.budget : null);
+    const govBud =
+      (govObj?.budget && typeof govObj.budget === "object" ? govObj.budget : null) ||
+      (u.budget && typeof u.budget === "object" ? u.budget : null);
     const hay = [
       parts.displayName,
       parts.userId,
       parts.roleTag,
       parts.tier,
       u.user || "",
-      u.topCommand || "",
+      cleanProcessName(u.topCommand),
       govObj?.expiryLabel || "",
       govObj?.computeAccess?.label || "",
       govObj?.computeAccess?.baseDetail || "",
@@ -474,7 +503,9 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
     } else if (effectiveSortBy === "governance") {
       const govScore = (u) => {
         const g = u?.governance && typeof u.governance === "object" ? u.governance : null;
-        const b = (g?.budget && typeof g.budget === "object" ? g.budget : null) || (u?.budget && typeof u.budget === "object" ? u.budget : null);
+        const b =
+          (g?.budget && typeof g.budget === "object" ? g.budget : null) ||
+          (u?.budget && typeof u.budget === "object" ? u.budget : null);
         if (b?.blocked) return 3;
         const st = String(b?.state || "");
         if (st === "expired" || st === "exceeded") return 2;
@@ -536,10 +567,10 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
     ),
   );
 
-  const thead = el("thead");
-  const hr = el("tr");
   const winLbl = fmtWindowLabel(activeWinKey);
-  const hasGovernance = users.some((u) => Boolean((u?.governance && typeof u.governance === "object") || (u?.budget && typeof u.budget === "object")));
+  const hasGovernance = users.some((u) =>
+    Boolean((u?.governance && typeof u.governance === "object") || (u?.budget && typeof u.budget === "object")),
+  );
   const colDefs = [
     { id: "user", label: "成员（排名 · 姓名 / ID）", sortable: true },
     ...(hasCost ? [{ id: "cost", label: `${winLbl}总成本`, sortable: true }] : []),
@@ -548,6 +579,21 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
     ...(hasGovernance ? [{ id: "governance", label: "权限与额度", sortable: true }] : []),
     ...(hasTokenCost ? [{ id: "token", label: `${winLbl} Token 用量`, sortable: true }] : []),
   ];
+
+  // Dynamic proportional colgroup summing strictly to 100.0% across any 3..6 column subset
+  const weightSum = colDefs.reduce((acc, c) => acc + (COL_WEIGHTS[c.id] || 15), 0);
+  const colgroup = el("colgroup");
+  for (const col of colDefs) {
+    const colEl = document.createElement("col");
+    colEl.className = `cost-col-${col.id}`;
+    const pct = (((COL_WEIGHTS[col.id] || 15) / weightSum) * 100).toFixed(2);
+    colEl.style.width = `${pct}%`;
+    colgroup.appendChild(colEl);
+  }
+  table.appendChild(colgroup);
+
+  const thead = el("thead");
+  const hr = el("tr");
   for (const col of colDefs) {
     const th = document.createElement("th");
     th.setAttribute("scope", "col");
@@ -594,7 +640,8 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
       const isExpanded = state.expandedUsers.has(rowKey);
       const ub = getBilling(u);
       const isSelfRow = Boolean(
-        viewerKey && (parts.userId.toLowerCase() === viewerKey || String(u?.user || "").trim().toLowerCase() === viewerKey),
+        viewerKey &&
+          (parts.userId.toLowerCase() === viewerKey || String(u?.user || "").trim().toLowerCase() === viewerKey),
       );
       const trEl = el(
         "tr",
@@ -615,10 +662,12 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
       const hasStor = typeof u.storageUsedGib === "number" && u.storageUsedGib > 0;
       const liveHoldCards = Number(u.liveHoldCards) || 0;
 
+      // Column 1: 2-Column Structured Member Identity Cell
       const td1 = el("th", "compute-td-node cost-td-sticky-col");
       td1.setAttribute("scope", "row");
-      const top = el("div", "compute-node-top");
+      const memberLayout = el("div", "cost-member-layout");
 
+      const rail = el("div", "cost-member-rail");
       const expBtn = el("button", `cost-row-expander ${isExpanded ? "is-open" : ""}`.trim(), "▸");
       expBtn.type = "button";
       expBtn.dataset.rowExpander = "1";
@@ -628,19 +677,20 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
         e.stopPropagation();
         toggleRowExpand();
       });
-      top.appendChild(expBtn);
+      rail.appendChild(expBtn);
 
       const rankNum = rowIdx + 1;
       const isTopRank = effectiveSortBy !== "user" && state.userSortDir === "desc" && rankNum <= 3;
-      top.appendChild(
+      rail.appendChild(
         el("span", `cost-rank-badge compute-mono ${isTopRank ? `is-top-${rankNum}` : ""}`.trim(), `#${rankNum}`),
       );
-      top.appendChild(el("span", `dot ${liveHoldCards > 0 ? "warn" : hasAi || hasCpu ? "up" : ""}`.trim()));
-      top.appendChild(el("strong", "compute-user-zh", parts.displayName));
-      if (parts.userId && parts.userId !== parts.displayName) {
-        top.appendChild(el("span", "compute-user-id", parts.userId));
-      }
-      if (isSelfRow) top.appendChild(el("span", "badge badge-accent", "我"));
+      memberLayout.appendChild(rail);
+
+      const body = el("div", "cost-member-body");
+      const primaryLine = el("div", "cost-member-primary");
+      primaryLine.appendChild(el("span", `dot ${liveHoldCards > 0 ? "warn" : hasAi || hasCpu ? "up" : ""}`.trim()));
+      primaryLine.appendChild(el("strong", "compute-user-zh", parts.displayName));
+      if (isSelfRow) primaryLine.appendChild(el("span", "badge badge-accent", "我"));
       const showRoleBadge =
         parts.roleTag &&
         (parts.roleTag === "PI" ||
@@ -651,19 +701,35 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
           parts.roleTag === "非本组课题");
       if (showRoleBadge) {
         const rTone = parts.isDormant ? "badge-warn" : parts.roleTag === "PI" ? "badge-accent" : "badge-neutral";
-        top.appendChild(el("span", `badge ${rTone}`, parts.roleTag));
+        primaryLine.appendChild(el("span", `badge ${rTone}`, parts.roleTag));
       }
-      td1.appendChild(top);
+      body.appendChild(primaryLine);
 
       const jobsCnt = Number(ub?.jobsCount) || 0;
       const tokReqsMeta = Number(ub?.tokenRequests) || 0;
-      const subBits = [];
-      if (hasCost && jobsCnt > 0) subBits.push(`${winLbl} ${jobsCnt} 笔作业`);
-      if (hasCost && jobsCnt === 0 && tokReqsMeta > 0 && !hasAi && !hasCpu) subBits.push("仅调用大模型");
-      if (liveHoldCards > 0) subBits.push(`当前空占 ${liveHoldCards} 卡`);
-      if (subBits.length > 0) td1.appendChild(el("div", "compute-mono-sub cost-member-sub", subBits.join(" · ")));
+      const metaItems = [];
+      if (parts.userId && parts.userId !== parts.displayName) {
+        metaItems.push(`@${parts.userId}`);
+      }
+      if (hasCost && jobsCnt > 0) metaItems.push(`${jobsCnt.toLocaleString("en-US")} 笔作业`);
+      if (hasCost && jobsCnt === 0 && tokReqsMeta > 0 && !hasAi && !hasCpu) metaItems.push("仅调用大模型");
+      if (liveHoldCards > 0) metaItems.push(`空占 ${liveHoldCards} 卡`);
+      if (metaItems.length > 0) {
+        const metaRow = el("div", "cost-member-meta");
+        metaItems.forEach((mTxt, idx) => {
+          const isId = idx === 0 && mTxt.startsWith("@");
+          const sp = el("span", isId ? "cost-meta-item compute-user-id" : "cost-meta-item", mTxt);
+          if (isId) sp.title = parts.userId;
+          metaRow.appendChild(sp);
+        });
+        body.appendChild(metaRow);
+      }
+
+      memberLayout.appendChild(body);
+      td1.appendChild(memberLayout);
       trEl.appendChild(td1);
 
+      // Column 2: Total Cloud-Equivalent Cost
       if (hasCost) {
         const tdCost = el("td", "compute-td-metric compute-td-cost compute-mono");
         const totY = Number(ub?.totalYuan) || 0;
@@ -689,7 +755,7 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
           }
           const splitParts = [`算 ${fmtYuan(compY, sym)}`, `存 ${fmtYuan(storY, sym)}`];
           if (hasTokenCost && (tokY > 0 || ub?.tokenLinked)) splitParts.push(`Token ${fmtYuan(tokY, sym)}`);
-          tdCost.appendChild(el("div", "compute-cost-split", splitParts.join(" · ")));
+          tdCost.appendChild(makeMetaInlineList(splitParts));
           if (wasteY >= 10) {
             const wp = el("span", "compute-waste-pill", `低算占卡 ${fmtYuan(wasteY, sym)}`);
             wp.title = `${winLbl}累计 ${(Number(ub?.idleGpuHours) || 0).toFixed(1)} 卡时低算力占显存`;
@@ -701,6 +767,7 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
         trEl.appendChild(tdCost);
       }
 
+      // Column 3: Compute Usage & Live Allocation
       const tdComp = el("td", "compute-td-metric compute-td-compute compute-mono");
       const gpuH = Number(ub?.gpuHoursTotal) || 0;
       const cpuH = Number(ub?.cpuCoreHours) || 0;
@@ -715,11 +782,12 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
               ? `${fmtHours(gpuH)} 卡时`
               : `${fmtHours(cpuH)} 核时`;
         tdComp.appendChild(el("div", "compute-usage-main", mainText));
-        const mixText = formatGpuModelMix(ub?.gpuHoursByModel);
-        const subText = [mixText || (cpuH >= 0.1 ? "CPU 作业" : ""), compY > 0 ? fmtYuan(compY, sym) : ""]
-          .filter(Boolean)
-          .join(" · ");
-        if (subText) tdComp.appendChild(el("div", "compute-cost-split", subText));
+        const mixList = formatGpuModelMixList(ub?.gpuHoursByModel);
+        const subItems = [
+          ...(mixList.length > 0 ? mixList : cpuH >= 0.1 ? ["CPU 作业"] : []),
+          ...(compY > 0 ? [fmtYuan(compY, sym)] : []),
+        ];
+        if (subItems.length > 0) tdComp.appendChild(makeMetaInlineList(subItems));
         const barVal = hasCost ? compY : (Number(u.aiVramUsedGib) || 0) + (Number(u.cpuCoresUsed) || 0);
         if (barVal > 0) {
           const cb = el("div", "cap-bar compute-mini-bar");
@@ -736,37 +804,47 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
         const hosts = Array.isArray(u.activeHosts) ? u.activeHosts : [];
         const liveBits = [];
         if (hasAi) liveBits.push(`${u.aiCardCount || 0}卡`);
-        if (hasCpu) liveBits.push(`${Math.round(Number(u.cpuCoresUsed) || 0) || (Number(u.cpuCoresUsed) || 0).toFixed(1)}核`);
+        if (hasCpu) {
+          liveBits.push(`${Math.round(Number(u.cpuCoresUsed) || 0) || (Number(u.cpuCoresUsed) || 0).toFixed(1)}核`);
+        }
         const hostSummary = hosts.length === 1 ? hosts[0] : hosts.length > 1 ? `${hosts[0]} 等${hosts.length}机` : "";
         const liveRow = el("div", "compute-live-row");
         const lp = el("span", `compute-live-pill ${liveHoldCards > 0 ? "is-hold" : ""}`.trim());
         lp.appendChild(el("span", `dot ${liveHoldCards > 0 ? "warn" : "up"}`));
         lp.appendChild(
-          el("span", "", [liveHoldCards > 0 ? "低算占卡" : "在跑", liveBits.join(" "), hostSummary].filter(Boolean).join(" · ")),
+          el(
+            "span",
+            "",
+            [liveHoldCards > 0 ? "低算占卡" : "在跑", liveBits.join(" "), hostSummary].filter(Boolean).join(" · "),
+          ),
         );
+        const topCmdClean = cleanProcessName(u.topCommand);
         const titleParts = [];
         if (hosts.length > 0) titleParts.push(`当前活跃节点：${hosts.join("、")}`);
-        if (u.topCommand) titleParts.push(`主进程：${u.topCommand}`);
+        if (topCmdClean) titleParts.push(`主进程：${topCmdClean}`);
         if (titleParts.length > 0) lp.title = titleParts.join("；");
         liveRow.appendChild(lp);
-        if (u.topCommand) {
-          const cmdTag = el("code", "compute-mini-tag", u.topCommand);
-          cmdTag.title = `当前主进程：${u.topCommand}`;
+        if (topCmdClean) {
+          const cmdTag = el("code", "compute-mini-tag", topCmdClean);
+          cmdTag.title = `当前主进程：${topCmdClean}`;
           liveRow.appendChild(cmdTag);
         }
         tdComp.appendChild(liveRow);
       }
       trEl.appendChild(tdComp);
 
+      // Column 4: Tiered Storage Footprint & Single-Line Quota Bar
       const tdStor = el("td", "compute-td-storage");
       if (hasStor) {
         const stHead = el("div", "compute-storage-head");
         stHead.appendChild(el("strong", "compute-usage-main compute-mono", fmtStorageGib(u.storageUsedGib)));
         const storMetaBits = [];
         if (hasCost && (Number(ub?.storageYuan) || 0) > 0) storMetaBits.push(fmtYuan(ub.storageYuan, sym));
-        if (hasCost && (Number(ub?.storageMonthlyYuan) || 0) > 0) storMetaBits.push(`≈${fmtYuan(ub.storageMonthlyYuan, sym)}/月`);
+        if (hasCost && (Number(ub?.storageMonthlyYuan) || 0) > 0) {
+          storMetaBits.push(`≈${fmtYuan(ub.storageMonthlyYuan, sym)}/月`);
+        }
         if (storMetaBits.length > 0) {
-          stHead.appendChild(el("span", "compute-cost-split compute-mono", storMetaBits.join(" · ")));
+          stHead.appendChild(makeMetaInlineList(storMetaBits, "compute-cost-split compute-mono cost-meta-flow"));
         }
         tdStor.appendChild(stHead);
         const items = Array.isArray(u.storageBreakdown) ? u.storageBreakdown : [];
@@ -794,9 +872,12 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
           const qPct = Math.max(0, Number(sq.usedPct) || 0);
           const qTone = qPct >= 95 ? "is-crit" : qPct >= 80 ? "is-warn" : "is-ok";
           const qRow = el("div", "compute-quota-row");
-          qRow.appendChild(
-            el("div", "compute-quota-meta", `配额 ${fmtStorageGib(sq.usedGib)} / ${fmtStorageGib(sq.quotaGib)} (${qPct.toFixed(1)}%)`),
+          const qMeta = el("div", "compute-quota-meta");
+          qMeta.appendChild(el("span", "", `配额 ${fmtQuotaPair(sq.usedGib, sq.quotaGib)}`));
+          qMeta.appendChild(
+            el("strong", `compute-quota-pct ${qTone !== "is-ok" ? qTone : ""}`.trim(), `${qPct.toFixed(1)}%`),
           );
+          qRow.appendChild(qMeta);
           const prog = document.createElement("progress");
           prog.className = `compute-quota-meter ${qTone}`;
           prog.max = 100;
@@ -818,13 +899,17 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
       }
       trEl.appendChild(tdStor);
 
+      // Column 5: Compute Access Governance & Periodic Budget
       if (hasGovernance) {
         const tdGov = el("td", "compute-td-metric cost-gov-cell");
         const gov = u?.governance && typeof u.governance === "object" ? u.governance : null;
         const accessObj = gov?.computeAccess && typeof gov.computeAccess === "object" ? gov.computeAccess : null;
-        const capChips = Array.isArray(accessObj?.chips) && accessObj.chips.length > 0
-          ? accessObj.chips
-          : (gov?.gpuCapability ? [{ text: String(gov.gpuCapability), kind: "gpu", temp: false }] : []);
+        const capChips =
+          Array.isArray(accessObj?.chips) && accessObj.chips.length > 0
+            ? accessObj.chips
+            : gov?.gpuCapability
+              ? [{ text: String(gov.gpuCapability), kind: "gpu", temp: false }]
+              : [];
         const hasTempCapChip = capChips.some((c) => Boolean(c?.temp));
         if (capChips.length > 0) {
           const capWrap = el("div", "cost-gov-cap-pills");
@@ -843,14 +928,23 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
           tdGov.appendChild(capWrap);
         }
 
-        const bud = (gov?.budget && typeof gov.budget === "object" ? gov.budget : null) || (u?.budget && typeof u.budget === "object" ? u.budget : null);
+        const bud =
+          (gov?.budget && typeof gov.budget === "object" ? gov.budget : null) ||
+          (u?.budget && typeof u.budget === "object" ? u.budget : null);
         const hasBud = Boolean(bud && Number(bud.budgetYuan) > 0);
         if (hasBud) {
           const bPct = Math.max(0, Number(bud.usedPct) || 0);
           const bSt = String(bud.state || "ok");
-          const bTone = bud.blocked || bSt === "exceeded" || bSt === "expired" ? "is-crit" : bSt === "warn" || bPct >= 80 ? "is-warn" : "is-ok";
+          const bTone =
+            bud.blocked || bSt === "exceeded" || bSt === "expired"
+              ? "is-crit"
+              : bSt === "warn" || bPct >= 80
+                ? "is-warn"
+                : "is-ok";
           const modeText = bud.blocked
-            ? (bSt === "expired" ? "已到期" : "已停单")
+            ? bSt === "expired"
+              ? "已到期"
+              : "已停单"
             : bud.action === "hard_stop"
               ? "硬上限"
               : "软预警";
@@ -859,10 +953,14 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
           qRow.title = `${bud.periodLabel || "当前周期"} · ${modeText} · ${tokNote}`;
           const metaRow = el("div", "cost-gov-meta-row");
           metaRow.appendChild(
-            el("span", "compute-quota-meta compute-mono", `${fmtYuan(bud.spentYuan, sym)} / ${fmtYuan(bud.budgetYuan, sym)} (${bPct.toFixed(0)}%)`),
+            el(
+              "span",
+              "compute-quota-meta compute-mono",
+              `${fmtYuan(bud.spentYuan, sym)}/${fmtYuan(bud.budgetYuan, sym)}`,
+            ),
           );
-          const badgeTone = bTone === "is-crit" ? "badge-warn" : bTone === "is-warn" ? "badge-warn" : "badge-neutral";
-          metaRow.appendChild(el("span", `cost-gov-mode ${badgeTone === "badge-warn" ? bTone : ""}`.trim(), modeText));
+          const badgeTone = bTone === "is-crit" || bTone === "is-warn" ? bTone : "";
+          metaRow.appendChild(el("span", `cost-gov-mode ${badgeTone}`.trim(), `${bPct.toFixed(0)}% · ${modeText}`));
           qRow.appendChild(metaRow);
           const prog = document.createElement("progress");
           prog.className = `compute-quota-meter ${bTone}`;
@@ -909,6 +1007,7 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
         trEl.appendChild(tdGov);
       }
 
+      // Column 6: Gateway LLM Token Volume & Cost
       if (hasTokenCost) {
         const tdTok = el("td", "compute-td-metric compute-td-token compute-mono");
         const tokY = Number(ub?.tokenYuan) || 0;
@@ -924,7 +1023,7 @@ export function appendLedgerGovernanceAndTable(sec, ctx) {
           const subBitsTok = [];
           if (tokVol > 0 && tokReqs > 0) subBitsTok.push(`${fmtCompactCount(tokReqs)} 次`);
           if (tokY > 0) subBitsTok.push(fmtYuan(tokY, sym));
-          if (subBitsTok.length > 0) tdTok.appendChild(el("div", "compute-cost-split", subBitsTok.join(" · ")));
+          if (subBitsTok.length > 0) tdTok.appendChild(makeMetaInlineList(subBitsTok));
           const curVol = hasAnyTokenVolume ? tokVol : tokReqs;
           if (curVol > 0) {
             const tb = el("div", "cap-bar compute-mini-bar");

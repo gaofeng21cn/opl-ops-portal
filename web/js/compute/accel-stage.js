@@ -1,4 +1,4 @@
-import { el, fmtStorageGib, getUserDisplayParts } from "../cost/format.js?v=20261230v29";
+import { el, fmtStorageGib, getUserDisplayParts } from "../cost/format.js?v=20261231v30";
 import {
   buildAcceleratorSpecSummary,
   buildQuickLaunchRow,
@@ -9,7 +9,7 @@ import {
   ROOT_VOLUME_LABEL,
   stateDotTone,
   stripRedundantHostPrefix,
-} from "./state.js?v=20261230v29";
+} from "./state.js?v=20261231v30";
 
 export function renderHostSystemMeters(h, row) {
   const sysGrid = el("div", "compute-sys-meters");
@@ -209,8 +209,14 @@ export function renderAcceleratorHostCard(row, { cfg, bindPersistentDetails, onL
       : "";
 
     let tagTxt = "运行中";
+    let fullServiceLabel = "";
     if (hasLoadedService) {
-      tagTxt = rawFirst && !GENERIC_SERVICE_OWNERS.has(rawFirst) ? rawFirst : "公共服务";
+      fullServiceLabel = rawFirst && !GENERIC_SERVICE_OWNERS.has(rawFirst) ? rawFirst : "公共服务";
+      if (row.isInferenceService || fullServiceLabel.length > 10) {
+        tagTxt = row.isInferenceService ? "常驻推理" : fullServiceLabel.split("·")[0].trim() || "公共服务";
+      } else {
+        tagTxt = fullServiceLabel;
+      }
     } else if (isReservedEmpty) {
       tagTxt = row.isInferenceService
         ? "服务预留"
@@ -246,13 +252,15 @@ export function renderAcceleratorHostCard(row, { cfg, bindPersistentDetails, onL
     tile.title = [
       `${prefix} · ${g.name || "Accelerator"}`,
       `显存 ${vramCompact} (${vramPct}%) · 利用率 ${utilCompact}${tempTxt ? ` · ${tempTxt}` : ""}`,
-      !row.isInferenceService && isReservedEmpty
-        ? ownersFull.length > 0
-          ? `Slurm 已分配 (暂未载入显存): ${ownersFull.join(", ")}`
-          : "Slurm 已分配 · 暂未载入显存"
-        : !row.isInferenceService && ownersFull.length > 0
-          ? `占用: ${ownersFull.join(", ")}`
-          : tagTxt,
+      hasLoadedService
+        ? `承载服务: ${fullServiceLabel || row.liveServiceSummary || "公共服务"}`
+        : !row.isInferenceService && isReservedEmpty
+          ? ownersFull.length > 0
+            ? `Slurm 已分配 (暂未载入显存): ${ownersFull.join(", ")}`
+            : "Slurm 已分配 · 暂未载入显存"
+          : !row.isInferenceService && ownersFull.length > 0
+            ? `占用: ${ownersFull.join(", ")}`
+            : tagTxt,
     ].join(" | ");
 
     const sTop = el("div", "compute-slot-top");
