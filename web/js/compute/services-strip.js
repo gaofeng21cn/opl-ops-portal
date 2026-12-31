@@ -3,8 +3,8 @@ import {
   fmtStorageGib,
   getUserDisplayParts,
   parseStorageVolumeDisplay,
-} from "../cost/format.js?v=20261230v29";
-import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261230v29";
+} from "../cost/format.js?v=20261231v30";
+import { stateBadgeTone, stateDotTone, stateLabelZh } from "./state.js?v=20261231v30";
 
 export function renderHeaderBar({
   cfg,
@@ -167,14 +167,35 @@ export function renderPersonalSpotlight(stats, cfg) {
   top.appendChild(actions);
   card.appendChild(top);
 
-  const statBits = [];
-  if (me.activeCards > 0) statBits.push(`加速卡运行中 ${me.activeCards} 卡 (${me.activeSlots.join("、")})`);
-  if (me.holdCards > 0) statBits.push(`低负载占卡 ${me.holdCards} 卡 (${me.holdSlots.join("、")})`);
-  if (me.cpuCores >= 0.5) statBits.push(`CPU ${me.cpuCores.toFixed(1)} 核 · 内存 ${me.memGib.toFixed(0)} GiB`);
-  if (me.nodes.size > 0 && me.activeCards === 0 && me.holdCards === 0) {
-    statBits.push(`节点: ${[...me.nodes].join(", ")}`);
+  const statsWrap = el("div", "compute-my-stats");
+  if (me.activeCards > 0) {
+    statsWrap.appendChild(
+      el("span", "compute-mini-tag", `加速卡运行中 ${me.activeCards} 卡 (${me.activeSlots.join("、")})`),
+    );
   }
-  card.appendChild(el("div", "compute-my-stats", statBits.join("  |  ")));
+  if (me.holdCards > 0) {
+    statsWrap.appendChild(
+      el("span", "badge badge-warn", `低负载占卡 ${me.holdCards} 卡 (${me.holdSlots.join("、")})`),
+    );
+  }
+  if (me.cpuCores >= 0.5) {
+    statsWrap.appendChild(
+      el("span", "compute-mini-tag", `CPU ${me.cpuCores.toFixed(1)} 核 · 内存 ${me.memGib.toFixed(0)} GiB`),
+    );
+  }
+  if (me.nodes.size > 0 && me.activeCards === 0 && me.holdCards === 0) {
+    const nodeList = [...me.nodes];
+    const shownNodes = nodeList.slice(0, 5);
+    for (const nh of shownNodes) {
+      statsWrap.appendChild(el("span", "compute-mini-tag", nh));
+    }
+    if (nodeList.length > shownNodes.length) {
+      const moreChip = el("span", "badge badge-accent", `+${nodeList.length - shownNodes.length} 台节点`);
+      moreChip.title = `全部活跃节点（${nodeList.length} 台）：${nodeList.join("、")}`;
+      statsWrap.appendChild(moreChip);
+    }
+  }
+  card.appendChild(statsWrap);
 
   if (me.holdCards > 0) {
     card.appendChild(

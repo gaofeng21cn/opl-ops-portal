@@ -215,6 +215,7 @@
 
 .rack-card__head {
   display: grid;
+  grid-template-rows: auto minmax(calc(2 * 1.3em), auto) auto auto;
   align-content: start;
   gap: 4px;
   padding: 0 2px 7px;
@@ -250,6 +251,7 @@
   font-size: 0.72rem;
   color: var(--opl-ink-muted);
   line-height: 1.3;
+  min-block-size: calc(2 * 1.3em);
   overflow-wrap: anywhere;
 }
 .rack-card__meter-row {
