@@ -356,16 +356,16 @@ class PortalCollector:
         return snap["summary"]
 
     def get_summary_bundle(self) -> Dict[str, Any]:
-        summary = self.get_summary()
-        obj_id = id(summary)
+        snap_gen, snap = self._cache.get_or_compute_with_gen("snapshot", self._collect_snapshot)
+        summary = snap["summary"]
         with self._bundle_lock:
             cached = self._summary_bundle
-            if cached is not None and cached[0] == obj_id:
+            if cached is not None and cached[0] == snap_gen:
                 return cached[1]
         etag_basis = {k: v for k, v in summary.items() if k != "updated_at"}
         bundle = self._encode_http_bundle(summary, etag_basis)
         with self._bundle_lock:
-            self._summary_bundle = (obj_id, bundle)
+            self._summary_bundle = (snap_gen, bundle)
         return bundle
 
     def get_alerts(self) -> Dict[str, Any]:
@@ -373,64 +373,61 @@ class PortalCollector:
         return snap["alerts"]
 
     def get_alerts_bundle(self) -> Dict[str, Any]:
-        alerts = self.get_alerts()
-        obj_id = id(alerts)
+        snap_gen, snap = self._cache.get_or_compute_with_gen("snapshot", self._collect_snapshot)
+        alerts = snap["alerts"]
         with self._bundle_lock:
             cached = self._alerts_bundle
-            if cached is not None and cached[0] == obj_id:
+            if cached is not None and cached[0] == snap_gen:
                 return cached[1]
         etag_basis = {k: v for k, v in alerts.items() if k != "updated_at"}
         bundle = self._encode_http_bundle(alerts, etag_basis)
         with self._bundle_lock:
-            self._alerts_bundle = (obj_id, bundle)
+            self._alerts_bundle = (snap_gen, bundle)
         return bundle
 
     def get_infra_telemetry(self) -> Dict[str, Any]:
         return self._cache.get_or_compute("infra_telemetry", self._collect_infra_telemetry)
 
     def get_infra_telemetry_bundle(self) -> Dict[str, Any]:
-        infra = self.get_infra_telemetry()
-        obj_id = id(infra)
+        gen, infra = self._cache.get_or_compute_with_gen("infra_telemetry", self._collect_infra_telemetry)
         with self._bundle_lock:
             cached = self._infra_telemetry_bundle
-            if cached is not None and cached[0] == obj_id:
+            if cached is not None and cached[0] == gen:
                 return cached[1]
         etag_basis = {k: v for k, v in infra.items() if k != "updated_at"}
         bundle = self._encode_http_bundle(infra, etag_basis)
         with self._bundle_lock:
-            self._infra_telemetry_bundle = (obj_id, bundle)
+            self._infra_telemetry_bundle = (gen, bundle)
         return bundle
 
     def get_public_overview(self) -> Dict[str, Any]:
         return self._public_cache.get_or_compute("public_overview", self._collect_public_overview)
 
     def get_public_overview_bundle(self) -> Dict[str, Any]:
-        pub = self.get_public_overview()
-        obj_id = id(pub)
+        gen, pub = self._public_cache.get_or_compute_with_gen("public_overview", self._collect_public_overview)
         with self._bundle_lock:
             cached = self._public_overview_bundle
-            if cached is not None and cached[0] == obj_id:
+            if cached is not None and cached[0] == gen:
                 return cached[1]
         etag_basis = {k: v for k, v in pub.items() if k != "updated_at"}
         bundle = self._encode_http_bundle(pub, etag_basis)
         with self._bundle_lock:
-            self._public_overview_bundle = (obj_id, bundle)
+            self._public_overview_bundle = (gen, bundle)
         return bundle
 
     def get_agent_status(self) -> Dict[str, Any]:
         return self._agent_cache.get_or_compute("agent_status", self._collect_agent_status)
 
     def get_agent_status_bundle(self) -> Dict[str, Any]:
-        payload = self.get_agent_status()
-        obj_id = id(payload)
+        gen, payload = self._agent_cache.get_or_compute_with_gen("agent_status", self._collect_agent_status)
         with self._bundle_lock:
             cached = self._agent_status_bundle
-            if cached is not None and cached[0] == obj_id:
+            if cached is not None and cached[0] == gen:
                 return cached[1]
         etag_basis = {k: v for k, v in payload.items() if k != "updated_at"}
         bundle = self._encode_http_bundle(payload, etag_basis)
         with self._bundle_lock:
-            self._agent_status_bundle = (obj_id, bundle)
+            self._agent_status_bundle = (gen, bundle)
         return bundle
 
     def get_compute_status(self) -> Dict[str, Any]:
@@ -453,14 +450,14 @@ class PortalCollector:
         }
 
     def get_compute_status_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
-        base_payload = self.get_compute_status()
+        gen, base_payload = self._compute_cache.get_or_compute_with_gen("compute_status", self._collect_compute_status)
         admin_flag = bool(is_admin)
         cs_ui = self._config.get("computeStatus") or {}
         hide_ip = bool(isinstance(cs_ui, dict) and cs_ui.get("hideIpForViewers", False))
         eff_admin = True if not hide_ip else admin_flag
 
         cache_sig = (
-            id(base_payload.get("snapshot")),
+            gen,
             base_payload.get("available"),
             base_payload.get("collected_at"),
             base_payload.get("is_stale"),
@@ -491,14 +488,14 @@ class PortalCollector:
         return bundle
 
     def get_compute_live_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
-        base_payload = self.get_compute_status()
+        gen, base_payload = self._compute_cache.get_or_compute_with_gen("compute_status", self._collect_compute_status)
         admin_flag = bool(is_admin)
         cs_ui = self._config.get("computeStatus") or {}
         hide_ip = bool(isinstance(cs_ui, dict) and cs_ui.get("hideIpForViewers", False))
         eff_admin = True if not hide_ip else admin_flag
 
         cache_sig = (
-            id(base_payload.get("snapshot")),
+            gen,
             base_payload.get("available"),
             base_payload.get("collected_at"),
             base_payload.get("is_stale"),
@@ -528,29 +525,32 @@ class PortalCollector:
         return self._cost_cache.get_or_compute("cost_ledger", self._collect_cost_ledger_source)
 
     def get_cost_ledger_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
-        live_payload = self.get_compute_status()
+        live_gen, live_payload = self._compute_cache.get_or_compute_with_gen("compute_status", self._collect_compute_status)
         providers_cfg = self._config.get("providers") or {}
         cl_prov = providers_cfg.get("costLedger") or {}
         cl_configured = bool(isinstance(cl_prov, dict) and cl_prov.get("enabled") and (cl_prov.get("url") or cl_prov.get("filePath")))
 
         if cl_configured:
-            ledger_source = self.get_cost_ledger_raw()
+            ledger_gen, ledger_source = self._cost_cache.get_or_compute_with_gen("cost_ledger", self._collect_cost_ledger_source)
+            ledger_key: Tuple[str, int] = ("cost", ledger_gen)
             # Transition fallback: if independent cost-ledger.json is not yet generated, fall back to embedded cloudCost if present
             if not ledger_source.get("available"):
                 live_snap = live_payload.get("snapshot")
                 if live_payload.get("available") and isinstance(live_snap, dict) and isinstance(live_snap.get("cloudCost"), dict):
                     ledger_source = live_payload
+                    ledger_key = ("live", live_gen)
         else:
             ledger_source = live_payload
+            ledger_key = ("live", live_gen)
 
         admin_flag = bool(is_admin)
         cache_sig = (
-            id(ledger_source.get("snapshot")),
+            ledger_key,
             ledger_source.get("available"),
             ledger_source.get("collected_at"),
             ledger_source.get("is_stale"),
             ledger_source.get("error"),
-            id(live_payload.get("snapshot")),
+            live_gen,
         )
         with self._bundle_lock:
             cached = self._cost_bundles.get(admin_flag)
@@ -577,10 +577,10 @@ class PortalCollector:
         return self._llm_status_cache.get_or_compute("llm_status", self._collect_llm_status)
 
     def get_llm_status_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
-        base_payload = self.get_llm_status()
+        gen, base_payload = self._llm_status_cache.get_or_compute_with_gen("llm_status", self._collect_llm_status)
         admin_flag = bool(is_admin)
         cache_sig = (
-            id(base_payload.get("snapshot")),
+            gen,
             base_payload.get("available"),
             base_payload.get("collected_at"),
             base_payload.get("is_stale"),
@@ -615,10 +615,10 @@ class PortalCollector:
         return self._disk_fleet_cache.get_or_compute("disk_fleet", self._collect_disk_fleet)
 
     def get_disk_fleet_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
-        base_payload = self.get_disk_fleet()
+        gen, base_payload = self._disk_fleet_cache.get_or_compute_with_gen("disk_fleet", self._collect_disk_fleet)
         admin_flag = bool(is_admin)
         cache_sig = (
-            id(base_payload.get("snapshot")),
+            gen,
             base_payload.get("available"),
             base_payload.get("collected_at"),
             base_payload.get("is_stale"),
@@ -653,10 +653,10 @@ class PortalCollector:
         return self._optical_fleet_cache.get_or_compute("optical_fleet", self._collect_optical_fleet)
 
     def get_optical_fleet_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
-        base_payload = self.get_optical_fleet()
+        gen, base_payload = self._optical_fleet_cache.get_or_compute_with_gen("optical_fleet", self._collect_optical_fleet)
         admin_flag = bool(is_admin)
         cache_sig = (
-            id(base_payload.get("snapshot")),
+            gen,
             base_payload.get("available"),
             base_payload.get("collected_at"),
             base_payload.get("is_stale"),
@@ -686,6 +686,30 @@ class PortalCollector:
         with self._bundle_lock:
             self._optical_fleet_bundles[admin_flag] = (cache_sig, bundle)
         return bundle
+
+    @staticmethod
+    def _compute_snapshot_clock_fields(
+        raw_payload: Dict[str, Any],
+        now_utc: datetime.datetime,
+        stale_threshold_sec: float,
+    ) -> Tuple[Optional[float], Optional[float], Optional[float], bool, bool]:
+        """Returns (age_sec, signed_age_sec, clock_skew_sec, clock_skew_alert, is_stale)."""
+        collected_at_raw = str(raw_payload.get("collectedAt") or "").strip()
+        if not collected_at_raw:
+            return None, None, None, False, False
+        try:
+            iso_norm = collected_at_raw[:-1] + "+00:00" if collected_at_raw.endswith("Z") else collected_at_raw
+            dt_parsed = datetime.datetime.fromisoformat(iso_norm)
+            if dt_parsed.tzinfo is None:
+                dt_parsed = dt_parsed.replace(tzinfo=datetime.timezone.utc)
+            signed_age_sec = round((now_utc - dt_parsed.astimezone(datetime.timezone.utc)).total_seconds(), 1)
+            clock_skew_sec = round(-signed_age_sec, 1)
+            age_sec = max(0.0, signed_age_sec)
+            clock_skew_alert = clock_skew_sec > 300.0
+            is_stale = (signed_age_sec > stale_threshold_sec) or clock_skew_alert
+            return age_sec, signed_age_sec, clock_skew_sec, clock_skew_alert, is_stale
+        except ValueError:
+            return None, None, None, False, False
 
     def _fetch_provider_json_snapshot(
         self,
@@ -743,19 +767,9 @@ class PortalCollector:
         if raw_payload is None:
             return None, source_kind, updated_at, last_error, None, stale_threshold_sec, False
 
-        collected_at_raw = str(raw_payload.get("collectedAt") or "").strip()
-        age_sec: Optional[float] = None
-        is_stale = False
-        if collected_at_raw:
-            try:
-                iso_norm = collected_at_raw[:-1] + "+00:00" if collected_at_raw.endswith("Z") else collected_at_raw
-                dt_parsed = datetime.datetime.fromisoformat(iso_norm)
-                if dt_parsed.tzinfo is None:
-                    dt_parsed = dt_parsed.replace(tzinfo=datetime.timezone.utc)
-                age_sec = round(max(0.0, (now_utc - dt_parsed.astimezone(datetime.timezone.utc)).total_seconds()), 1)
-                is_stale = age_sec > stale_threshold_sec
-            except ValueError:
-                age_sec = None
+        age_sec, _signed_age_sec, _clock_skew_sec, _clock_skew_alert, is_stale = (
+            self._compute_snapshot_clock_fields(raw_payload, now_utc, stale_threshold_sec)
+        )
         return raw_payload, source_kind, updated_at, last_error, age_sec, stale_threshold_sec, is_stale
 
     def _collect_compute_status(self) -> Dict[str, Any]:
@@ -779,13 +793,30 @@ class PortalCollector:
                 "collected_at": None,
                 "collector_host": "",
                 "age_sec": None,
+                "signedAgeSec": None,
+                "clockSkewSec": None,
+                "clockSkewAlert": False,
                 "stale_threshold_sec": stale_threshold_sec,
                 "is_stale": False,
                 "error": last_error or "Compute snapshot temporarily unavailable",
                 "snapshot": None,
             }
 
-        norm_snap = normalize_compute_snapshot_v2(raw_payload, age_sec=age_sec, is_stale=is_stale)
+        now_utc = datetime.datetime.fromisoformat(updated_at)
+        age_sec2, signed_age_sec, clock_skew_sec, clock_skew_alert, is_stale2 = (
+            self._compute_snapshot_clock_fields(raw_payload, now_utc, stale_threshold_sec)
+        )
+        if age_sec2 is not None:
+            age_sec = age_sec2
+            is_stale = is_stale2
+        norm_snap = normalize_compute_snapshot_v2(
+            raw_payload,
+            age_sec=age_sec,
+            is_stale=is_stale,
+            signed_age_sec=signed_age_sec,
+            clock_skew_sec=clock_skew_sec,
+            clock_skew_alert=clock_skew_alert,
+        )
         return {
             "ok": True,
             "schemaVersion": 2,
@@ -795,6 +826,9 @@ class PortalCollector:
             "collected_at": norm_snap.get("collectedAt"),
             "collector_host": norm_snap.get("collectorHost", ""),
             "age_sec": age_sec,
+            "signedAgeSec": signed_age_sec,
+            "clockSkewSec": clock_skew_sec,
+            "clockSkewAlert": clock_skew_alert,
             "stale_threshold_sec": stale_threshold_sec,
             "is_stale": is_stale,
             "domains": norm_snap.get("domains"),
@@ -2089,12 +2123,11 @@ class PortalCollector:
             )
             return payload
 
-        raw_payload = self._metrics_cache.get_or_compute(cache_key, _compute)
-        obj_id = id(raw_payload)
+        raw_gen, raw_payload = self._metrics_cache.get_or_compute_with_gen(cache_key, _compute)
         bkey = (view_id, resolved_range, admin_flag)
         with self._bundle_lock:
             cached = self._metrics_bundles.get(bkey)
-            if cached is not None and cached[0] == obj_id:
+            if cached is not None and cached[0] == raw_gen:
                 return 200, cached[1], ""
         projected = filter_dashboard_for_viewer(raw_payload, is_admin=admin_flag)
         etag_basis = {
@@ -2105,7 +2138,7 @@ class PortalCollector:
         with self._bundle_lock:
             if len(self._metrics_bundles) >= 36:
                 self._metrics_bundles.clear()
-            self._metrics_bundles[bkey] = (obj_id, bundle)
+            self._metrics_bundles[bkey] = (raw_gen, bundle)
         return 200, bundle, ""
 
     def _invalidate_snapshot_cache(self) -> None:

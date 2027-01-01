@@ -276,6 +276,9 @@ def normalize_compute_snapshot_v2(
     *,
     age_sec: Optional[float] = None,
     is_stale: bool = False,
+    signed_age_sec: Optional[float] = None,
+    clock_skew_sec: Optional[float] = None,
+    clock_skew_alert: bool = False,
 ) -> Dict[str, Any]:
     """Normalizes v1 or v2 collector payloads into Contract v2 with pre-aggregated topUsers."""
     collected_at = str(raw_payload.get("collectedAt") or "").strip() or None
@@ -768,13 +771,42 @@ def normalize_compute_snapshot_v2(
 
     def _norm_domain_obj(raw_d: Any, default_status: str, default_ts: Optional[str], default_age: Optional[int], default_stale_sec: int) -> Dict[str, Any]:
         d = copy.deepcopy(raw_d) if isinstance(raw_d, dict) else {}
-        st = str(d.get("status") or default_status)
+        raw_st = str(d.get("status") or default_status)
+        raw_health = str(d.get("healthSeverity") or "").strip()
+        if raw_health not in ("ok", "degraded", "unavailable"):
+            if raw_st == "unavailable":
+                raw_health = "unavailable"
+            elif raw_st == "degraded":
+                raw_health = "degraded"
+            else:
+                raw_health = "ok"
+        dom_ts = d.get("collectedAt", default_ts)
+        raw_fresh = str(d.get("freshness") or "").strip()
+        if clock_skew_alert:
+            freshness = "clock_skew"
+        elif is_stale or raw_st == "stale" or raw_fresh == "stale":
+            freshness = "stale"
+        elif raw_fresh in ("fresh", "clock_skew", "unknown"):
+            freshness = raw_fresh
+        else:
+            freshness = "fresh" if dom_ts else "unknown"
+        # Cross-repo severity rank: ok < stale < degraded < unavailable (stale never masks hard fault)
+        if raw_health == "unavailable":
+            st = "unavailable"
+        elif raw_health == "degraded":
+            st = "degraded"
+        elif freshness in ("stale", "clock_skew"):
+            st = "stale"
+        else:
+            st = raw_st
         err_s = str(d.get("error") if d.get("error") is not None else (d.get("reason") or ""))
         d.pop("reason", None)
         return {
             **d,
             "status": st,
-            "collectedAt": d.get("collectedAt", default_ts),
+            "freshness": freshness,
+            "healthSeverity": raw_health,
+            "collectedAt": dom_ts,
             "staleAfterSec": int(d.get("staleAfterSec") or default_stale_sec),
             "error": err_s,
             "ageSec": d.get("ageSec", default_age),
@@ -800,7 +832,7 @@ def normalize_compute_snapshot_v2(
             1200,
         ),
     }
-    if is_stale and domains_out["compute"].get("status") == "ok":
+    if (is_stale or clock_skew_alert) and domains_out["compute"].get("status") == "ok":
         domains_out["compute"]["status"] = "stale"
 
     online_cnt = sum(1 for n in nodes_out if n.get("ok"))
@@ -836,6 +868,12 @@ def normalize_compute_snapshot_v2(
         "nodeSlurm": node_slurm_compat,
         "slurm": scheduler_out,
     }
+    if signed_age_sec is not None:
+        snap_out["signedAgeSec"] = signed_age_sec
+    if clock_skew_sec is not None:
+        snap_out["clockSkewSec"] = clock_skew_sec
+    if clock_skew_alert:
+        snap_out["clockSkewAlert"] = True
     if isinstance(raw_payload.get("cloudCost"), dict):
         snap_out["cloudCost"] = copy.deepcopy(raw_payload["cloudCost"])
     return snap_out
@@ -927,8 +965,11 @@ def project_compute_live_payload(redacted_bundle_payload: Dict[str, Any]) -> Dic
         "storageVolumes": snap.get("storageVolumes") if isinstance(snap.get("storageVolumes"), list) else [],
         "userResources": slim_users,
     }
+    for key in ("signedAgeSec", "clockSkewSec", "clockSkewAlert"):
+        if key in snap:
+            live_snap[key] = snap[key]
 
-    return {
+    live_out = {
         "ok": bool(redacted_bundle_payload.get("ok", True)),
         "schemaVersion": 2,
         "available": True,
@@ -942,6 +983,10 @@ def project_compute_live_payload(redacted_bundle_payload: Dict[str, Any]) -> Dic
         "domains": live_snap["domains"],
         "snapshot": live_snap,
     }
+    for key in ("signedAgeSec", "clockSkewSec", "clockSkewAlert"):
+        if key in redacted_bundle_payload:
+            live_out[key] = redacted_bundle_payload[key]
+    return live_out
 
 
 def project_cost_ledger_payload(

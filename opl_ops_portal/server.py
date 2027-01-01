@@ -101,6 +101,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
         }
     else:
         allowed_admins = None
+    allow_anonymous_admin = bool(collector.portal_config.get("allowAnonymousAdmin", False))
 
     class PortalRequestHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -202,7 +203,7 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
             if allowed_admins is not None:
                 is_admin = bool(raw_user and raw_user.lower() in allowed_admins)
             else:
-                is_admin = True
+                is_admin = allow_anonymous_admin
             return {"authenticated": bool(raw_user), "isAdmin": is_admin, "username": raw_user}
 
         def _resolve_viewer_and_config(
