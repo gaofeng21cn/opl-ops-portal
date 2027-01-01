@@ -410,6 +410,12 @@ def validate_portal_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             raise ConfigValidationError("'adminUsers' must be an array of non-empty username strings when provided.")
         out["adminUsers"] = [u.strip() for u in admin_users]
 
+    allow_anon_admin = out.get("allowAnonymousAdmin")
+    if allow_anon_admin is not None:
+        if not isinstance(allow_anon_admin, bool):
+            raise ConfigValidationError("'allowAnonymousAdmin' must be a boolean when provided.")
+        out["allowAnonymousAdmin"] = allow_anon_admin
+
     banner_cfg = out.setdefault("banner", {})
     if not isinstance(banner_cfg, dict):
         raise ConfigValidationError("'banner' must be an object.")
