@@ -255,12 +255,16 @@ function updateSyncBadgeInPlace() {
   const badgeEl = rootEl?.querySelector("[data-cost-sync-badge]");
   if (!badgeEl) return;
   const spec = getSyncBadgeSpec();
+  const sig = `${spec.cls}|${spec.dot}|${spec.text}`;
+  if (badgeEl.dataset.syncBadgeSig === sig) return;
   badgeEl.className = spec.cls;
-  badgeEl.textContent = "";
+  badgeEl.dataset.syncBadgeSig = sig;
+  const children = [];
   if (spec.dot) {
-    badgeEl.appendChild(el("span", `dot ${spec.dot}`));
+    children.push(el("span", `dot ${spec.dot}`));
   }
-  badgeEl.appendChild(el("span", "", spec.text));
+  children.push(el("span", "", spec.text));
+  badgeEl.replaceChildren(...children);
 }
 
 function renderHeaderBar() {

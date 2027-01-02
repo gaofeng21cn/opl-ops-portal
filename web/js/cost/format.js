@@ -268,10 +268,6 @@ export function formatGpuModelMixList(byModel) {
     .map(([k, v]) => `${GPU_MODEL_LABELS[k] || k.toUpperCase()} ${fmtHours(v)}h`);
 }
 
-export function formatGpuModelMix(byModel) {
-  return formatGpuModelMixList(byModel).join(" · ");
-}
-
 export function fmtQuotaPair(usedGib, quotaGib) {
   const usedStr = fmtStorageGib(usedGib);
   const quotaStr = fmtStorageGib(quotaGib);
