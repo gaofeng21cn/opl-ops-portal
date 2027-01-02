@@ -35,6 +35,7 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
   let filterMode = "all";
   let viewMode = resolveInitialComputeViewId({});
   let lastRenderedSig = "";
+  let lastSyncBadgeSig = "";
   let dirtyWhileHidden = false;
   let ageTickTimer = null;
   let unsubTheme = null;
@@ -295,7 +296,13 @@ export function createComputeStatusView({ onLocateInfra, canLocateInfra } = {}) 
     const badgeEl = rootEl?.querySelector("[data-compute-sync-badge]");
     if (!badgeEl) return;
     const spec = getSyncBadgeSpec();
+    const sig = `${spec.cls}|${spec.dot}|${spec.text}`;
+    if (badgeEl.dataset.syncBadgeSig === sig || (lastSyncBadgeSig === sig && badgeEl.dataset.syncBadgeSig)) {
+      return;
+    }
     badgeEl.className = spec.cls;
+    badgeEl.dataset.syncBadgeSig = sig;
+    lastSyncBadgeSig = sig;
     const children = [];
     if (spec.dot) children.push(el("span", `dot ${spec.dot}`));
     children.push(el("span", "", spec.text));

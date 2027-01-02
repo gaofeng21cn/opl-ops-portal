@@ -34,12 +34,6 @@
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.compute-svc-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
 .compute-svc-summary {
   font-size: 0.76rem;
   color: var(--opl-ink-secondary);
@@ -70,26 +64,10 @@
 }
 
 /* Per-Host GPU/PPU Slot Matrix & CPU Host Vitals */
-.compute-host-tier + .compute-host-tier {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-block-start: 1px solid var(--opl-border-subtle);
-}
-.compute-tier-title {
-  margin: 0 0 10px;
-  font-size: 0.84rem;
-  font-weight: 650;
-  color: var(--opl-ink-secondary);
-}
 .compute-accel-hosts-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
   gap: 12px;
-}
-.compute-cpu-hosts-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: 11px;
 }
 .compute-host-card {
   padding: 13px 15px;
@@ -106,18 +84,6 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-}
-.compute-host-title-block {
-  min-inline-size: 0;
-}
-.compute-host-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  font-family: var(--opl-font-mono);
-  font-size: 0.72rem;
-  color: var(--opl-ink-secondary);
-  font-variant-numeric: tabular-nums;
 }
 .compute-gpu-block {
   padding: 9px 10px;
