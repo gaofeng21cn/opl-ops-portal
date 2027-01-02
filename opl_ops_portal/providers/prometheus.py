@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import concurrent.futures
 import math
+import socket
+import threading
 import time
 import urllib.parse
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar
 
 from ..http_pool import BoundedHttpJsonPool
+
+_T = TypeVar("_T")
 
 
 class PrometheusProvider:
@@ -67,48 +71,68 @@ class PrometheusProvider:
             )
         return samples
 
-    def query_many(
-        self, base_url: str, expressions: Iterable[str], timeout: float = 4.0
-    ) -> Dict[str, Optional[float]]:
+    def _run_batch(
+        self,
+        expressions: Iterable[str],
+        worker_fn: Callable[[str], _T],
+        abort_event: Optional[threading.Event] = None,
+    ) -> Dict[str, Optional[_T]]:
         unique = [e for e in dict.fromkeys(expressions) if e]
         if not unique:
             return {}
-        out: Dict[str, Optional[float]] = {}
-        # Cap concurrency at 4 so multiplexed SSH -L tunnels stay well below OpenSSH MaxSessions=10
-        workers = min(4, len(unique))
+        out: Dict[str, Optional[_T]] = {}
+        shared_abort = abort_event if abort_event is not None else threading.Event()
+        pool_cap = min(16, max(1, self._pool.max_conns_per_origin))
+        workers = min(pool_cap, len(unique))
+
+        def _exec(expr: str) -> Optional[_T]:
+            if shared_abort.is_set():
+                return None
+            try:
+                return worker_fn(expr)
+            except (socket.timeout, TimeoutError, ConnectionRefusedError):
+                # Isolate stalled/unreachable upstreams so queued queries fail fast in one timeout wave.
+                shared_abort.set()
+                return None
+            except Exception:
+                return None
+
+        if workers <= 1:
+            for expr in unique:
+                out[expr] = _exec(expr)
+            return out
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-            futs = {
-                executor.submit(self.query_scalar, base_url, expr, timeout): expr
-                for expr in unique
-            }
+            futs = {executor.submit(_exec, expr): expr for expr in unique}
             for fut in concurrent.futures.as_completed(futs):
-                expr = futs[fut]
-                try:
-                    out[expr] = fut.result()
-                except Exception:
-                    out[expr] = None
+                out[futs[fut]] = fut.result()
         return out
 
+    def query_many(
+        self,
+        base_url: str,
+        expressions: Iterable[str],
+        timeout: float = 4.0,
+        abort_event: Optional[threading.Event] = None,
+    ) -> Dict[str, Optional[float]]:
+        return self._run_batch(
+            expressions,
+            lambda expr: self.query_scalar(base_url, expr, timeout),
+            abort_event=abort_event,
+        )
+
     def query_vectors_many(
-        self, base_url: str, expressions: Iterable[str], timeout: float = 4.0
+        self,
+        base_url: str,
+        expressions: Iterable[str],
+        timeout: float = 4.0,
+        abort_event: Optional[threading.Event] = None,
     ) -> Dict[str, Optional[List[Dict[str, Any]]]]:
-        unique = [e for e in dict.fromkeys(expressions) if e]
-        if not unique:
-            return {}
-        out: Dict[str, Optional[List[Dict[str, Any]]]] = {}
-        workers = min(4, len(unique))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-            futs = {
-                executor.submit(self.query_vector, base_url, expr, timeout): expr
-                for expr in unique
-            }
-            for fut in concurrent.futures.as_completed(futs):
-                expr = futs[fut]
-                try:
-                    out[expr] = fut.result()
-                except Exception:
-                    out[expr] = None
-        return out
+        return self._run_batch(
+            expressions,
+            lambda expr: self.query_vector(base_url, expr, timeout),
+            abort_event=abort_event,
+        )
 
     def fetch_firing_alerts(
         self, base_url: str, timeout: float = 2.5
@@ -196,24 +220,13 @@ class PrometheusProvider:
         end: float,
         step: int,
         timeout: float = 5.0,
+        abort_event: Optional[threading.Event] = None,
     ) -> Dict[str, Optional[List[Dict[str, Any]]]]:
-        unique = [e for e in dict.fromkeys(expressions) if e]
-        if not unique:
-            return {}
-        out: Dict[str, Optional[List[Dict[str, Any]]]] = {}
-        workers = min(4, len(unique))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-            futs = {
-                executor.submit(self.query_range, base_url, expr, start, end, step, timeout): expr
-                for expr in unique
-            }
-            for fut in concurrent.futures.as_completed(futs):
-                expr = futs[fut]
-                try:
-                    out[expr] = fut.result()
-                except Exception:
-                    out[expr] = None
-        return out
+        return self._run_batch(
+            expressions,
+            lambda expr: self.query_range(base_url, expr, start, end, step, timeout),
+            abort_event=abort_event,
+        )
 
     def query_instant_raw(
         self, base_url: str, expr: str, timeout: float = 5.0

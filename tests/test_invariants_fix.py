@@ -184,6 +184,110 @@ class PortalInvariantRegressionTests(unittest.TestCase):
         self.assertEqual(norm["domains"]["storage"]["status"], "unavailable")
         self.assertEqual(norm["domains"]["storage"]["healthSeverity"], "unavailable")
 
+    def test_prometheus_batch_fast_fail_and_upstream_isolation(self) -> None:
+        """Stalled Prometheus aborts queued batch queries in one wave while Alertmanager stays healthy."""
+        import json
+        import urllib.parse
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path.endswith("/v1/query") or parsed.path.endswith("/v1/alerts"):
+                    time.sleep(0.6)
+                    body = b'{"status":"success","data":{"result":[]}}'
+                elif parsed.path.endswith("/v2/alerts"):
+                    body = json.dumps(
+                        [
+                            {
+                                "labels": {"alertname": "AmStillHealthy", "severity": "warning"},
+                                "annotations": {"summary": "AM reachable"},
+                                "status": {"state": "active", "silencedBy": [], "inhibitedBy": []},
+                            }
+                        ]
+                    ).encode("utf-8")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except OSError:
+                    return
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        srv.daemon_threads = True
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        port = srv.server_address[1]
+        try:
+            cfg = _minimal_portal_config(
+                providers={
+                    "prometheus": {"enabled": True, "baseUrl": f"http://127.0.0.1:{port}", "timeoutSec": 0.25},
+                    "alertmanager": {"enabled": True, "baseUrl": f"http://127.0.0.1:{port}", "timeoutSec": 0.5},
+                },
+                upstreams={
+                    "prometheus": {"label": "Prometheus", "port": port, "required": True},
+                    "alertmanager": {"label": "Alertmanager", "port": port, "required": True},
+                },
+                publicOverview={
+                    "cluster": {
+                        "nodesOnlineQuery": "q0",
+                        "nodesTotalQuery": "q1",
+                        "cpuCoresTotalQuery": "q2",
+                        "cpuUtilPctQuery": "q3",
+                        "memTotalBytesQuery": "q4",
+                        "memAvailBytesQuery": "q5",
+                        "jobsRunningQuery": "q6",
+                        "jobsPendingQuery": "q7",
+                    },
+                    "gpus": [
+                        {"id": "g1", "label": "G1", "totalQuery": "q8", "freeQuery": "q9", "utilPctQuery": "q10", "vramUsedPctQuery": "q11"},
+                        {"id": "g2", "label": "G2", "totalQuery": "q12", "freeQuery": "q13", "utilPctQuery": "q14", "vramUsedPctQuery": "q15"},
+                        {"id": "g3", "label": "G3", "totalQuery": "q16", "freeQuery": "q17", "utilPctQuery": "q18"},
+                    ],
+                },
+                kpiSection={
+                    "cards": [
+                        {
+                            "id": f"c{i}",
+                            "title": f"C{i}",
+                            "headline": {"query": f"k{i}_h"},
+                            "capacity": {"query": f"k{i}_c"},
+                            "rwSplit": {"readQuery": f"k{i}_r", "writeQuery": f"k{i}_w"},
+                        }
+                        for i in range(4)
+                    ]
+                },
+            )
+            collector = PortalCollector(cfg, {"snapshotCacheTtlSec": 0, "publicOverview": True, "publicOverviewCacheTtlSec": 0})
+            try:
+                t0 = time.monotonic()
+                pub = collector.get_public_overview()
+                pub_elapsed = time.monotonic() - t0
+                self.assertEqual(pub["status"], "unavailable")
+                # 19 queries with timeout=0.25s must finish in ~1 wave (not 5 sequential waves).
+                self.assertLess(pub_elapsed, 0.75)
+
+                t1 = time.monotonic()
+                alerts = collector.get_alerts()
+                snap_elapsed = time.monotonic() - t1
+                self.assertLess(snap_elapsed, 0.75)
+                self.assertEqual(alerts["counts"]["total"], 1)
+                self.assertEqual(alerts["alerts"][0]["alertname"], "AmStillHealthy")
+            finally:
+                collector.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

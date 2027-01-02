@@ -6,6 +6,7 @@ import datetime
 import gzip
 import hashlib
 import json
+import socket
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -525,13 +526,16 @@ class PortalCollector:
         return self._cost_cache.get_or_compute("cost_ledger", self._collect_cost_ledger_source)
 
     def get_cost_ledger_bundle(self, is_admin: bool = True) -> Dict[str, Any]:
-        live_gen, live_payload = self._compute_cache.get_or_compute_with_gen("compute_status", self._collect_compute_status)
         providers_cfg = self._config.get("providers") or {}
         cl_prov = providers_cfg.get("costLedger") or {}
         cl_configured = bool(isinstance(cl_prov, dict) and cl_prov.get("enabled") and (cl_prov.get("url") or cl_prov.get("filePath")))
 
         if cl_configured:
-            ledger_gen, ledger_source = self._cost_cache.get_or_compute_with_gen("cost_ledger", self._collect_cost_ledger_source)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                fut_live = pool.submit(self._compute_cache.get_or_compute_with_gen, "compute_status", self._collect_compute_status)
+                fut_cost = pool.submit(self._cost_cache.get_or_compute_with_gen, "cost_ledger", self._collect_cost_ledger_source)
+                live_gen, live_payload = fut_live.result()
+                ledger_gen, ledger_source = fut_cost.result()
             ledger_key: Tuple[str, int] = ("cost", ledger_gen)
             # Transition fallback: if independent cost-ledger.json is not yet generated, fall back to embedded cloudCost if present
             if not ledger_source.get("available"):
@@ -540,6 +544,7 @@ class PortalCollector:
                     ledger_source = live_payload
                     ledger_key = ("live", live_gen)
         else:
+            live_gen, live_payload = self._compute_cache.get_or_compute_with_gen("compute_status", self._collect_compute_status)
             ledger_source = live_payload
             ledger_key = ("live", live_gen)
 
@@ -1393,19 +1398,51 @@ class PortalCollector:
         exprs = self._gather_public_expressions(pub_cfg) if prom_reachable else []
         prom_values: Dict[str, Optional[float]] = {}
         prom_query_ok = False
-        if prom_reachable and exprs:
-            try:
-                prom_values = self._prom.query_many(
+        needs_live_nodes = any(
+            isinstance(g, dict) and (g.get("nodeId") or str(g.get("mode") or "slurm").strip().lower() in ("auto", "inference"))
+            for g in (pub_cfg.get("gpus") or [])
+        )
+        fetch_live = needs_live_nodes and self.compute_status_enabled
+        cs_payload: Optional[Dict[str, Any]] = None
+
+        if prom_reachable and exprs and fetch_live:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                fut_prom = pool.submit(
+                    self._prom.query_many,
                     str(prom_cfg["baseUrl"]),
                     exprs,
                     float(prom_cfg.get("timeoutSec", 2.5)),
                 )
-                prom_query_ok = any(v is not None for v in prom_values.values())
-            except Exception:
-                prom_values = {}
-                prom_query_ok = False
-        elif prom_reachable and not exprs:
-            prom_query_ok = True
+                fut_cs = pool.submit(self.get_compute_status)
+                try:
+                    prom_values = fut_prom.result()
+                    prom_query_ok = any(v is not None for v in prom_values.values())
+                except Exception:
+                    prom_values = {}
+                    prom_query_ok = False
+                try:
+                    cs_payload = fut_cs.result()
+                except Exception:
+                    cs_payload = None
+        else:
+            if prom_reachable and exprs:
+                try:
+                    prom_values = self._prom.query_many(
+                        str(prom_cfg["baseUrl"]),
+                        exprs,
+                        float(prom_cfg.get("timeoutSec", 2.5)),
+                    )
+                    prom_query_ok = any(v is not None for v in prom_values.values())
+                except Exception:
+                    prom_values = {}
+                    prom_query_ok = False
+            elif prom_reachable and not exprs:
+                prom_query_ok = True
+            if fetch_live:
+                try:
+                    cs_payload = self.get_compute_status()
+                except Exception:
+                    cs_payload = None
 
         def qval(query: Optional[str]) -> Optional[float]:
             if not query:
@@ -1436,13 +1473,8 @@ class PortalCollector:
 
         # 2. GPU summary (supports dynamic mode="auto" + redacted service_summary)
         live_nodes_by_id: Dict[str, Dict[str, Any]] = {}
-        needs_live_nodes = any(
-            isinstance(g, dict) and (g.get("nodeId") or str(g.get("mode") or "slurm").strip().lower() in ("auto", "inference"))
-            for g in (pub_cfg.get("gpus") or [])
-        )
-        if needs_live_nodes and self.compute_status_enabled:
+        if cs_payload is not None:
             try:
-                cs_payload = self.get_compute_status()
                 cs_snap = cs_payload.get("snapshot") if isinstance(cs_payload, dict) else None
                 for raw_n in (cs_snap.get("nodes") or []) if isinstance(cs_snap, dict) else []:
                     if not isinstance(raw_n, dict):
@@ -1856,52 +1888,62 @@ class PortalCollector:
         prom_values: Dict[str, Optional[float]] = {}
         prom_alerts: Optional[List[Dict[str, Any]]] = None
         am_alerts: Optional[List[Dict[str, Any]]] = None
+        prom_timeout = float(prom_cfg.get("timeoutSec", 2.5))
+        am_timeout = float(am_cfg.get("timeoutSec", 2.5))
+        prom_abort = threading.Event()
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-            fut_metrics = (
-                pool.submit(
-                    self._prom.query_many,
-                    str(prom_cfg["baseUrl"]),
-                    exprs,
-                    float(prom_cfg.get("timeoutSec", 2.5)),
+        def _fetch_prom_alerts() -> Optional[List[Dict[str, Any]]]:
+            try:
+                return self._prom.fetch_firing_alerts(str(prom_cfg["baseUrl"]), prom_timeout)
+            except (socket.timeout, TimeoutError, ConnectionRefusedError):
+                prom_abort.set()
+                return None
+            except Exception:
+                return None
+
+        tasks: List[Tuple[str, Any]] = []
+        if prom_reachable and exprs:
+            tasks.append(
+                (
+                    "metrics",
+                    lambda: self._prom.query_many(
+                        str(prom_cfg["baseUrl"]),
+                        exprs,
+                        prom_timeout,
+                        abort_event=prom_abort,
+                    ),
                 )
-                if prom_reachable and exprs
-                else None
             )
-            fut_prom_alerts = (
-                pool.submit(
-                    self._prom.fetch_firing_alerts,
-                    str(prom_cfg["baseUrl"]),
-                    float(prom_cfg.get("timeoutSec", 2.5)),
-                )
-                if prom_reachable
-                else None
-            )
-            fut_am_alerts = (
-                pool.submit(
-                    self._am.fetch_alerts,
-                    str(am_cfg["baseUrl"]),
-                    float(am_cfg.get("timeoutSec", 2.5)),
-                )
-                if am_reachable
-                else None
+        if prom_reachable:
+            tasks.append(("prom_alerts", _fetch_prom_alerts))
+        if am_reachable:
+            tasks.append(
+                ("am_alerts", lambda: self._am.fetch_alerts(str(am_cfg["baseUrl"]), am_timeout))
             )
 
-            if fut_metrics is not None:
-                try:
-                    prom_values = fut_metrics.result()
-                except Exception:
-                    prom_values = {}
-            if fut_prom_alerts is not None:
-                try:
-                    prom_alerts = fut_prom_alerts.result()
-                except Exception:
-                    prom_alerts = None
-            if fut_am_alerts is not None:
-                try:
-                    am_alerts = fut_am_alerts.result()
-                except Exception:
-                    am_alerts = None
+        results_map: Dict[str, Any] = {}
+        if len(tasks) == 1:
+            key, fn = tasks[0]
+            try:
+                results_map[key] = fn()
+            except Exception:
+                results_map[key] = None
+        elif len(tasks) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+                futs = {pool.submit(fn): key for key, fn in tasks}
+                for fut in concurrent.futures.as_completed(futs):
+                    key = futs[fut]
+                    try:
+                        results_map[key] = fut.result()
+                    except Exception:
+                        results_map[key] = None
+
+        if isinstance(results_map.get("metrics"), dict):
+            prom_values = results_map["metrics"]
+        if results_map.get("prom_alerts") is not None:
+            prom_alerts = results_map["prom_alerts"]
+        if results_map.get("am_alerts") is not None:
+            am_alerts = results_map["am_alerts"]
 
         alerts_payload = correlate_alerts(
             prom_alerts=prom_alerts,

@@ -77,8 +77,11 @@ def _start_mock_monitoring(state: _MockMonitoringState) -> tuple[ThreadingHTTPSe
             self.end_headers()
             self.wfile.write(body)
 
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    srv.daemon_threads = True
+    class MockHTTPServer(ThreadingHTTPServer):
+        request_queue_size = 64
+        daemon_threads = True
+
+    srv = MockHTTPServer(("127.0.0.1", 0), Handler)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     return srv, srv.server_address[1]
