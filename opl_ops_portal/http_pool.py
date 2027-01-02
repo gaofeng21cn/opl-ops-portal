@@ -13,7 +13,7 @@ class BoundedHttpJsonPool:
 
     def __init__(
         self,
-        max_conns_per_origin: int = 8,
+        max_conns_per_origin: int = 16,
         max_origins: int = 16,
         max_response_bytes: int = 4 * 1024 * 1024,
     ) -> None:
@@ -22,6 +22,10 @@ class BoundedHttpJsonPool:
         self._max_bytes = max(65536, int(max_response_bytes))
         self._lock = threading.Lock()
         self._pools: Dict[Tuple[str, str, int], queue.LifoQueue[http.client.HTTPConnection]] = {}
+
+    @property
+    def max_conns_per_origin(self) -> int:
+        return self._max_conns
 
     def _get_pool(
         self, origin: Tuple[str, str, int]

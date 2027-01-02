@@ -295,9 +295,34 @@ def evaluate_metrics_dashboard(
 
     vector_results: Dict[str, Optional[List[Dict[str, Any]]]] = {}
     range_results: Dict[str, Optional[List[Dict[str, Any]]]] = {}
-    if vector_exprs:
+    if vector_exprs and range_exprs:
+        import concurrent.futures
+        import threading
+
+        abort_event = threading.Event()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            fut_vec = pool.submit(
+                prom_provider.query_vectors_many,
+                base_url,
+                vector_exprs,
+                timeout=timeout,
+                abort_event=abort_event,
+            )
+            fut_rng = pool.submit(
+                prom_provider.query_ranges_many,
+                base_url,
+                range_exprs,
+                start=start_ts,
+                end=end_ts,
+                step=step_sec,
+                timeout=timeout,
+                abort_event=abort_event,
+            )
+            vector_results = fut_vec.result()
+            range_results = fut_rng.result()
+    elif vector_exprs:
         vector_results = prom_provider.query_vectors_many(base_url, vector_exprs, timeout=timeout)
-    if range_exprs:
+    elif range_exprs:
         range_results = prom_provider.query_ranges_many(
             base_url, range_exprs, start=start_ts, end=end_ts, step=step_sec, timeout=timeout
         )

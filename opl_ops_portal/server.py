@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import gzip
 import hashlib
 import html as html_mod
@@ -412,25 +413,47 @@ def make_handler_class(collector: PortalCollector, web_root: Path = WEB_ROOT) ->
 
         def _serve_index(self, send_body: bool = True) -> None:
             viewer = self._resolve_viewer()
+            is_admin = viewer["isAdmin"]
+            tasks: list[tuple[str, Any]] = [("summary", collector.get_summary_bundle)]
+            if collector.compute_status_enabled:
+                tasks.append(("compute", lambda: collector.get_compute_live_bundle(is_admin=is_admin)))
+            if collector.llm_status_provider_configured:
+                tasks.append(("llm", lambda: collector.get_llm_status_bundle(is_admin=is_admin)))
+
+            bundles: Dict[str, Any] = {}
+            if len(tasks) == 1:
+                try:
+                    bundles["summary"] = tasks[0][1]()
+                except Exception:
+                    pass
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+                    futs = {pool.submit(fn): key for key, fn in tasks}
+                    for fut in concurrent.futures.as_completed(futs):
+                        key = futs[fut]
+                        try:
+                            bundles[key] = fut.result()
+                        except Exception:
+                            if key != "summary":
+                                raise
+
             extra_parts = []
-            try:
-                sum_bundle = collector.get_summary_bundle()
+            sum_bundle = bundles.get("summary")
+            if sum_bundle is not None:
                 safe_sum = sum_bundle["json_str"].replace("</", "<\\/")
                 safe_sum_etag = json.dumps(sum_bundle["etag"])
                 extra_parts.append(
                     f"window.__OPL_SUMMARY_INITIAL__={safe_sum};window.__OPL_SUMMARY_ETAG__={safe_sum_etag};"
                 )
-            except Exception:
-                pass
-            if collector.compute_status_enabled:
-                comp_bundle = collector.get_compute_live_bundle(is_admin=viewer["isAdmin"])
+            comp_bundle = bundles.get("compute")
+            if comp_bundle is not None:
                 safe_initial = comp_bundle["json_str"].replace("</", "<\\/")
                 safe_etag = json.dumps(comp_bundle["etag"])
                 extra_parts.append(
                     f"window.__OPL_COMPUTE_INITIAL__={safe_initial};window.__OPL_COMPUTE_ETAG__={safe_etag};"
                 )
-            if collector.llm_status_provider_configured:
-                llm_bundle = collector.get_llm_status_bundle(is_admin=viewer["isAdmin"])
+            llm_bundle = bundles.get("llm")
+            if llm_bundle is not None:
                 safe_llm = llm_bundle["json_str"].replace("</", "<\\/")
                 safe_llm_etag = json.dumps(llm_bundle["etag"])
                 extra_parts.append(
